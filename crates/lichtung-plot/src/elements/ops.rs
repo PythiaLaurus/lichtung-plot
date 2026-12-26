@@ -1861,6 +1861,23 @@ fn validate_dotplot_repeat_key(
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
 
+fn authored_leaf_data(
+    layer: &AuthoredLayer,
+    el: &Element,
+    owner: &ElementRef,
+    host: &PlotDescription,
+) -> Vec<DataValue> {
+    let mut values = authored_layer_data(layer, owner, Some(host));
+    if layer.elements.len() != 1 || layer.elements.first().is_some_and(|leaf| leaf.id != el.id) {
+        values.extend(crate::builder::data_access::inline_geometry(
+            el,
+            Some(owner),
+            layer.source_rows.as_ref(),
+        ));
+    }
+    values
+}
+
 pub(crate) fn authored_layer_data(
     layer: &AuthoredLayer,
     owner: &ElementRef,
@@ -4391,7 +4408,7 @@ pub(crate) fn element_info(
                 ..scope
             }
             .authored_owner(desc, slot, layer);
-            let roles = authored_layer_data(layer, &layer_decl, Some(desc))
+            let roles = authored_leaf_data(layer, el, &layer_decl, desc)
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -5881,7 +5898,7 @@ pub(crate) fn read_element(
                 active_panel: declaring_panel,
             }
             .authored_owner(desc, LayerSlot::Added(slot), layer);
-            let data_values = authored_layer_data(layer, &owner, Some(desc));
+            let data_values = authored_leaf_data(layer, &el, &owner, desc);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             layer.freeze_element_sources(&mut el, desc);
             let bindings = || {

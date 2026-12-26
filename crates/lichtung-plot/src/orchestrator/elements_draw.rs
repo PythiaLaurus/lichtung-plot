@@ -2478,8 +2478,10 @@ fn collect_leaf_text_requirements(
         | ElementKind::Segment { .. }
         | ElementKind::Guide { .. }
         | ElementKind::Rect { .. }
+        | ElementKind::Rects
         | ElementKind::Connector { .. }
         | ElementKind::Path { .. }
+        | ElementKind::Geometry { .. }
         | ElementKind::Polygon { .. }
         | ElementKind::Arc { .. }
         | ElementKind::Curve { .. }
@@ -3839,8 +3841,13 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         | ElementKind::Curve { .. } => {
             vec![G::Path]
         }
-        ElementKind::Rect { .. } => vec![G::Rectangle],
-        ElementKind::Polygon { .. } | ElementKind::Ribbon { .. } => vec![G::Polygon],
+        ElementKind::Rect { .. } | ElementKind::Rects => vec![G::Rectangle],
+        ElementKind::Geometry {
+            geometry: crate::elements::Geometry2D::Paths(_),
+        } => vec![G::Path],
+        ElementKind::Polygon { .. } | ElementKind::Geometry { .. } | ElementKind::Ribbon { .. } => {
+            vec![G::Polygon]
+        }
         ElementKind::Text { .. } | ElementKind::PathText { .. } => vec![G::Text],
         ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => vec![G::Image],
         ElementKind::Group { .. } | ElementKind::Custom { .. } | ElementKind::Frozen { .. } => {
@@ -6379,6 +6386,11 @@ fn emit_leaf_element(
         ElementKind::Bracket { .. }
         | ElementKind::Segment { .. }
         | ElementKind::Arc { .. }
+        | ElementKind::Rects
+        | ElementKind::Geometry {
+            geometry:
+                crate::elements::Geometry2D::Paths(_) | crate::elements::Geometry2D::Polygons(_),
+        }
         | ElementKind::Curve { .. } => {
             record::prepare(
                 el,
@@ -6466,7 +6478,7 @@ fn emit_leaf_element(
                 member: None,
             });
         }
-        ElementKind::Polygon { geometry } => {
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
             let raw = geometry.to_path2d()?;
             let mapped = project_path(&raw, &eff_tf, frame);
             if !mapped.is_empty() {
@@ -7906,7 +7918,7 @@ fn collect_tile_leaf(
             let path = Path2D::rect(*x, *y, *width, *height)?;
             push_path(&path, true, false, FillRule::NonZero, out)?;
         }
-        ElementKind::Polygon { geometry } => {
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
             let path = geometry.to_path2d()?;
             push_path(
                 &path,
@@ -9115,7 +9127,21 @@ fn element_has_numeric_axis_value(
             let end = origin + extent;
             Ok(origin.is_finite() || end.is_finite())
         }
-        ElementKind::Polygon { geometry } => Ok(geometry.to_path2d()?.bounds().is_some()),
+        ElementKind::Rects => Ok(false), // trained from the four endpoint columns
+        ElementKind::Geometry { geometry } if geometry.independent() => {
+            for slot in 0..geometry.len() {
+                crate::operation::checkpoint()?;
+                if kept_authored_row(row_mask, slot)
+                    && geometry.record_path(slot)?.bounds().is_some()
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+            Ok(geometry.to_path2d()?.bounds().is_some())
+        }
         ElementKind::Arc { cx, cy, radius, .. } => {
             let Some(centers) = (if horizontal { cx } else { cy }) else {
                 return Ok(false);
@@ -9427,36 +9453,35 @@ pub(crate) fn validate_authored_projected_content(
                         }
                     }
                 }
-                ElementKind::Segment { x0, y0, x1, y1 }
-                | ElementKind::Curve { x0, y0, x1, y1, .. } => {
-                    if !(x0.is_some() && y0.is_some() && x1.is_some() && y1.is_some()) {
-                        if let Some(axis) = axis_x {
-                            if layer.x0.is_some() || layer.x1.is_some() {
-                                ensure_authored_layer_side(
-                                    layer,
-                                    captured,
-                                    selected,
-                                    0,
-                                    axis,
-                                    row_mask,
-                                    numeric_rows_allowed,
-                                    &mut validated_layer_axes,
-                                )?;
-                            }
+                ElementKind::Rects
+                | ElementKind::Segment { x0: None, .. }
+                | ElementKind::Curve { x0: None, .. } => {
+                    if let Some(axis) = axis_x {
+                        if layer.x0.is_some() || layer.x1.is_some() {
+                            ensure_authored_layer_side(
+                                layer,
+                                captured,
+                                selected,
+                                0,
+                                axis,
+                                row_mask,
+                                numeric_rows_allowed,
+                                &mut validated_layer_axes,
+                            )?;
                         }
-                        if let Some(axis) = axis_y {
-                            if layer.y0.is_some() || layer.y1.is_some() {
-                                ensure_authored_layer_side(
-                                    layer,
-                                    captured,
-                                    selected,
-                                    1,
-                                    axis,
-                                    row_mask,
-                                    numeric_rows_allowed,
-                                    &mut validated_layer_axes,
-                                )?;
-                            }
+                    }
+                    if let Some(axis) = axis_y {
+                        if layer.y0.is_some() || layer.y1.is_some() {
+                            ensure_authored_layer_side(
+                                layer,
+                                captured,
+                                selected,
+                                1,
+                                axis,
+                                row_mask,
+                                numeric_rows_allowed,
+                                &mut validated_layer_axes,
+                            )?;
                         }
                     }
                 }
@@ -9703,7 +9728,13 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         },
         ElementKind::Connector { spec } => spec.resolved.is_some(),
         ElementKind::Path { path } => !path.is_empty(),
-        ElementKind::Polygon { geometry } => !geometry.is_empty(),
+        ElementKind::Rects => match layer.and_then(AuthoredLayer::endpoint_columns) {
+            Some(cols) => axes(&cols, 1)?,
+            None => false,
+        },
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+            !geometry.is_empty()
+        }
         ElementKind::Rect { .. }
         | ElementKind::Text { .. }
         | ElementKind::PathText { .. }

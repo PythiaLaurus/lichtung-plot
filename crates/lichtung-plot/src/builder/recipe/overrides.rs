@@ -2502,7 +2502,8 @@ fn capture_element_body(
             t.insert("width", width.encode());
             t.insert("height", height.encode());
         }
-        ElementKind::Polygon { geometry } => {
+        ElementKind::Rects => { t.insert("kind",Value::from("rects")); }
+        ElementKind::Polygon{geometry}|ElementKind::Geometry { geometry } => {
             t.insert("kind", Value::from("polygon"));
             t.insert("path", encode_path2d(&geometry.to_path2d()?));
         }

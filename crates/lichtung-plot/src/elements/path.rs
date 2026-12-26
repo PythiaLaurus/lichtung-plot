@@ -6,8 +6,8 @@
 //! Authorable 2D vector geometry: `Path2D`, unwrapped directed arcs (`27bk`),
 //! polygons with holes, `Geometry2D`, and curvature connectors (`27cb`).
 
-use std::{fmt::Write as _,sync::Arc};
 use crate::data::AxisValues;
+use std::{fmt::Write as _, sync::Arc};
 
 use kurbo::{BezPath, PathEl, Point};
 
@@ -422,7 +422,9 @@ impl Eq for Path2D {}
 impl Path2D {
     /// Borrow this path as the complete geometry of a clip.
     #[must_use]
-    pub const fn to_path2d(&self) -> &Self { self }
+    pub const fn to_path2d(&self) -> &Self {
+        self
+    }
 
     /// Construct an empty path.
     #[must_use]
@@ -1613,11 +1615,11 @@ pub enum Geometry2D {
     /// Collection of polygons with optional holes (may be empty).
     MultiPolygon(MultiPolygon),
     /// Aligned x and y columns.
-    Points(Box<[AxisValues;2]>),
+    Points(Box<[AxisValues; 2]>),
     /// Aligned x0, y0, x1, y1 columns.
-    Segments(Box<[AxisValues;4]>),
+    Segments(Box<[AxisValues; 4]>),
     /// Aligned x0, x1, y0, y1 edges (absolute coordinates).
-    Rects(Box<[AxisValues;4]>),
+    Rects(Box<[AxisValues; 4]>),
     /// One independent record per path, including open and mixed contours.
     Paths(Arc<[Path2D]>),
     /// One independent record per supplied polygon, retaining its holes.
@@ -1627,26 +1629,40 @@ pub enum Geometry2D {
 impl Geometry2D {
     /// Bind a pair of aligned coordinate columns.
     pub fn points(x: impl Into<AxisValues>, y: impl Into<AxisValues>) -> Result<Self> {
-        Self::Points(Box::new([x.into(),y.into()])).checked()
+        Self::Points(Box::new([x.into(), y.into()])).checked()
     }
 
     /// Bind independent segment endpoints.
-    pub fn segments(x0: impl Into<AxisValues>,y0: impl Into<AxisValues>,x1: impl Into<AxisValues>,y1: impl Into<AxisValues>) -> Result<Self> {
-        Self::Segments(Box::new([x0.into(),y0.into(),x1.into(),y1.into()])).checked()
+    pub fn segments(
+        x0: impl Into<AxisValues>,
+        y0: impl Into<AxisValues>,
+        x1: impl Into<AxisValues>,
+        y1: impl Into<AxisValues>,
+    ) -> Result<Self> {
+        Self::Segments(Box::new([x0.into(), y0.into(), x1.into(), y1.into()])).checked()
     }
 
     /// Bind absolute rectangle edges, grouped by axis.
-    pub fn rects(x0: impl Into<AxisValues>,x1: impl Into<AxisValues>,y0: impl Into<AxisValues>,y1: impl Into<AxisValues>) -> Result<Self> {
-        Self::Rects(Box::new([x0.into(),x1.into(),y0.into(),y1.into()])).checked()
+    pub fn rects(
+        x0: impl Into<AxisValues>,
+        x1: impl Into<AxisValues>,
+        y0: impl Into<AxisValues>,
+        y1: impl Into<AxisValues>,
+    ) -> Result<Self> {
+        Self::Rects(Box::new([x0.into(), x1.into(), y0.into(), y1.into()])).checked()
     }
 
     /// Keep independent pen traversals in their original order.
     #[must_use]
-    pub fn paths(paths: Vec<Path2D>) -> Self { Self::Paths(paths.into()) }
+    pub fn paths(paths: Vec<Path2D>) -> Self {
+        Self::Paths(paths.into())
+    }
 
     /// Keep faces in source order, without merging or repairing rings.
     #[must_use]
-    pub fn polygons(polygons: MultiPolygon) -> Self { Self::Polygons(Arc::new(polygons)) }
+    pub fn polygons(polygons: MultiPolygon) -> Self {
+        Self::Polygons(Arc::new(polygons))
+    }
 
     fn checked(self) -> Result<Self> {
         self.validate()?;
@@ -1656,14 +1672,23 @@ impl Geometry2D {
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
         for (name, column) in self.columns() {
-            if column.len()!=self.len() {
-                return Err(Error::Data(format!("geometry.{name} has {} rows; expected {}",column.len(),self.len()).into()));
+            if column.len() != self.len() {
+                return Err(Error::Data(
+                    format!(
+                        "geometry.{name} has {} rows; expected {}",
+                        column.len(),
+                        self.len()
+                    )
+                    .into(),
+                ));
             }
-            if let AxisValues::Numeric(values)=column {
-                for (slot,v) in values.iter().enumerate() {
+            if let AxisValues::Numeric(values) = column {
+                for (slot, v) in values.iter().enumerate() {
                     crate::operation::checkpoint()?;
                     if v.is_some_and(|value| !value.is_finite()) {
-                        return Err(Error::Data(format!("geometry.{name} row_slot({slot}) must be finite").into()));
+                        return Err(Error::Data(
+                            format!("geometry.{name} row_slot({slot}) must be finite").into(),
+                        ));
                     }
                 }
             }
@@ -1673,12 +1698,16 @@ impl Geometry2D {
 
     /// Named source columns, in constructor order. Inline paths and rings
     /// have no column bindings.
-    pub fn columns(&self) -> impl Iterator<Item=(&'static str,&AxisValues)> {
-        let (names,cols): (&[&str],&[AxisValues]) = match self {
-            Self::Points(v)=> (&["x","y"],v.as_slice()),
-            Self::Segments(v)=> (&["x0","y0","x1","y1"],v.as_slice()),
-            Self::Rects(v)=> (&["x0","x1","y0","y1"],v.as_slice()),
-            Self::Paths(_)|Self::Polygons(_)|Self::Path(_)|Self::Polygon(_)|Self::MultiPolygon(_)=> (&[],&[]),
+    pub fn columns(&self) -> impl Iterator<Item = (&'static str, &AxisValues)> {
+        let (names, cols): (&[&str], &[AxisValues]) = match self {
+            Self::Points(v) => (&["x", "y"], v.as_slice()),
+            Self::Segments(v) => (&["x0", "y0", "x1", "y1"], v.as_slice()),
+            Self::Rects(v) => (&["x0", "x1", "y0", "y1"], v.as_slice()),
+            Self::Paths(_)
+            | Self::Polygons(_)
+            | Self::Path(_)
+            | Self::Polygon(_)
+            | Self::MultiPolygon(_) => (&[], &[]),
         };
         names.iter().copied().zip(cols)
     }
@@ -1687,12 +1716,62 @@ impl Geometry2D {
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
-            Self::Points(v)=>v[0].len(),
-            Self::Segments(v)|Self::Rects(v)=>v[0].len(),
-            Self::Paths(v)=>v.len(),
-            Self::Polygons(v)=>v.polygons().len(),
-            Self::Path(_)|Self::Polygon(_)|Self::MultiPolygon(_)=>1,
+            Self::Points(v) => v[0].len(),
+            Self::Segments(v) | Self::Rects(v) => v[0].len(),
+            Self::Paths(v) => v.len(),
+            Self::Polygons(v) => v.polygons().len(),
+            Self::Path(_) | Self::Polygon(_) | Self::MultiPolygon(_) => 1,
         }
+    }
+
+    pub(crate) fn inherit_units(&mut self, units: [Option<&crate::units::Unit>; 2]) {
+        let (axes, columns): (&[usize], &mut [AxisValues]) = match self {
+            Self::Points(v) => (&[0, 1], v.as_mut_slice()),
+            Self::Segments(v) => (&[0, 1, 0, 1], v.as_mut_slice()),
+            Self::Rects(v) => (&[0, 0, 1, 1], v.as_mut_slice()),
+            _ => return,
+        };
+        for (&side, column) in axes.iter().zip(columns) {
+            if let (Some(unit), AxisValues::Numeric(v)) = (units[side], column) {
+                if v.get_unit().is_none() || v.unspecified_temperature() {
+                    *v = v.with_default_unit(unit);
+                }
+            }
+        }
+    }
+
+    pub(crate) const fn independent(&self) -> bool {
+        matches!(self, Self::Paths(_) | Self::Polygons(_))
+    }
+
+    pub(crate) fn record_path(&self, slot: usize) -> Result<std::borrow::Cow<'_, Path2D>> {
+        use std::borrow::Cow;
+        match self {
+            Self::Paths(paths) => paths.get(slot).map(Cow::Borrowed),
+            Self::Polygons(faces) => faces
+                .polygons()
+                .get(slot)
+                .map(|face| Cow::Owned(face.to_path2d().fill_rule(faces.get_fill_rule()))),
+            _ => None,
+        }
+        .ok_or_else(|| Error::Data(format!("no geometry record at row_slot({slot})").into()))
+    }
+
+    pub(crate) fn map_faces(
+        &mut self,
+        map: impl Fn((f64, f64)) -> Result<(f64, f64)>,
+    ) -> Result<()> {
+        if let Self::Polygons(faces) = self {
+            for face in &mut Arc::make_mut(faces).polygons {
+                for ring in std::iter::once(&mut face.exterior).chain(&mut face.holes) {
+                    for p in ring {
+                        crate::operation::checkpoint()?;
+                        *p = map(*p)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// True if the geometry contains no contours.
@@ -1702,10 +1781,10 @@ impl Geometry2D {
             Self::Path(p) => p.is_empty(),
             Self::Polygon(_) => false,
             Self::MultiPolygon(mp) => mp.is_empty(),
-            Self::Points(v)=>v[0].is_empty(),
-            Self::Segments(v)|Self::Rects(v)=>v[0].is_empty(),
-            Self::Paths(v)=>v.is_empty(),
-            Self::Polygons(v)=>v.is_empty(),
+            Self::Points(v) => v[0].is_empty(),
+            Self::Segments(v) | Self::Rects(v) => v[0].is_empty(),
+            Self::Paths(v) => v.is_empty(),
+            Self::Polygons(v) => v.is_empty(),
         }
     }
 
@@ -1717,7 +1796,9 @@ impl Geometry2D {
             Self::Polygon(p) => p.get_fill_rule(),
             Self::MultiPolygon(mp) => mp.get_fill_rule(),
             Self::Polygons(mp) => mp.fill_rule,
-            Self::Points(_)|Self::Segments(_)|Self::Rects(_)|Self::Paths(_)=>FillRule::NonZero,
+            Self::Points(_) | Self::Segments(_) | Self::Rects(_) | Self::Paths(_) => {
+                FillRule::NonZero
+            }
         }
     }
 

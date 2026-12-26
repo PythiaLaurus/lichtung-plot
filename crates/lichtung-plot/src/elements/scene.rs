@@ -1317,9 +1317,16 @@ pub enum ElementKind {
     },
     /// Explicit polygon or multi-polygon (preserving holes and fill rule).
     Polygon {
+        /// Owned single region.
+        geometry: Geometry2D,
+    },
+    /// Independent supplied records.
+    Geometry {
         /// Owned geometry.
         geometry: Geometry2D,
     },
+    /// Absolute rectangle edges supplied by the owning layer.
+    Rects,
     /// Band/ribbon spanning `(x, lower)` to `(x, upper)`.
     Ribbon {
         /// Optional inline `x`.
@@ -2050,9 +2057,20 @@ impl Element {
     #[must_use]
     pub fn polygon(geometry: impl Into<Geometry2D>) -> Self {
         let g = geometry.into();
-        let rule = g.fill_rule();
-        let mut el = Self::new(ElementKind::Polygon { geometry: g });
-        el.fill_rule = Some(rule);
+        let rule = match &g {
+            Geometry2D::Points(_)
+            | Geometry2D::Segments(_)
+            | Geometry2D::Rects(_)
+            | Geometry2D::Paths(_) => None,
+            _ => Some(g.fill_rule()),
+        };
+        let mut el = Self::new(match g {
+            Geometry2D::Path(_) | Geometry2D::Polygon(_) | Geometry2D::MultiPolygon(_) => {
+                ElementKind::Polygon { geometry: g }
+            }
+            _ => ElementKind::Geometry { geometry: g },
+        });
+        el.fill_rule = rule;
         el
     }
 
@@ -2757,7 +2775,18 @@ impl Element {
                 R::Path
             }
             ElementKind::Rect { .. } => R::Rectangle,
+            ElementKind::Rects => R::Rectangle,
             ElementKind::Polygon { .. } => R::Polygon,
+            ElementKind::Geometry { geometry } => match geometry {
+                Geometry2D::Points(_) => R::Point,
+                Geometry2D::Segments(_) => R::Segment,
+                Geometry2D::Rects(_) => R::Rectangle,
+                Geometry2D::Paths(_) => R::Path,
+                Geometry2D::Path(_)
+                | Geometry2D::Polygon(_)
+                | Geometry2D::MultiPolygon(_)
+                | Geometry2D::Polygons(_) => R::Polygon,
+            },
             ElementKind::Ribbon { .. } => R::Band,
             ElementKind::Text {
                 panel_tag: true, ..
@@ -2822,6 +2851,18 @@ impl Element {
             }
             ElementKind::Path { path: slot } => {
                 *slot = path;
+                if let Some(env) = self.closed_env.as_ref() {
+                    let owner = env
+                        .data_values
+                        .iter()
+                        .find(|v| v.info().role() == Some(crate::data::DataRole::Geometry))
+                        .and_then(|v| v.info().reference().owner());
+                    let original = crate::builder::data_access::inline_geometry(&self, owner, None);
+                    let env = Arc::make_mut(self.closed_env.as_mut().expect("present environment"));
+                    env.data_values
+                        .retain(|v| v.info().role() != Some(crate::data::DataRole::Geometry));
+                    env.data_values.extend(original);
+                }
                 Ok(self)
             }
             _ => Err(Error::Data(
@@ -2857,6 +2898,11 @@ impl Element {
             .flat_map(|e| &e.data_values)
             .map(|v| v.info().clone())
             .collect::<Vec<_>>();
+        if self.closed_env.is_none() {
+            if let Some(value) = crate::builder::data_access::inline_geometry(self, None, None) {
+                roles.push(value.info().clone());
+            }
+        }
         self.visit_direct_inputs(|value| roles.push(value.info().clone()));
         roles
     }
@@ -2920,6 +2966,11 @@ impl Element {
             let mut direct = Vec::new();
             self.visit_direct_inputs(|value| direct.push(value));
             return crate::data::select_value(&direct, selector);
+        }
+        if self.closed_env.is_none() {
+            if let Some(value) = crate::builder::data_access::inline_geometry(self, None, None) {
+                return crate::data::select_value(&[value], selector);
+            }
         }
         crate::data::select_value(vals, selector)
     }
@@ -3204,7 +3255,19 @@ impl Element {
                     )
                 }
             }
-            ElementKind::Polygon { geometry } => {
+            ElementKind::Geometry { geometry } if geometry.independent() => {
+                let mut acc = None;
+                for slot in 0..geometry.len() {
+                    crate::operation::check()?;
+                    let path = geometry.record_path(slot)?;
+                    acc = union_opt(
+                        acc,
+                        path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects),
+                    );
+                }
+                acc
+            }
+            ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
                 let path = geometry.to_path2d()?;
                 path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects)
             }
@@ -3579,7 +3642,11 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 && canon_bits(*w1) == canon_bits(*w2)
                 && canon_bits(*h1) == canon_bits(*h2)
         }
-        (ElementKind::Polygon { geometry: g1 }, ElementKind::Polygon { geometry: g2 }) => g1 == g2,
+        (ElementKind::Rects, ElementKind::Rects) => true,
+        (ElementKind::Polygon { geometry: g1 }, ElementKind::Polygon { geometry: g2 })
+        | (ElementKind::Geometry { geometry: g1 }, ElementKind::Geometry { geometry: g2 }) => {
+            g1 == g2
+        }
         (
             ElementKind::Ribbon {
                 x: x1,
@@ -3707,6 +3774,8 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
+    /// The layer's actual coordinate bindings form one compound Geometry role.
+    pub(crate) geometry_columns: bool,
     // Regional factories exchange the bound columns at acquisition. Interpolation
     // parameters still refer to the original logical predictor and response.
     pub(crate) axis_order: crate::builder::AxisOrder,
@@ -3847,7 +3916,8 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn new(elements: Vec<Element>) -> Self {
-        Self {
+        let mut layer = Self {
+            geometry_columns: false,
             axis_order: crate::builder::AxisOrder::Direct,
             stat: None,
             mapped_result: None,
@@ -3895,6 +3965,67 @@ impl AuthoredLayer {
             layer_key: crate::elements::LayerKey::Auto,
             from_read_element: false,
             binding_revisions: std::collections::HashMap::new(),
+        };
+        layer.bind_geometry();
+        layer
+    }
+
+    fn bind_geometry(&mut self) {
+        let layer = self;
+        // Bind to the standard axis columns once. This is also the route for
+        // Plot::add, panel placement and a detached element snapshot.
+        if let [el] = layer.elements.as_mut_slice() {
+            if let ElementKind::Geometry { geometry } = &el.kind {
+                match geometry {
+                    Geometry2D::Points(cols) => {
+                        let [x, y] = cols.as_ref().clone();
+                        layer.x = Some(x);
+                        layer.y = Some(y);
+                        el.kind = Element::point().kind;
+                        layer.geometry_columns = true;
+                    }
+                    Geometry2D::Segments(cols) | Geometry2D::Rects(cols) => {
+                        let [x0, b, c, y1] = cols.as_ref().clone();
+                        let rects = matches!(geometry, Geometry2D::Rects(_));
+                        let (y0, x1) = if rects { (c, b) } else { (b, c) };
+                        layer.x0 = Some(x0);
+                        layer.y0 = Some(y0);
+                        layer.x1 = Some(x1);
+                        layer.y1 = Some(y1);
+                        el.kind = if rects {
+                            ElementKind::Rects
+                        } else {
+                            Element::segment_template().kind
+                        };
+                        layer.geometry_columns = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn bound_geometry(&self) -> Option<Geometry2D> {
+        if !self.geometry_columns {
+            return None;
+        }
+        let [el] = self.elements.as_slice() else {
+            return None;
+        };
+        match &el.kind {
+            ElementKind::Point { x: None, y: None } => Some(Geometry2D::Points(Box::new([
+                self.x.clone()?,
+                self.y.clone()?,
+            ]))),
+            ElementKind::Segment { x0: None, .. } | ElementKind::Rects => {
+                let [x0, y0, x1, y1] = self.endpoint_columns()?.map(Clone::clone);
+                Some(if matches!(el.kind, ElementKind::Rects) {
+                    Geometry2D::Rects(Box::new([x0, x1, y0, y1]))
+                } else {
+                    Geometry2D::Segments(Box::new([x0, y0, x1, y1]))
+                })
+            }
+            _ => None,
         }
     }
 
@@ -3902,6 +4033,7 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
+            geometry_columns: self.geometry_columns,
             axis_order: self.axis_order,
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
@@ -4262,6 +4394,30 @@ impl AuthoredLayer {
     }
 
     fn validate_binding_sets(&self) -> Result<()> {
+        if self.geometry_columns {
+            let geometry=self.bound_geometry().ok_or_else(||Error::Data("geometry requires a single point, segment or rectangle with complete coordinate columns".into()))?;
+            if self.stat.is_some() || (self.x.is_some() && self.x0.is_some()) {
+                return Err(Error::Data(
+                    "geometry owns one coordinate set and cannot be recomputed by a Stat".into(),
+                ));
+            }
+            geometry.validate()?;
+        }
+        for el in super::ops::authored_declarations(&self.elements) {
+            match &el.kind {
+                ElementKind::Geometry { geometry } if geometry.columns().next().is_some() => {
+                    return Err(Error::Data(
+                        "columnar Geometry2D must own its layer; attach shapes separately".into(),
+                    ))
+                }
+                ElementKind::Rects if !self.geometry_columns => {
+                    return Err(Error::Data(
+                        "rectangle records require geometry columns".into(),
+                    ))
+                }
+                _ => {}
+            }
+        }
         let endpoint_count = [
             self.x0.is_some(),
             self.y0.is_some(),
@@ -4312,6 +4468,14 @@ impl AuthoredLayer {
             }
             Ok(())
         };
+        for el in super::ops::authored_declarations(&self.elements) {
+            if let ElementKind::Geometry {
+                geometry: geometry @ (Geometry2D::Paths(_) | Geometry2D::Polygons(_)),
+            } = &el.kind
+            {
+                check("geometry", geometry.len())?;
+            }
+        }
         let lengths = [
             ("x", self.x.as_ref().map(AxisValues::len)),
             ("y", self.y.as_ref().map(AxisValues::len)),
@@ -4564,10 +4728,23 @@ fn extend_element_bounds(
                 series(upper);
             }
         }
+        ElementKind::Geometry { geometry } if geometry.independent() => {
+            for slot in 0..geometry.len() {
+                crate::operation::checkpoint()?;
+                if keep(slot) {
+                    if let Some((x0, y0, x1, y1)) = geometry.record_path(slot)?.bounds() {
+                        include_bound(acc, if horizontal { x0 } else { y0 });
+                        include_bound(acc, if horizontal { x1 } else { y1 });
+                    }
+                }
+            }
+        }
         kind => {
             let bounds = match kind {
                 ElementKind::Path { path } => path.bounds(),
-                ElementKind::Polygon { geometry } => geometry.to_path2d()?.bounds(),
+                ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+                    geometry.to_path2d()?.bounds()
+                }
                 ElementKind::Rect {
                     x,
                     y,
@@ -4607,7 +4784,10 @@ impl From<MultiPolygon> for Element {
 }
 impl From<Geometry2D> for Element {
     fn from(geometry: Geometry2D) -> Self {
-        Self::polygon(geometry)
+        match geometry {
+            Geometry2D::Path(path) => Self::path(path),
+            value => Self::polygon(value),
+        }
     }
 }
 

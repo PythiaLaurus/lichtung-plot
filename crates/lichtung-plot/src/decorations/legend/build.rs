@@ -160,8 +160,14 @@ fn validate_build_element(root: &Element) -> Result<()> {
                 crate::data::source::reserve_source(&mut stack, children.len())?;
                 stack.extend(children.iter());
             }
+            ElementKind::Rects => {
+                return Err(crate::Error::Data(
+                    "legend rectangle records need a bound layer".into(),
+                ))
+            }
             ElementKind::Path { .. }
             | ElementKind::Polygon { .. }
+            | ElementKind::Geometry { .. }
             | ElementKind::Rect { .. }
             | ElementKind::ImageAsset { .. } => {}
         }

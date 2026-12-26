@@ -19,12 +19,20 @@ fn endpoints(
     frame: &FrameContext<'_>,
     i: usize,
 ) -> Option<[(f64, f64); 2]> {
-    let (ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. }) =
-        &el.kind
-    else {
-        return None;
-    };
-    if let (Some(a), Some(b), Some(c), Some(d)) = (x0, y0, x1, y1) {
+    if let ElementKind::Segment {
+        x0: Some(a),
+        y0: Some(b),
+        x1: Some(c),
+        y1: Some(d),
+    }
+    | ElementKind::Curve {
+        x0: Some(a),
+        y0: Some(b),
+        x1: Some(c),
+        y1: Some(d),
+        ..
+    } = &el.kind
+    {
         let [x, y, u, v] = [*a.get(i)?, *b.get(i)?, *c.get(i)?, *d.get(i)?];
         return [x, y, u, v]
             .into_iter()
@@ -161,6 +169,7 @@ fn build(
             }
             LineSpace::Data => shape.path(a, b),
         },
+        ElementKind::Rects => Path2D::from_points([a, (b.0, a.1), b, (a.0, b.1)], true),
         _ => Path2D::from_points([a, b], false),
     })
 }
@@ -308,7 +317,9 @@ fn record_path<'a>(
     theme: &ResolvedTheme,
     labels: &mut Vec<super::bracket::Label>,
 ) -> Result<Option<Cow<'a, Path2D>>> {
-    Ok(if el.get_bracket().is_some() {
+    Ok(if let ElementKind::Geometry { geometry } = &el.kind {
+        Some(Cow::Owned(geometry.record_path(slot)?.into_owned()))
+    } else if el.get_bracket().is_some() {
         super::bracket::project(el, layer, scales, slot, tf, frame, edit, theme, labels)
             .map_err(|e| super::bracket::error(e, el, layer, slot))?
             .map(Cow::Owned)
@@ -322,6 +333,41 @@ fn record_path<'a>(
             scales.map(|ctx| ctx.lines.carriers),
         )?
     })
+}
+
+fn supplied_paints(
+    el: &Element,
+    edit: Option<&LocalEditRecord>,
+    closed: bool,
+    default: &Stroke,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+) -> Result<(
+    Option<super::CanonicalSvgStroke>,
+    Option<super::CanonicalSvgPaint>,
+)> {
+    let mut styled = Cow::Borrowed(el);
+    if let Some(rec) = edit {
+        super::apply_authored_record(styled.to_mut(), rec, theme);
+    }
+    let paint = match &styled.fill {
+        StyleOverride::Set(p) => Some(super::resolve_paint(p, tf, frame, theme)?),
+        StyleOverride::Inherited if closed => {
+            Some(super::CanonicalSvgPaint::Solid(Color::rgb(49, 104, 142)))
+        }
+        StyleOverride::Disabled | StyleOverride::Inherited => None,
+    };
+    Ok((
+        resolve_style_stroke(
+            &styled.stroke,
+            (!closed).then_some(default),
+            tf,
+            frame,
+            theme,
+        )?,
+        paint,
+    ))
 }
 
 #[expect(
@@ -389,6 +435,9 @@ pub(super) fn prepare<'a>(
         {
             continue;
         }
+        let supplied = matches!(el.kind, ElementKind::Rects | ElementKind::Geometry { .. });
+        let closed = supplied && raw.has_closed_contour();
+        let rule = raw.get_fill_rule();
         let arrow = edit
             .as_ref()
             .and_then(|e| e.arrow)
@@ -402,7 +451,9 @@ pub(super) fn prepare<'a>(
         if path_css.is_empty() {
             continue;
         }
-        let (stroke, base_fill) = if let Some(rec) = &edit {
+        let (stroke, base_fill) = if supplied {
+            supplied_paints(el, edit.as_ref(), closed, &default, &tf, &frame, theme)?
+        } else if let Some(rec) = &edit {
             let mut stroke = match &rec.stroke {
                 StyleOverride::Inherited => el.stroke.clone(),
                 stroke => stroke.clone(),
@@ -419,7 +470,7 @@ pub(super) fn prepare<'a>(
             .as_ref()
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
-            .unwrap_or_default();
+            .unwrap_or(rule);
         crate::layout::fit::reserve_growth(shapes, 1, "native record shapes")?;
         shapes.push(PreparedShape {
             path_css: match gap {

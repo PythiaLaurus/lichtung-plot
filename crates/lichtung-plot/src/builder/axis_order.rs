@@ -239,6 +239,7 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
                     }
                 }
             }
+            ElementKind::Rects => {}
             ElementKind::Segment { x0, y0, x1, y1 } => {
                 swap(x0, y0);
                 swap(x1, y1);

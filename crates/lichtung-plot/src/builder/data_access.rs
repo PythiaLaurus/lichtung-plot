@@ -590,6 +590,62 @@ pub(crate) fn bar_point_layer_data(
     roles.values
 }
 
+fn geometry_component((name, column): (&str, &AxisValues)) -> DataComponentInfo {
+    let path = vec![name.into()];
+    match column {
+        AxisValues::Numeric(v) => DataComponentInfo::numeric(path, v),
+        AxisValues::Category(v) => DataComponentInfo::category(path, v),
+        AxisValues::Keys(v) => DataComponentInfo::raw_keys(path, v, None),
+        AxisValues::Date(v) => DataComponentInfo::date(path, v),
+        AxisValues::Instant(v) => DataComponentInfo::instant(path, v),
+        AxisValues::Duration(v) => DataComponentInfo::duration(path, v),
+    }
+}
+
+pub(crate) fn inline_geometry(
+    el: &crate::Element,
+    owner: Option<&ElementRef>,
+    rows: Option<&crate::data::SourceRows>,
+) -> Option<DataValue> {
+    use crate::elements::{ElementKind, Geometry2D};
+    let (payload, n, components) = match &el.kind {
+        ElementKind::Path { path } => (DataPayload::Path2D(path.clone()), 1, vec![]),
+        ElementKind::Polygon {
+            geometry: Geometry2D::MultiPolygon(mp),
+        } => (
+            DataPayload::MultiPolygon(mp.clone()),
+            mp.polygons().len(),
+            vec![],
+        ),
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => (
+            DataPayload::Geometry2D(geometry.clone()),
+            geometry.len(),
+            geometry.columns().map(geometry_component).collect(),
+        ),
+        _ => return None,
+    };
+    let domain = if let Some(owner) = owner {
+        DataDomainInfo::bound(
+            DataDomainRef::bound(owner, DomainSlot::Observations, &el.id),
+            n,
+            rows,
+            components,
+        )
+    } else {
+        DataDomainInfo::standalone(el.id.clone(), vec![n], components)
+    };
+    Some(DataValue::bound(
+        Some(Role::Geometry),
+        owner,
+        &el.id,
+        None,
+        payload,
+        Some(vec![n]),
+        None,
+        vec![domain],
+    ))
+}
+
 pub(crate) fn authored_layer_data(
     layer: &crate::elements::AuthoredLayer,
     owner: &ElementRef,
@@ -616,22 +672,46 @@ pub(crate) fn authored_layer_data(
         .clone()
         .or_else(|| marker_fallback.and_then(|(_, _, sr)| sr.cloned()));
     roles.authored_revisions = Some(&layer.binding_revisions);
-    if let Some(x) = layer
-        .x
-        .as_ref()
-        .or_else(|| marker_fallback.map(|(x, _, _)| x))
-    {
-        roles.axis(Role::X, x);
+    if let Some(mut geometry) = layer.bound_geometry() {
+        geometry.inherit_units(sources);
+        let fields = geometry.columns().map(geometry_component).collect();
+        let domain = roles.domain(DomainSlot::Observations, geometry.len(), fields);
+        roles.push(
+            Role::Geometry,
+            DataPayload::Geometry2D(geometry),
+            Some(vec![roles.length]),
+            None,
+            vec![domain],
+        );
+    } else if let [element] = layer.elements.as_slice() {
+        roles.values.extend(inline_geometry(
+            element,
+            Some(owner),
+            layer.source_rows.as_ref(),
+        ));
     }
-    if let Some(y) = layer
-        .y
-        .as_ref()
-        .or_else(|| marker_fallback.map(|(_, y, _)| y))
-    {
-        roles.axis(Role::Y, y);
+    if !layer.geometry_columns {
+        if let Some(x) = layer
+            .x
+            .as_ref()
+            .or_else(|| marker_fallback.map(|(x, _, _)| x))
+        {
+            roles.axis(Role::X, x);
+        }
+        if let Some(y) = layer
+            .y
+            .as_ref()
+            .or_else(|| marker_fallback.map(|(_, y, _)| y))
+        {
+            roles.axis(Role::Y, y);
+        }
     }
     roles.authored_sources = sources;
-    visit_auxiliary_columns(layer, |role, column| roles.axis(role, &column));
+    visit_auxiliary_columns(layer, |role, column| {
+        if !layer.geometry_columns || !matches!(role, Role::X0 | Role::X1 | Role::Y0 | Role::Y1) {
+            roles.axis(role, &column);
+        }
+    });
     // These observation roles are available to sample callbacks and
     // summaries, but cannot be passed through by point reductions.
     if let Some(crate::stats::FitWeights::Frequency(values)) = &layer.weights {

@@ -2289,6 +2289,7 @@ pub(in crate::values) fn payload_object(
 ) -> PyResult<Py<PyAny>> {
     use crate::values::{
         bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
+        elements::{PyGeometry2D, PyMultiPolygon, PyPath2D},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
         results::{PyBoxSummary, PyDensityProfiles, PyLetterValues},
         PyAlphaEncoding, PyHistogramGeometry,
@@ -2333,6 +2334,9 @@ pub(in crate::values) fn payload_object(
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
+        DataPayload::Geometry2D(native) => wrap!(PyGeometry2D, native),
+        DataPayload::Path2D(native) => wrap!(PyPath2D, native),
+        DataPayload::MultiPolygon(native) => wrap!(PyMultiPolygon, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
         DataPayload::BoxSummary(native) => wrap!(PyBoxSummary, native),
         DataPayload::LetterValues(native) => wrap!(PyLetterValues, native),

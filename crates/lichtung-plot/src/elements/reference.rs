@@ -843,6 +843,15 @@ impl Layer {
         matches!(self.declaration, LayerDeclaration::Authored(_))
     }
 
+    /// One authored geometry declaration with an independent original record domain.
+    pub fn geometry(shapes: super::Geometry2D) -> Result<Self> {
+        let layer = Self::new([super::Element::from(shapes)]);
+        if let LayerDeclaration::Authored(data) = &layer.declaration {
+            data.validate_alignment()?;
+        }
+        Ok(layer)
+    }
+
     /// Construct a standalone authored scientific layer holding ordered [`super::Element`] items (`01`).
     #[must_use]
     pub fn new(elements: impl IntoIterator<Item = super::Element>) -> Self {
@@ -1658,7 +1667,7 @@ impl From<super::MultiPolygon> for ElementSnapshot {
 }
 impl From<super::Geometry2D> for ElementSnapshot {
     fn from(geometry: super::Geometry2D) -> Self {
-        Self::Element(super::Element::polygon(geometry))
+        Self::Element(super::Element::from(geometry))
     }
 }
 impl From<super::DrawnElement> for ElementSnapshot {

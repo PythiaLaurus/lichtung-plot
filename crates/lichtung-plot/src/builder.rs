@@ -1518,6 +1518,17 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Draw supplied geometry on a Cartesian pair of trained axes. The
+    /// declaration is the first added layer; there is no statistical primary.
+    pub fn geometry(
+        shapes: crate::elements::Geometry2D,
+    ) -> crate::Result<Plot<crate::kind::Drawing>> {
+        use crate::coordinates::AxisRef;
+        Self::drawing()
+            .axes([AxisRef::X, AxisRef::Y])?
+            .add(crate::Layer::geometry(shapes)?)
+    }
+
     /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
     #[must_use]
     pub fn drawing() -> Plot<crate::kind::Drawing> {

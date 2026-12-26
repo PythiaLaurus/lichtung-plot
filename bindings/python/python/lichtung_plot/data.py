@@ -319,6 +319,9 @@ class DataValueType(_Enum):
     EVALUATION_GRID = "evaluation_grid"
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
+    GEOMETRY_2D = "geometry_2d"
+    PATH_2D = "path_2d"
+    MULTI_POLYGON = "multi_polygon"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
     BOX_SUMMARY = "box_summary"
     LETTER_VALUES = "letter_values"
@@ -413,12 +416,14 @@ if _TYPE_CHECKING:
     from .scales import Alpha
     from .plots import BarSpacing, Baseline, BoxSummary, DensityProfiles, HistogramGeometry, HistogramKde, LetterValues, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
+    from .elements import Geometry2D, MultiPolygon, Path2D
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
+    "Geometry2D", "MultiPolygon", "Path2D",
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
     "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
 ]

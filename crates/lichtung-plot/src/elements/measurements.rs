@@ -216,6 +216,7 @@ pub(crate) fn inline(kind: &Kind) -> (bool, bool) {
         | Kind::Path { .. }
         | Kind::Arc { cx: Some(_), .. }
         | Kind::Polygon { .. }
+        | Kind::Geometry { .. }
         | Kind::Ribbon { x: Some(_), .. }
         | Kind::PixelImage { .. } => (true, false),
         Kind::PathText { guide, .. } if matches!(guide.carrier, PathTextCarrier::Path(_)) => {
@@ -394,6 +395,7 @@ impl AuthoredLayer {
                 Kind::Point { x: None, .. }
                 | Kind::Line { x: None, .. }
                 | Kind::Arc { cx: None, .. }
+                | Kind::Rects
                 | Kind::Segment { x0: None, .. }
                 | Kind::Curve { x0: None, .. }
                 | Kind::Ribbon { x: None, .. }

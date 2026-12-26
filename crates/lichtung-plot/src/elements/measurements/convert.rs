@@ -174,6 +174,21 @@ fn path(mapping: &Mapping, path: &mut Path2D) -> Result<()> {
 
 fn geometry(mapping: &Mapping, shape: &mut Geometry2D) -> Result<()> {
     if mapping.iter().any(Option::is_some) {
+        if let Geometry2D::Paths(items) = shape {
+            for item in std::sync::Arc::make_mut(items) {
+                crate::operation::check()?;
+                path(mapping, item)?;
+            }
+            return Ok(());
+        }
+        if matches!(shape, Geometry2D::Polygons(_)) {
+            if mapping.iter().flatten().any(|c| !c.is_affine()) {
+                return Err(Error::Data(
+                    "polygon requires an affine coordinate conversion".into(),
+                ));
+            }
+            return shape.map_faces(|p| pair(mapping, p));
+        }
         let mut value = shape.to_path2d()?;
         path(mapping, &mut value)?;
         *shape = Geometry2D::Path(value);
@@ -414,7 +429,7 @@ impl Plan<'_> {
                     path(&at, p)?;
                 }
             }
-            Kind::Polygon { geometry: g } => geometry(&at, g)?,
+            Kind::Polygon { geometry: g } | Kind::Geometry { geometry: g } => geometry(&at, g)?,
             Kind::PixelImage { pixels: image } => pixels(&at, image)?,
             _ => {}
         }
