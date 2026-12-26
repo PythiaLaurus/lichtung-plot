@@ -529,8 +529,10 @@ fn reduce_numeric_column(
             })
         }
         IndicatorReduction::Summary(summary) => {
-            let estimate = match summary {
-                Summary::Function(_) => {
+            let estimate = match (summary, valid_values.as_slice()) {
+                // Avoid normalization error and intermediate overflow for a pair.
+                (Summary::Mean, [a, b]) => a.midpoint(*b),
+                (Summary::Function(_), _) => {
                     let ids = source_rows
                         .map(|rows| {
                             crate::data::source::collect_source(valid_slots.iter().map(|&slot| {
