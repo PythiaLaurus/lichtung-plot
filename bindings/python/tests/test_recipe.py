@@ -143,28 +143,38 @@ def test_reverse_slice_replays_explicit_stop_against_each_width():
 
 
 def test_recipe_wide_float_keys_do_not_alias_rounded_numeric_values():
+    import math
+
     import lichtung_plot as lp
     import numpy as np
     import pandas as pd
     from lichtung_plot.data import UnavailableKey
     from lichtung_plot.scales import Alpha
 
-    if np.finfo(np.longdouble).nmant <= np.finfo(np.float64).nmant:
-        pytest.skip("requires distinct keys that collapse in binary64")
-    one = np.longdouble(1)
-    near = np.nextafter(one, np.longdouble(2))
     frame = pd.DataFrame({"x": [0.0, 1.0], 1.0: [5.0, 6.0], 2.0: [7.0, 8.0]})
     plot = lp.line(frame, x="x", y=lp.cols[1.0, 2.0]).line_alpha(
         Alpha.columns([0.25, 0.75], column_key=[1.0, 2.0])
     )
     recipe = plot.get_recipe()
     recipe.set_binding_source("line_alpha", binding="line_alpha_key")
-    built = recipe.build({"data": frame, "line_alpha_key": [one, near]})
-    keys, values = built.get_line_alpha().get_keyed()
-    first, second = keys.columns[0].values
-    assert isinstance(first, UnavailableKey) and isinstance(second, UnavailableKey)
-    assert first != second
-    assert values.values == (1.0, 1.0)
+
+    # Exercise binary64 even on hosts with extended precision. Approach 1 from
+    # below so both adjacent values are in the allowed alpha range.
+    for scalar in (np.float64, np.longdouble):
+        one = scalar(1)
+        near = np.nextafter(one, scalar(0))
+        built = recipe.build({"data": frame, "line_alpha_key": [one, near]})
+        keys, values = built.get_line_alpha().get_keyed()
+        first, second = keys.columns[0].values
+        if np.finfo(scalar).nmant > np.finfo(np.float64).nmant:
+            assert isinstance(first, UnavailableKey)
+            assert isinstance(second, UnavailableKey)
+            assert first != second
+            assert values.values == (1.0, 1.0)
+        else:
+            expected = (1.0, math.nextafter(1.0, 0.0))
+            assert (first, second) == expected
+            assert values.values == expected
 
 
 def test_recipe_tuple_key_vectors_do_not_become_rectangles():

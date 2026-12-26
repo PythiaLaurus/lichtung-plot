@@ -278,7 +278,7 @@ jobs:
               pytest=9.1.1
             fi
             uv pip install --only-binary=:all: --python "$executable" "pytest==$pytest"
-            "$executable" -I -B -m pytest -q -p no:cacheprovider bindings/python/tests/test_lifecycle.py
+            "$executable" -I -B -m pytest -q -p no:cacheprovider bindings/python/tests/test_lifecycle.py --junitxml="$OUTPUT/lifecycle-$version.xml"
             uv pip install --only-binary=:all: --python "$executable" -r bindings/python/tests/providers.txt
             just python-test --import-mode=importlib -p no:cacheprovider --junitxml="$OUTPUT/runtime-$version.xml"
             if [[ "$version" == 3.13.* ]]; then
@@ -289,15 +289,7 @@ jobs:
             fi
             uv pip freeze --python "$executable" > "$OUTPUT/environment-$version.txt"
           done
-          python - <<'PY'
-          import os, pathlib, xml.etree.ElementTree as ET
-          reports = list(pathlib.Path(os.environ["OUTPUT"]).glob("runtime-*.xml"))
-          assert len(reports) == 2
-          for path in reports:
-              suites = list(ET.parse(path).getroot().iter("testsuite"))
-              assert sum(int(s.get("tests", 0)) for s in suites) > 0
-              assert all(int(s.get(key, 0)) == 0 for s in suites for key in ("skipped", "failures", "errors"))
-          PY
+          python -I -B bindings/python/tests/check_runtime_reports.py "$OUTPUT" 3.10.19 3.13.11
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: accepted-${{ matrix.product }}-${{ matrix.target }}-${{ github.sha }}
@@ -399,7 +391,7 @@ jobs:
           with (work / "output/publication-3.10.json").open("wb") as receipt:
               subprocess.run([python, "-I", "-B", str(root / "tests/check_publication.py"), "--output", "/work/output/media-3.10"], env=env, check=True, stdout=receipt)
           subprocess.run([*pip, "pytest==8.4.2"], env=env, check=True)
-          subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "tests/test_lifecycle.py")], env=env, check=True)
+          subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "tests/test_lifecycle.py"), "--junitxml=/work/output/lifecycle-3.10.xml"], env=env, check=True)
           subprocess.run([*pip, "-r", "/work/wheelhouse/providers.txt"], env=env, check=True)
           subprocess.run([python, "-I", "-B", "-m", "pytest", "-q", "--import-mode=importlib", "-p", "no:cacheprovider", str(root / "tests"), "--junitxml=/work/output/runtime-3.10.xml"], env=env, check=True)
           freeze = subprocess.check_output([python, "-I", "-B", "-m", "pip", "freeze", "--all"], env=env, text=True)
@@ -418,7 +410,9 @@ jobs:
           executable="$RUNNER_TEMP/acceptance/bin/python"
           uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
           "$executable" -I -B bindings/python/tests/check_publication.py --output "$OUTPUT/media-3.13" > "$OUTPUT/publication-3.13.json"
-          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 -r bindings/python/tests/providers.txt mypy==1.20.2 jsonschema==4.25.1
+          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1
+          "$executable" -I -B -m pytest -q -p no:cacheprovider bindings/python/tests/test_lifecycle.py --junitxml="$OUTPUT/lifecycle-3.13.xml"
+          uv pip install --only-binary=:all: --python "$executable" -r bindings/python/tests/providers.txt mypy==1.20.2 jsonschema==4.25.1
           export LICHTUNG_PYTHON="$executable"
           "$executable" -I -B -m pytest -q --import-mode=importlib -p no:cacheprovider bindings/python/tests --junitxml="$OUTPUT/runtime-3.13.xml"
           "$executable" -I -B bindings/python/tests/check_typing.py
@@ -426,15 +420,7 @@ jobs:
           "$executable" -I -B bindings/python/examples/four_inputs.py "$OUTPUT/examples"
           "$executable" -I -B bindings/python/examples/complete_appearance.py "$OUTPUT/examples"
           uv pip freeze --python "$executable" > "$OUTPUT/environment-3.13.txt"
-          python - <<'PY'
-          import os, pathlib, xml.etree.ElementTree as ET
-          reports = list(pathlib.Path(os.environ["OUTPUT"]).glob("runtime-*.xml"))
-          assert len(reports) == 2
-          for path in reports:
-              suites = list(ET.parse(path).getroot().iter("testsuite"))
-              assert sum(int(s.get("tests", 0)) for s in suites) > 0
-              assert all(int(s.get(key, 0)) == 0 for s in suites for key in ("skipped", "failures", "errors"))
-          PY
+          python -I -B bindings/python/tests/check_runtime_reports.py "$OUTPUT" 3.10 3.13
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: accepted-x86_64-unknown-linux-gnu-${{ github.sha }}
