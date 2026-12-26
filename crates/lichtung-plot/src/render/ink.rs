@@ -349,15 +349,31 @@ pub(crate) fn append_dot(
     point: Point,
     stroke: &super::vector::CanonicalSvgStroke,
 ) {
+    out.extend_bez(&dot_outline(point, stroke.width, stroke.cap));
+}
+
+pub(crate) fn dot_outline(point: Point, width: f64, cap: LineCap) -> BezPath {
     use kurbo::Shape;
-    let ink = match stroke.cap {
-        LineCap::Butt => return,
-        LineCap::Round => kurbo::Circle::new(point, stroke.width / 2.).to_path(0.0001),
-        LineCap::Square => {
-            kurbo::Rect::from_center_size(point, (stroke.width, stroke.width)).to_path(0.0001)
+    match cap {
+        LineCap::Butt => BezPath::new(),
+        LineCap::Round => kurbo::Circle::new(point, width / 2.).to_path(0.0001),
+        LineCap::Square => kurbo::Rect::from_center_size(point, (width, width)).to_path(0.0001),
+    }
+}
+
+pub(crate) fn dash_phase_is_on(dashes: &[f64], dashoffset: f64) -> bool {
+    let period: f64 = dashes.iter().sum();
+    if period <= 0.0 {
+        return true;
+    }
+    let mut phase = dashoffset.rem_euclid(period);
+    for (i, &len) in dashes.iter().enumerate() {
+        if phase < len || (phase == 0.0 && len == 0.0 && i.is_multiple_of(2)) {
+            return i.is_multiple_of(2);
         }
-    };
-    out.extend_bez(&ink);
+        phase -= len;
+    }
+    true
 }
 
 /// A dashed curve can leave the clip entirely in a blank
@@ -409,6 +425,36 @@ fn dashed_runs(
     dash_ink(path, stroke.dashoffset, &cycle, measure)
 }
 
+/// A close immediately after a move is a zero-length segment. Without an
+/// explicit segment Kurbo's dash iterator can emit a stray close, or reuse
+/// the previous contour's last segment. Keep real closing joins intact.
+pub(crate) fn dash_elements(path: &BezPath) -> impl Iterator<Item = PathEl> + '_ {
+    let mut start = None;
+    let mut closed = false;
+    path.iter().filter_map(move |el| {
+        match el {
+            PathEl::MoveTo(point) => {
+                start = Some(point);
+                closed = false;
+            }
+            PathEl::ClosePath => {
+                if closed {
+                    return None;
+                }
+                closed = true;
+                if let Some(point) = start.take() {
+                    return Some(PathEl::LineTo(point));
+                }
+            }
+            _ => {
+                start = None;
+                closed = false;
+            }
+        }
+        Some(el)
+    })
+}
+
 pub(crate) fn dash_ink(
     path: &BezPath,
     offset: f64,
@@ -430,7 +476,7 @@ pub(crate) fn dash_ink(
     }
     let mut ink = InkExtent::Empty;
     let mut run = BezPath::new();
-    for el in kurbo::dash(path.iter(), offset, cycle) {
+    for el in kurbo::dash(dash_elements(path), offset, cycle) {
         crate::operation::check()?;
         if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
             ink = ink.union(measure(&run)?);
@@ -716,7 +762,7 @@ fn stroke_ink(
     } else {
         // Do not expand arbitrarily many subpixel dashes for an extent.
         // An unresolved extent falls back to the conservative stroke box.
-        let mut runs = kurbo::dash(path.iter(), stroke.dashoffset, &dashes);
+        let mut runs = kurbo::dash(dash_elements(path), stroke.dashoffset, &dashes);
         let extent = linear_path_stroke(runs.by_ref().take(1_000_000), &pen, frame)?;
         Ok(if runs.next().is_none() {
             extent

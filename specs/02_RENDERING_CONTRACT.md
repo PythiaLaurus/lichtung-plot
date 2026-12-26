@@ -2948,6 +2948,9 @@ paper; white overpaint and other colours require
 inside each placed object, including the reset at shipout.
 
 Solid fills and pen outlines use TeX rules under rectangular clips.
+A zero-length subpath with an explicit drawing command retains its round
+or square cap when the initial dash phase is on. A move alone or a butt
+cap contributes no ink at that point.
 Axis-aligned edges retain their dimensions; curves and slopes use narrow
 bands. A strip that rounds to zero at the six-decimal bp output precision
 is omitted during subdivision. A visible mark cannot disappear in its

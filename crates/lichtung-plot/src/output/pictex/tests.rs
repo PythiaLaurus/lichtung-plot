@@ -177,12 +177,20 @@ fn pictex_compound_fill_preserves_hole_and_dashed_curve() -> Result<()> {
             .no_stroke(),
     )?;
     let curve = Path2D::new()
+        .move_to(80., 16.)?
+        .close()
         .move_to(8., 64.)?
-        .quad_to(48., 40., 88., 64.)?;
+        .quad_to(48., 40., 88., 64.)?
+        .move_to(64., 16.)?
+        .line_to(64., 16.)?;
     // At x = 12, 16, 20 the curve lies in a dash, its gap, and the
     // next dash. A solid curve also tests coincident subdivision levels.
-    for dashed in [false, true] {
-        let mut pen = Stroke::new(ink, 2.)?;
+    for (dashed, cap) in [
+        (true, LineCap::Butt),
+        (false, LineCap::Round),
+        (true, LineCap::Round),
+    ] {
+        let mut pen = Stroke::new(ink, 2.)?.cap(cap);
         if dashed {
             pen = pen.pattern(LinePattern::dashes([8., 4.], 1.)?);
         }
@@ -211,6 +219,10 @@ fn pictex_compound_fill_preserves_hole_and_dashed_curve() -> Result<()> {
         assert!(painted(12., 61.72) && painted(20., 57.88));
         assert_eq!(painted(16., 59.68), !dashed);
         assert!(!painted(48., 64.));
+        // A true zero-length contour paints a round cap even next to a curve.
+        assert_eq!(painted(64., 16.), cap == LineCap::Round);
+        assert_eq!(painted(80., 16.), cap == LineCap::Round);
+        assert!(!painted(64.9, 16.9));
     }
     Ok(())
 }

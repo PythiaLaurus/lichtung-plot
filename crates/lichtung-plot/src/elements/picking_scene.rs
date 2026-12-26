@@ -26,7 +26,7 @@ use crate::render::backend::{
 };
 use crate::render::coordinates::{CanonicalBox, CanonicalPoint, CanonicalRoundedBox};
 use crate::render::ink::geometry::{self, close_for_fill, covers_rect};
-use crate::render::ink::stroke_outline;
+use crate::render::ink::{dash_elements, dash_phase_is_on, stroke_outline};
 use crate::render::pixel_field::FrozenPixelImage;
 use crate::render::primitives::{
     CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalMarkers,
@@ -501,7 +501,7 @@ impl ExpandedStroke {
             } else {
                 0.0
             };
-            let dashed = kurbo::dash(bez.iter(), offset, &st.dashes);
+            let dashed = kurbo::dash(dash_elements(bez), offset, &st.dashes);
             stroke_outline(dashed, st.width, st.cap, st.join, st.miter_limit)
         };
         let zero_caps =
@@ -630,21 +630,6 @@ fn collect_zero_length_caps(
         }
     }
     out
-}
-
-fn dash_phase_is_on(dashes: &[f64], dashoffset: f64) -> bool {
-    let period: f64 = dashes.iter().sum();
-    if period <= 0.0 {
-        return true;
-    }
-    let mut phase = dashoffset.rem_euclid(period);
-    for (i, &len) in dashes.iter().enumerate() {
-        if phase < len || (phase == 0.0 && len == 0.0 && i.is_multiple_of(2)) {
-            return i.is_multiple_of(2);
-        }
-        phase -= len;
-    }
-    true
 }
 
 fn eval_subpath_arclen(
