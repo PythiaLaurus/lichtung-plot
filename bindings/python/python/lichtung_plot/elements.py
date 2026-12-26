@@ -153,6 +153,8 @@ class ElementRole(_Enum):
     STEM_HEAD = "stem_head"
     FIT_LINE = "fit_line"
     DATA_LABEL = "data_label"
+    INDICATOR_NUMBER = "indicator_number"
+    INDICATOR_DELTA = "indicator_delta"
     STATUS_LABEL = "status_label"
     MISSING_MARK = "missing_mark"
     MISSING_ROW = "missing_row"
