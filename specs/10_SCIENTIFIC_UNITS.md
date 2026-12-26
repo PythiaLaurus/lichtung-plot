@@ -138,7 +138,8 @@ time spans keep exact temporal endpoints.
 
 For a nonlinear display conversion, form relative error bounds at the original
 matrix estimate or numeric span end. Express both nonnegative distances in
-that point's difference unit, then convert `end - minus` and `end + plus`
+that point's difference unit. A bare distance inherits the source axis unit
+even when the end column carries a different prefix. Then convert `end - minus` and `end + plus`
 as positions. Order the displayed bounds while retaining the original offset
 bindings and members. Signed heights still require an affine conversion.
 

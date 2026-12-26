@@ -276,7 +276,8 @@ def test_span_errors_follow_the_rebound_end(tmp_path):
     plot = lp.horizontal_bar(**data, minus=N.measured([500.], "ms"), plus=[1.])
     plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency())
     recipe = plot.recipe(tmp_path / "span.toml")
-    data.update(end=N.measured([3.], "s"), error_plus=[3.])
+    # A bare arm still denotes seconds when the new end is in milliseconds.
+    data.update(end=N.measured([3000.], "ms"), error_plus=[3.])
 
     def rebound(ms):
         return recipe.build(dict(data, error_minus=N.measured([ms], "ms"))).stat_result()

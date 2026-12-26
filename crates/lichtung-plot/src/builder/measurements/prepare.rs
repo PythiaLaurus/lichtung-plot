@@ -1387,12 +1387,14 @@ fn bar_offset_bounds(
     displayed: &NumericValues,
     minus: &mut NumericValues,
     plus: &mut NumericValues,
+    source: &Unit,
     position: &crate::units::Converter,
     rows: Option<&[usize]>,
 ) -> Result<Bounds> {
     let unit = position.source();
     let endpoint = |offset: &mut NumericValues, subtract: bool| {
-        convert_delta(offset, unit, unit, None, rows)?;
+        // Bare offsets inherit the axis source, just as on the affine path.
+        convert_delta(offset, source, unit, None, rows)?;
         offset.map_measurements(position.target(), |row, distance| {
             if distance < 0.0 {
                 return Err(Error::Data(
@@ -1578,7 +1580,7 @@ impl PlotInput {
                         let position = unit.converter_in(target, relation)?;
                         if !position.is_affine() {
                             *error = Some(BarErrorSpec::Bounds(bar_offset_bounds(
-                                &original, end, minus, plus, &position, rows,
+                                &original, end, minus, plus, source, &position, rows,
                             )?));
                             return Ok(());
                         }
