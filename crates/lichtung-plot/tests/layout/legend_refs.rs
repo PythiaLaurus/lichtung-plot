@@ -77,9 +77,18 @@ fn replace_reuses_native_groups_and_members_at_their_real_owner() -> Result<()> 
     let display = svg(out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     let mut hits = Vec::new();
+    let mut paints = Vec::new();
+    let panel = out
+        .layout_report()?
+        .rect(&lichtung_plot::layout::RectRef::panel(owner.clone()))?;
     for circle in doc.descendants().filter(|node| node.has_tag_name("circle")) {
         let cx = circle.attribute("cx").unwrap().parse::<f64>().unwrap();
         let cy = circle.attribute("cy").unwrap().parse::<f64>().unwrap();
+        if cx < panel.left() {
+            continue;
+        }
+        let fill = Color::hex(circle.attribute("fill").unwrap())?;
+        paints.push((fill.red(), fill.green(), fill.blue()));
         for hit in frame.hit_test((cx, cy))? {
             if hit.panel() != &owner {
                 continue;
@@ -103,7 +112,10 @@ fn replace_reuses_native_groups_and_members_at_their_real_owner() -> Result<()> 
     };
     let (a, b, repeated) = (at(0, 0), at(1, 1), at(3, 0));
     assert_ne!(a, b);
+    // A complete native section keeps automatic glyphs. Only individually
+    // selected members acquire authored symbol addresses.
     assert_eq!(repeated, a);
+    assert_eq!(paints, [a, b, a, b, a]);
     Ok(())
 }
 
@@ -132,6 +144,8 @@ fn replace_selects_ordered_pair_fields_and_keys() -> Result<()> {
         .visible_bounds()
         .is_some());
     assert!(out.text_metrics(TextTarget::guide_entry(0, 1)).is_err());
+    let display = svg(&out)?;
+    assert!(display.contains(">Arm × Site</text>") && display.contains(">A, Y</text>"));
     let reversed = LegendRef::group(LegendGroupKind::Entries)
         .fields(["site", "arm"])?
         .entry_pair([("arm", "a"), ("site", "y")])?;
@@ -229,6 +243,8 @@ fn shared_replace_reuses_merged_colorbar_without_extra_formatting() -> Result<()
         Ok(pixels.as_bytes()[offset..offset + 4].try_into().unwrap())
     };
     let common = color_at(0, 0.75)?;
+    assert_eq!(svg(&out)?.matches(">tick-0</text>").count(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!([color_at(1, 0.25)?, color_at(2, 0.25)?], [common; 2]);
     assert_ne!(color_at(0, 0.25)?, common);
 
@@ -301,26 +317,25 @@ fn replace_alpha_reference_formats_only_the_selected_channel_once() -> Result<()
         for call in &calls {
             call.store(0, Ordering::SeqCst);
         }
-        plot.clone().legend_content(content).render().is_ok()
+        plot.clone().legend_content(content).render()
     };
     let power = LegendRef::group(LegendGroupKind::Alpha).field("power");
-    assert!(run(LegendContent::replace([power.clone(), power])?));
+    let point = run(LegendContent::replace([power.clone(), power])?)?;
+    let point = svg(&point)?;
+    assert_eq!(point.matches("point-0</text>").count(), 4);
+    assert!(!point.contains("line-0"));
     assert_eq!(count(), (1, 0));
-    assert!(run(LegendContent::replace([LegendRef::group(
-        LegendGroupKind::Alpha,
-    )
-    .field("weight")])?));
+    let alpha = LegendRef::group(LegendGroupKind::Alpha);
+    let weight = alpha.clone().field("weight");
+    let line = run(LegendContent::replace([weight.clone()])?)?;
+    let line = svg(&line)?;
+    assert_eq!(line.matches("line-0</text>").count(), 2);
+    assert!(!line.contains("point-0"));
     assert_eq!(count(), (0, 1));
-    assert!(!run(LegendContent::replace([LegendRef::group(
-        LegendGroupKind::Alpha
-    )])?));
-    assert_eq!(count(), (0, 0));
-    assert!(!run(LegendContent::replace([LegendRef::group(
-        LegendGroupKind::Alpha
-    )
-    .field("weight")
-    .alpha_interval(1., 2.)])?));
-    assert_eq!(count(), (0, 0));
+    for invalid in [alpha, weight.alpha_interval(1., 2.)] {
+        assert!(run(LegendContent::replace([invalid])?).is_err());
+        assert_eq!(count(), (0, 0));
+    }
     Ok(())
 }
 
@@ -461,7 +476,8 @@ fn shared_alpha_unit_target_and_domain_disambiguate_before_formatting() -> Resul
         .target(AlphaTarget::Fill)
         .unit(AlphaUnitKind::Bin)
         .domain(0., 10.)?;
-    run(exact)?;
+    let out = run(exact)?;
+    assert_eq!(svg(&out)?.matches(">x0</text>").count(), 1);
     assert_eq!((bin_n.load(SeqCst), agg_n.load(SeqCst)), (1, 0));
     Ok(())
 }
@@ -495,6 +511,10 @@ fn owner_filters_shared_legend_members_and_aliases() -> Result<()> {
         .text_metrics(TextTarget::guide_entry(0, 2))?
         .visible_bounds()
         .is_some());
+    let shown = svg(&out)?;
+    for key in ["A", "B", "C"] {
+        assert_eq!(shown.matches(&format!(">{key}</text>")).count(), 1);
+    }
     assert!(page
         .clone()
         .legend_content(LegendContent::replace([entries((0, 0)).entry("C")])?)
@@ -515,9 +535,11 @@ fn owner_filters_shared_legend_members_and_aliases() -> Result<()> {
             .owner(owner)
             .alpha_sample(level)
     };
-    page.clone()
+    let selected = page
+        .clone()
         .legend_content(LegendContent::replace([alpha((0, 1), "c")])?)
         .render()?;
+    assert_eq!(svg(&selected)?.matches(">C</text>").count(), 1);
     assert!(page
         .legend_content(LegendContent::replace([alpha((0, 0), "c")])?)
         .render()
@@ -549,7 +571,22 @@ fn shared_guide_uses_the_union_but_checks_members_on_the_exact_facet() -> Result
         .clone()
         .legend_content(LegendContent::replace([owner.clone()])?)
         .render()?;
-    out.text_metrics(TextTarget::guide_entry(0, 2))?;
+    let selected = page
+        .clone()
+        .legend_content(LegendContent::replace([owner.clone().entry("B")])?)
+        .render()?;
+    for (output, expected) in [(&out, vec!["A", "B", "C"]), (&selected, vec!["B"])] {
+        let display = svg(output)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let mut keys: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .filter(|text| matches!(*text, "A" | "B" | "C"))
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, expected);
+    }
     // A belongs to N only; the common palette and legend do not give S that entry.
     let err = page
         .legend_content(LegendContent::replace([owner.entry("A")])?)
