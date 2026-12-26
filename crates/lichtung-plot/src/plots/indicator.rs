@@ -75,7 +75,10 @@ impl IndicatorDeltaStatus {
 
 /// Same-operation scientific result emitted by a prepared `Indicator` plot.
 #[derive(Debug, Clone)]
-pub struct IndicatorResult {
+pub struct IndicatorResult(Box<IndicatorData>);
+
+#[derive(Debug, Clone)]
+struct IndicatorData {
     value: Option<f64>,
     exact_value: Option<ExactInteger>,
     source_value: Option<f64>,
@@ -109,167 +112,167 @@ impl IndicatorResult {
     /// Resolved displayed primary value as binary64, or `None` in supplied-delta mode.
     #[must_use]
     pub const fn value(&self) -> Option<f64> {
-        self.value
+        self.0.value
     }
 
     /// Exact arbitrary-precision integer value when the displayed value is exact integer.
     #[must_use]
     pub const fn exact_value(&self) -> Option<&ExactInteger> {
-        self.exact_value.as_ref()
+        self.0.exact_value.as_ref()
     }
 
     /// Primary value in its source unit before target-unit conversion.
     #[must_use]
     pub const fn source_value(&self) -> Option<f64> {
-        self.source_value
+        self.0.source_value
     }
 
     /// Exact arbitrary-precision integer value in its source unit before target-unit conversion.
     #[must_use]
     pub const fn source_exact_value(&self) -> Option<&ExactInteger> {
-        self.source_exact_value.as_ref()
+        self.0.source_exact_value.as_ref()
     }
 
     /// Displayed physical unit of the primary value, if measured.
     #[must_use]
     pub const fn value_unit(&self) -> Option<&Unit> {
-        self.value_unit.as_ref()
+        self.0.value_unit.as_ref()
     }
 
     /// Original physical unit of the primary value before target-unit conversion.
     #[must_use]
     pub const fn source_value_unit(&self) -> Option<&Unit> {
-        self.source_value_unit.as_ref()
+        self.0.source_value_unit.as_ref()
     }
 
     /// Rendered text label for `ElementRole::IndicatorNumber`, if present.
     #[must_use]
     pub fn value_label(&self) -> Option<&str> {
-        self.value_label.as_deref()
+        self.0.value_label.as_deref()
     }
 
     /// Explicit column reduction applied to the primary value, if sourced from a column.
     #[must_use]
     pub const fn value_reduction(&self) -> Option<&IndicatorReduction> {
-        self.value_reduction.as_ref()
+        self.0.value_reduction.as_ref()
     }
 
     /// Original contributing source members for the primary value when sourced from a column.
     #[must_use]
     pub const fn value_members(&self) -> Option<&SourceMembers> {
-        self.value_members.as_ref()
+        self.0.value_members.as_ref()
     }
 
     /// Effective reference value expressed in the display unit, if a delta was computed.
     #[must_use]
     pub const fn reference(&self) -> Option<f64> {
-        self.reference
+        self.0.reference
     }
 
     /// Exact arbitrary-precision reference integer when exact in the display unit.
     #[must_use]
     pub const fn exact_reference(&self) -> Option<&ExactInteger> {
-        self.exact_reference.as_ref()
+        self.0.exact_reference.as_ref()
     }
 
     /// Explicit reference value in its original source unit.
     #[must_use]
     pub const fn source_reference(&self) -> Option<f64> {
-        self.source_reference
+        self.0.source_reference
     }
 
     /// Exact arbitrary-precision reference integer in its original source unit.
     #[must_use]
     pub const fn source_exact_reference(&self) -> Option<&ExactInteger> {
-        self.source_exact_reference.as_ref()
+        self.0.source_exact_reference.as_ref()
     }
 
     /// Displayed unit of the reference value, if measured.
     #[must_use]
     pub const fn reference_unit(&self) -> Option<&Unit> {
-        self.reference_unit.as_ref()
+        self.0.reference_unit.as_ref()
     }
 
     /// Original source unit of the reference value.
     #[must_use]
     pub const fn source_reference_unit(&self) -> Option<&Unit> {
-        self.source_reference_unit.as_ref()
+        self.0.source_reference_unit.as_ref()
     }
 
     /// True when a delta mode was requested without an explicit reference and therefore
     /// used this exact preparation's resolved primary value as its reference.
     #[must_use]
     pub const fn reference_was_omitted(&self) -> bool {
-        self.reference_was_omitted
+        self.0.reference_was_omitted
     }
 
     /// Explicit column reduction applied to the reference, if sourced from a column.
     #[must_use]
     pub const fn reference_reduction(&self) -> Option<&IndicatorReduction> {
-        self.reference_reduction.as_ref()
+        self.0.reference_reduction.as_ref()
     }
 
     /// Original contributing source members for the reference when sourced from a column.
     #[must_use]
     pub const fn reference_members(&self) -> Option<&SourceMembers> {
-        self.reference_members.as_ref()
+        self.0.reference_members.as_ref()
     }
 
     /// Computed or supplied delta value, or `None` when absent or unavailable.
     #[must_use]
     pub const fn delta(&self) -> Option<f64> {
-        self.delta
+        self.0.delta
     }
 
     /// Exact arbitrary-precision delta integer when available as an exact integer.
     #[must_use]
     pub const fn exact_delta(&self) -> Option<&ExactInteger> {
-        self.exact_delta.as_ref()
+        self.0.exact_delta.as_ref()
     }
 
     /// Requested or supplied delta calculation mode (`Absolute` or `Relative`).
     #[must_use]
     pub const fn delta_kind(&self) -> Option<Delta> {
-        self.delta_kind
+        self.0.delta_kind
     }
 
     /// Availability status of the delta channel.
     #[must_use]
     pub const fn delta_status(&self) -> IndicatorDeltaStatus {
-        self.delta_status
+        self.0.delta_status
     }
 
     /// Physical unit of the delta (difference unit for measured absolute delta,
     /// dimensionless `1` or `%` for measured relative delta).
     #[must_use]
     pub const fn delta_unit(&self) -> Option<&Unit> {
-        self.delta_unit.as_ref()
+        self.0.delta_unit.as_ref()
     }
 
     /// Rendered text label for `ElementRole::IndicatorDelta`, including any
     /// semantic unavailability message when `delta_status() == Unavailable`.
     #[must_use]
     pub fn delta_label(&self) -> Option<&str> {
-        self.delta_label.as_deref()
+        self.0.delta_label.as_deref()
     }
 
     /// Semantic explanation when `delta_status() == IndicatorDeltaStatus::Unavailable`.
     #[must_use]
     pub fn unavailable_reason(&self) -> Option<&str> {
-        self.unavailable_reason.as_deref()
+        self.0.unavailable_reason.as_deref()
     }
 
     /// True when this indicator was constructed with a precomputed supplied delta
     /// (`Plot::indicator_delta`), without inverting or fabricating a primary value.
     #[must_use]
     pub const fn supplied_delta(&self) -> bool {
-        self.supplied_delta
+        self.0.supplied_delta
     }
 
     /// Combined contributing source members for the delta when derived from columns.
     #[must_use]
     pub const fn delta_members(&self) -> Option<&SourceMembers> {
-        self.delta_members.as_ref()
+        self.0.delta_members.as_ref()
     }
 }
 
@@ -1011,7 +1014,7 @@ pub(crate) fn prepare(
                 0
             };
 
-            let result = IndicatorResult {
+            let result = IndicatorResult(Box::new(IndicatorData {
                 value: None,
                 exact_value: None,
                 source_value: None,
@@ -1039,7 +1042,7 @@ pub(crate) fn prepare(
                 unavailable_reason: None,
                 supplied_delta: true,
                 delta_members: None,
-            };
+            }));
             Ok(PreparedIndicator {
                 result,
                 value_slots: Vec::new(),
@@ -1205,8 +1208,8 @@ pub(crate) fn prepare(
 
             if let Some(kind) = *delta {
                 let (ref_q, r_src_f64, r_src_exact) = if let Some(ref_r) = &reduced_ref {
-                    ref_reduction = ref_r.reduction.clone();
-                    ref_slots = ref_r.slots.clone();
+                    ref_reduction.clone_from(&ref_r.reduction);
+                    ref_slots.clone_from(&ref_r.slots);
                     (&ref_r.exact_q, ref_r.source_f64, ref_r.source_exact.clone())
                 } else {
                     // Omitted reference uses this exact same preparation's value.
@@ -1218,7 +1221,7 @@ pub(crate) fn prepare(
                 };
                 if !reference_was_omitted {
                     source_ref_f64 = Some(r_src_f64);
-                    source_ref_exact = r_src_exact.clone();
+                    source_ref_exact.clone_from(&r_src_exact);
                 }
 
                 let (disp_ref, disp_ref_int) = match (&src_ref_unit, &display_unit) {
@@ -1342,15 +1345,15 @@ pub(crate) fn prepare(
                                 0.0
                             } else if let (Some(vu), Some(ru)) = (&src_value_unit, &src_ref_unit) {
                                 if vu.same_representation(ru) {
-                                    let rel_q = (&reduced_value.exact_q - ref_q) / ref_q;
-                                    Converter::round_rational(&rel_q)?
+                                    let ratio = (&reduced_value.exact_q - ref_q) / ref_q;
+                                    Converter::round_rational(&ratio)?
                                 } else {
                                     let conv = vu.converter_to(ru)?;
                                     conv.relative_change(&reduced_value.exact_q, ref_q)?
                                 }
                             } else {
-                                let rel_q = (&reduced_value.exact_q - ref_q) / ref_q;
-                                Converter::round_rational(&rel_q)?
+                                let ratio = (&reduced_value.exact_q - ref_q) / ref_q;
+                                Converter::round_rational(&ratio)?
                             };
                             delta_f64 = Some(d);
                             delta_direction = if d > 0.0 {
@@ -1376,7 +1379,7 @@ pub(crate) fn prepare(
                 }
             }
 
-            let result = IndicatorResult {
+            let result = IndicatorResult(Box::new(IndicatorData {
                 value: Some(display_value_f64),
                 exact_value: display_value_exact,
                 source_value: Some(reduced_value.source_f64),
@@ -1408,7 +1411,7 @@ pub(crate) fn prepare(
                 unavailable_reason,
                 supplied_delta: false,
                 delta_members: None,
-            };
+            }));
 
             Ok(PreparedIndicator {
                 result,
@@ -1483,11 +1486,11 @@ impl PreparedIndicator {
             owner,
             &self.value_slots,
             &self.reference_slots,
-            self.result.delta_kind.is_some(),
+            self.result.delta_kind().is_some(),
         )?;
-        out.value_members = vm;
-        out.reference_members = rm;
-        out.delta_members = dm;
+        out.0.value_members = vm;
+        out.0.reference_members = rm;
+        out.0.delta_members = dm;
         Ok(out)
     }
 
@@ -1546,10 +1549,10 @@ fn resolve_item(
     facet_panel: Option<&PanelPath>,
     role: ElementRole,
     label: &str,
-    base_style: TextTheme,
+    base_style: &TextTheme,
 ) -> IndicatorItemSpec {
     let rec: LocalEditRecord = resolve_primary_role_override(source, role, None, facet_panel);
-    let style = apply_text_theme_override(&base_style, &rec);
+    let style = apply_text_theme_override(base_style, &rec);
     let mut text = Text::new(label);
     text.edit_style(style.clone());
     let mut anchor = None;
@@ -1581,7 +1584,7 @@ fn resolve_items(
             facet,
             ElementRole::IndicatorNumber,
             label,
-            base,
+            &base,
         ))
     } else {
         None
@@ -1589,7 +1592,7 @@ fn resolve_items(
     let delta = if let Some(label) = prepared.result.delta_label() {
         let base = base_delta_style(
             theme,
-            prepared.result.delta_status,
+            prepared.result.delta_status(),
             prepared.delta_direction,
         )?;
         Some(resolve_item(
@@ -1597,7 +1600,7 @@ fn resolve_items(
             facet,
             ElementRole::IndicatorDelta,
             label,
-            base,
+            &base,
         ))
     } else {
         None
@@ -1865,7 +1868,7 @@ pub(crate) fn measure(
                 &owner,
                 &prepared.value_slots,
                 &prepared.reference_slots,
-                prepared.result.delta_kind.is_some(),
+                prepared.result.delta_kind().is_some(),
             )?;
             (vm.map(Arc::new), rm.map(Arc::new), dm.map(Arc::new))
         };
