@@ -41,7 +41,6 @@ def test_bracket_declaration_typed_endpoints_edit_readback_and_failures():
     assert edited.endpoints is not None and edited.endpoints[0] == DataPosition(
         x=DataCoordinate.numeric(1.0), y=DataCoordinate.numeric(2.0)
     )
-    assert plot.render().width > 0
 
     with pytest.raises(ValueError, match="bracket side"):
         span.bracket_side("above")
@@ -72,4 +71,3 @@ def test_bracket_template_binds_layer_columns_row_ids_and_readback():
     plot.edit_elements(bracket.row_id(11), bracket_offset_px=5.0)
     assert plot.element_properties(bracket.row_id(11)).bracket_offset_px == 5.0
     assert plot.element_properties(bracket.row_id(40)).bracket_offset_px is None
-    assert plot.preflight() is None

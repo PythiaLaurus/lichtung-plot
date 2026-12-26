@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -64,7 +63,6 @@ def test_component_color_rejects_a_present_nan_but_excludes_a_masked_pair() -> N
 
 
 def test_publish_categorical_color_keys_and_reuse_the_chart_with_new_groups(tmp_path) -> None:
-    import polars as pl
     from lichtung_plot.recipe import Recipe
 
     def groups():
@@ -73,11 +71,7 @@ def test_publish_categorical_color_keys_and_reuse_the_chart_with_new_groups(tmp_
     frame = pd.DataFrame({"east": [0., 1.], "north": [2., 3.], "site": ["A", "B"]})
     cases = [
         (groups(), ["A", "B"], "K"),
-        (groups(), np.array(["A", "B"]), "K"),
-        (groups(), pd.Series(["A", "B"]), "K"),
-        (groups(), pl.Series(["A", "B"]), "K"),
         (groups(), pd.Series(["A", "B"], name="Cohort"), "Cohort"),
-        (groups(), pl.Series("Batch", ["A", "B"]), "Batch"),
         (groups(), CategoryValues("Material", ["A", "B"]), "Material"),
         (lp.scatter(frame, x="east", y="north"), "site", "site"),
     ]

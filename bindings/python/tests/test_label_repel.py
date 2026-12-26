@@ -33,7 +33,9 @@ def test_label_repel_value_copy_with_and_theme_leader_role():
     ) == (None, False, own_leader)
 
     inherited = base.labels_at(labels, repel=rule).render()
-    assert all(item.leader is not None for item in inherited.layout_report().label_repels)
+    reports = inherited.layout_report().label_repels
+    assert len(reports) == len(labels)
+    assert all(item.leader is not None for item in reports)
     assert b"#335577" in inherited.encode("svg", preserve_text=True).lower()
 
     overridden = base.labels_at(labels, repel=rule.copy_with(leader=own_leader)).render()
@@ -41,7 +43,9 @@ def test_label_repel_value_copy_with_and_theme_leader_role():
     assert b"#aa2211" in svg and b"#335577" not in svg
 
     disabled = base.labels_at(labels, repel=rule.copy_with(leader=False)).render()
-    assert all(item.leader is None for item in disabled.layout_report().label_repels)
+    reports = disabled.layout_report().label_repels
+    assert len(reports) == len(labels)
+    assert all(item.leader is None for item in reports)
     assert b"#335577" not in disabled.encode("svg", preserve_text=True).lower()
 
 

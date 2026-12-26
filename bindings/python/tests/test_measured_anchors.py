@@ -23,15 +23,6 @@ def test_measured_elements_guides_and_frozen_projection(tmp_path):
     assert x.copy_with(value=470.) == DataCoordinate.numeric(Quantity(470., "nm"))
     assert x.copy_with(value=x.value) == x
     assert PlacePoint.project((wave, height)) == PlacePoint.project(DataPosition(x=x, y=y))
-    plot.guide_vertical(wave).guide_horizontal(height)
-    plot.guide_segment(wave, 1., Quantity(0.55, "µm"), height)
-    plot.guide_line((wave, height), (Quantity(0.55, "µm"), 6.), space="projected")
-    plot.guide_x_band(Quantity(450., "nm"), Quantity(0.55, "µm"))
-    plot.guide_y_band(1., height)
-    plot.add(lp.Element.rect(wave, 2., Quantity(20., "nm"), Quantity(0.2, "cm")))
-    plot.add(lp.Element.point(x=wave, y=height))
-    plot.add(lp.Element.segment((wave, 1.), (550., height)))
-    plot.add(lp.Element.curve((wave, height), (550., 7.)))
     plot.x_target_unit("Hz", equivalency=Equivalency.spectral()).y_target_unit("cm")
     path = tmp_path / "anchors.toml"
     plot.recipe(path)

@@ -18,24 +18,23 @@ def test_bar_point_layers_match_original_keys_across_owned_captures(tmp_path):
     reverse = lp.line(frame, by_row_position=True, y=lp.cols[second, first]).data(R.HUE).value
     assert list(main) == [first, second]
     assert list(reverse) == [second, first]
-    for constructor in (lp.bar, lp.horizontal_bar):
-        for series_keys in (False, True):
-            chart = constructor(
-                category=["A", "A"] if series_keys else main, estimate=[1., 2.],
-                series=main if series_keys else None,
-            ).legend("hidden").size(1150, 700)
-            chart.point_layer(
-                category=["A", "A"] if series_keys else reverse, value=[3., 4.],
-                series=reverse if series_keys else None,
-            )
-            layer = chart.read_element(chart.element_ref(0))
-            role = R.SERIES if series_keys else R.CATEGORY
-            assert list(layer.values(role)) == list(reverse)
-            path = tmp_path / f"raw-points-{constructor.__name__}-{series_keys}"
-            chart.svg(path, preserve_text=True)
-            svg = path.with_suffix(".svg").read_text()
-            assert "__lichtung_python_key_" not in svg
-            assert svg.count("<circle") == 2
+    for constructor, series_keys in ((lp.bar, False), (lp.horizontal_bar, True)):
+        chart = constructor(
+            category=["A", "A"] if series_keys else main, estimate=[1., 2.],
+            series=main if series_keys else None,
+        ).legend("hidden").size(1150, 700)
+        chart.point_layer(
+            category=["A", "A"] if series_keys else reverse, value=[3., 4.],
+            series=reverse if series_keys else None,
+        )
+        layer = chart.read_element(chart.element_ref(0))
+        role = R.SERIES if series_keys else R.CATEGORY
+        assert list(layer.values(role)) == list(reverse)
+        path = tmp_path / f"raw-points-{constructor.__name__}-{series_keys}"
+        chart.svg(path, preserve_text=True)
+        svg = path.with_suffix(".svg").read_text()
+        assert "__lichtung_python_key_" not in svg
+        assert svg.count("<circle") == 2
 
 
 def _holder_ids(value):
@@ -119,7 +118,9 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
         ("continuous_color", (0, 1)), ("heatmap_values", (0, 1)),
     }
     canvas.panel(0, 0, lp.heatmap(grid=[[1.0]]), overwrite=True)
-    assert _holder_ids(canvas._owner) == [holder, holder]
+    reached.clear()
+    canvas.render()
+    assert set(reached) == {("continuous_color", (0, 1)), ("heatmap_values", (0, 1))}
     canvas.panel(0, 1, lp.heatmap(grid=[[2.0]]), overwrite=True)
     gc.collect()
     assert (

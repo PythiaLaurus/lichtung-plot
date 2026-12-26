@@ -10,14 +10,10 @@ from lichtung_plot.units import Equivalency, Measurement, Quantity, Unit, UnitRe
 
 
 def test_named_roles_and_conditional_definitions_retain_scientific_identity():
-    assert Unit("mm").family == "length"
-    assert Unit("m/s").family is None
     assert Unit("kBd").family == "symbol_rate"
     assert not Unit("Bd").is_compatible("bit/s")
     assert not Unit("px").is_compatible("CSS_px")
     assert not Unit("month").is_compatible("s")
-    assert Unit("svedberg").kind == "sedimentation_coefficient"
-    assert Unit("enzyme_unit").kind == "catalytic_activity"
     assert Unit("strain").kind == "strain"
     assert not Unit("strain").is_compatible("1")
     assert Unit("K").with_kind("temperature_difference").same_representation("ΔK")

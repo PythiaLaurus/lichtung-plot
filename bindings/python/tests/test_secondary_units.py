@@ -137,15 +137,19 @@ def test_canvas_shares_secondary_domain_in_each_local_unit(with_window):
         plot.secondary_axis("right", independent=AxisOptions(unit=unit))
         return plot.overlay(lp.line(x=[1., 2.], y=values), y_axis="right")
 
-    def page(mode):
+    def page(mode, right_max=5.):
         left = panel("mm", [10., 20.])
         right_panel = panel("cm", [1., 4.])
         if with_window:
             left.axis_in("right", window=(0., 50.))
-            right_panel.axis_in("right", window=(0., 5.))
+            right_panel.axis_in("right", window=(0., right_max))
         return (lp.Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right_panel)
                 .size(1100, 520).range_group(right(), [(0, 0), (0, 1)], mode=mode))
 
     page("domain").render()
+    if with_window:
+        # Equal numeric endpoints describe conflicting physical windows (50 mm vs 50 cm).
+        with pytest.raises(lp.DataError):
+            page("domain", right_max=50.).render()
     with pytest.raises(lp.DataError):
         page("ticks").render()
