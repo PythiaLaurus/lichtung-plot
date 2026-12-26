@@ -69,13 +69,27 @@ impl EulerPayload {
 
 // Scan across all rings, grouping adjacent x-monotone strips. A centroid
 // may lie in a hole or between islands; a positive interior span cannot.
-fn interior(path: &BezPath) -> Result<Point> {
+fn interior(path: &BezPath, sliced: bool) -> Result<Point> {
     let rect = path.bounding_box();
     let mut best = None;
     let mut cuts = Vec::new();
-    for i in 0..49 {
+    // Also sample the largest gap between vertex heights. Separate
+    // islands can leave every regularly spaced scan line in empty space.
+    let mut heights: Vec<_> = path
+        .segments()
+        .filter_map(|seg| match seg {
+            PathSeg::Line(line) => Some(line.p0.y),
+            _ => None,
+        })
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    let fallback = heights
+        .windows(2)
+        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+        .map(|pair| pair[0].midpoint(pair[1]));
+    let scans = (0..49).map(|i| rect.y0 + rect.height() * (f64::from(i) + 0.5) / 49.);
+    for y in scans.chain(fallback) {
         crate::operation::checkpoint()?;
-        let y = rect.y0 + rect.height() * (f64::from(i) + 0.5) / 49.;
         cuts.clear();
         for seg in path.segments() {
             let PathSeg::Line(l) = seg else { continue };
@@ -93,11 +107,37 @@ fn interior(path: &BezPath) -> Result<Point> {
             {
                 continue;
             }
-            let score = (p[1] - x) * (1. - 0.5 * (y - rect.center().y).abs() / rect.height());
-            if score > 0. && best.is_none_or(|(v, _)| v < score) {
-                best = Some((score, Point::new(x.midpoint(p[1]), y)));
-            }
             start = None;
+            let point = Point::new(x.midpoint(p[1]), y);
+            let mut radius = (p[1] - x) * 0.5;
+            let current = best.map_or(0., |(v, _)| v);
+            if radius <= current {
+                continue;
+            }
+            for segment in path.segments() {
+                let PathSeg::Line(line) = segment else {
+                    continue;
+                };
+                let edge = line.p1 - line.p0;
+                // The vertical edges of analytic slabs are internal seams.
+                // Supplied polygon edges, including holes, all count.
+                if sliced && edge.x == 0. {
+                    continue;
+                }
+                let length = edge.hypot();
+                if length == 0. {
+                    continue;
+                }
+                let unit = edge / length;
+                let distance = (point - line.p0).dot(unit).clamp(0., length);
+                radius = radius.min(point.distance(line.p0 + unit * distance));
+                if radius <= current {
+                    break;
+                }
+            }
+            if radius > current {
+                best = Some((radius, point));
+            }
         }
     }
     best.map(|(_, pt)| pt)
@@ -357,7 +397,7 @@ pub(crate) fn measure(
                     Some(color),
                 )?;
             } else if !text.is_empty() {
-                let pt = interior(p)?;
+                let pt = interior(p, prep.result.boundaries().get_keyed_ellipses().is_some())?;
                 label(
                     mark(prep, R::DataLabel, *i, &panel)?,
                     text,
