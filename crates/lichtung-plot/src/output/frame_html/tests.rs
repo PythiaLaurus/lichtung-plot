@@ -31,14 +31,10 @@ fn offline_frames_keep_each_occurrence_and_exact_boundaries() -> Result<()> {
         .map(|s| STANDARD.decode(s.split('"').next().unwrap()).unwrap())
         .collect();
     assert_eq!(images.len(), 3);
-    for ((output, _), bytes) in frames.iter().zip(images) {
-        assert_eq!(
-            &bytes[..],
-            output
-                .encode(Format::png().sizing(PngSizing::Source))?
-                .as_ref()
-        );
-    }
+    let png = Format::png().sizing(PngSizing::Source);
+    assert_eq!(images[0].as_slice(), a.encode(png.clone())?.as_ref());
+    assert_eq!(images[1].as_slice(), b.encode(png)?.as_ref());
+    assert_eq!(images[2], images[0]);
     Ok(())
 }
 
@@ -64,6 +60,11 @@ fn video_embeds_one_pass_and_rejects_unrepresentable_frames() -> Result<()> {
         let packet = reader.next_packet().unwrap();
         assert_eq!((packet.pts, packet.duration), (Some(start), Some(length)));
     }
+    // The player repeats one pass. The embedded file must stop after B.
+    assert!(matches!(
+        reader.next_packet(),
+        Err(oxideav_core::Error::Eof)
+    ));
     let mp4 = FrameHtmlOptions::video(VideoFormat::Mp4).transparent(true);
     assert!(encode(&frames, &mp4)
         .unwrap_err()
