@@ -5,8 +5,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput,
-        NumericInput,
+        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, DiscreteKeyInput,
+        MeasureInput, NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -67,6 +67,7 @@ records!(Dotplot,new,from_data,dotplot_input,(value:NumericInput=>bind_numeric),
 records!(Timeline,new,from_data,timeline_endpoints_input,(start:AxisInput=>bind_axis,end:AxisInput=>bind_axis),(),Plot::timeline(start,end));
 records!(Timeline,durations,durations_from_data,timeline_durations_input,(start:AxisInput=>bind_axis,duration:AxisInput=>bind_axis),(),Plot::timeline_durations(start,duration));
 records!(Ohlc,new,from_data,ohlc_input,(time:AxisInput=>bind_axis,open:NumericInput=>bind_numeric,high:NumericInput=>bind_numeric,low:NumericInput=>bind_numeric,close:NumericInput=>bind_numeric),(),Plot::ohlc(time,open,high,low,close));
+records!(StageFunnel,new,from_data,stage_funnel_input,(stage:DiscreteKeyInput=>bind_discrete_key,value:NumericInput=>bind_numeric),(),Plot::stage_funnel(stage,value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
 records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));

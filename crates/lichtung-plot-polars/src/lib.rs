@@ -52,8 +52,8 @@ pub use frontend::{
     Errorbar, Eventplot, FillBetween, Forest, Heatmap, Histogram, HorizontalBar, Interaction, Line,
     LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix, MatrixMark, Ohlc, PanelDraw,
     PlotAdapter, PointInterval, Qq, Raincloud, Regression, Ribbon, Ridgeline, Rugplot, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, Strip, SummaryLine, Table,
-    Timeline, Trajectory, Violin, Waterfall,
+    StackedBar, StackedHorizontalBar, Stackplot, StageFunnel, Stairs, Stem, Step, Strip,
+    SummaryLine, Table, Timeline, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{

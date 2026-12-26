@@ -9,7 +9,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput, NumericInput,
+        AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, DiscreteKeyInput, MeasureInput,
+        NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -91,6 +92,9 @@ records!(Ohlc, new, from_data, ohlc_input,
         high: NumericInput => bind_numeric, low: NumericInput => bind_numeric,
         close: NumericInput => bind_numeric), (),
     Plot::ohlc(time, open, high, low, close));
+records!(StageFunnel, new, from_data, stage_funnel_input,
+    (stage: DiscreteKeyInput => bind_discrete_key, value: NumericInput => bind_numeric), (),
+    Plot::stage_funnel(stage, value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
 records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));

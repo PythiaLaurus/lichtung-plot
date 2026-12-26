@@ -247,6 +247,7 @@ families!(
     MappedMatrix,
     Beeswarm,
     Waterfall,
+    StageFunnel,
     Table
 );
 impl AdapterExactFamily for kind::Drawing {}
@@ -557,6 +558,18 @@ impl<K: kind::Series> PlotAdapter<'_, K, ()> {
     /// Bind the series role from a column or categorical vector.
     pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let values = self.category_rows(values, "series")?;
+        self.plot = self.plot.series(values);
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::StageFunnel, kind::StageFunnel> {
+    /// Bind the stage-funnel series role from a column or discrete key vector.
+    pub fn series(
+        mut self,
+        values: impl DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let values = self.discrete_key_rows(values, "series")?;
         self.plot = self.plot.series(values);
         Ok(self)
     }

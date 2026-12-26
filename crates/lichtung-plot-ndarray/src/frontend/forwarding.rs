@@ -3079,6 +3079,78 @@ stat_result!(StackedBar, crate::stats::StatResult);
 stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
+stat_result!(StageFunnel, crate::plots::StageFunnelResult);
+
+impl PlotAdapter<'_, kind::StageFunnel> {
+    /// Select the geometric stage encoding (`Width` by default, or `Area`).
+    #[must_use]
+    pub fn encoding(mut self, encoding: lichtung_plot::plots::StageFunnelEncoding) -> Self {
+        self.plot = self.plot.encoding(encoding);
+        self
+    }
+
+    /// Return the configured geometric stage encoding.
+    #[must_use]
+    pub fn get_encoding(&self) -> lichtung_plot::plots::StageFunnelEncoding {
+        self.plot.get_encoding()
+    }
+
+    /// Show or hide connector bridges between adjacent stages of each series.
+    #[must_use]
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.plot = self.plot.connectors(visible);
+        self
+    }
+
+    /// Whether connector bridges between adjacent stages are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.plot.get_connectors()
+    }
+
+    /// Show or hide stage quantity labels.
+    #[must_use]
+    pub fn show_values(mut self, visible: bool) -> Self {
+        self.plot = self.plot.show_values(visible);
+        self
+    }
+
+    /// Whether stage quantity labels are shown.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.plot.get_show_values()
+    }
+
+    /// Select per-series percentage denominators to display on stage labels.
+    #[must_use]
+    pub fn percent_labels(
+        mut self,
+        denominators: impl IntoIterator<Item = lichtung_plot::plots::StageFunnelDenominator>,
+    ) -> Self {
+        self.plot = self.plot.percent_labels(denominators);
+        self
+    }
+
+    /// Return the configured per-series percentage denominators for stage labels.
+    #[must_use]
+    pub fn get_percent_labels(&self) -> &[lichtung_plot::plots::StageFunnelDenominator] {
+        self.plot.get_percent_labels()
+    }
+
+    /// Replace numeric presentation for stage funnel quantity labels.
+    #[must_use]
+    pub fn value_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.value_format(format);
+        self
+    }
+
+    /// Replace numeric presentation for stage funnel percentage labels.
+    #[must_use]
+    pub fn percent_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.percent_format(format);
+        self
+    }
+}
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Boxenplot, crate::plots::LetterValues);
 stat_result!(Violin, crate::plots::DensityProfiles);
