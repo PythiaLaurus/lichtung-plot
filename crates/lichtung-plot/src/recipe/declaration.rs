@@ -814,7 +814,19 @@ impl<'a, 'r> Group<'a, 'r> {
                 "{role}: a vector cannot use a column collection selector"
             )));
         }
-        let shape = self.binding_shape(key, value_type, reference.scope);
+        let shape = if self
+            .axes
+            .is_some_and(|(kind, _)| kind == crate::spec::PlotKind::ConfusionMatrix)
+        {
+            let class = format!("{}.classes", self.path);
+            match key {
+                "labels" => vec![class],
+                "counts" | "mass" | "proportions" => vec![class.clone(), class],
+                _ => vec![format!("{}.pairs", self.path)],
+            }
+        } else {
+            self.binding_shape(key, value_type, reference.scope)
+        };
         let temporal_type = self.temporal_type(key, value_type, panel);
         let cf_reference = self.cf_reference(key, panel, temporal_type)?;
         let mut requirement = BindingRequirement {

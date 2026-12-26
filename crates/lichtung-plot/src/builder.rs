@@ -479,6 +479,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
     marker: PhantomData<K>,
 }
 
+mod confusion;
 pub(crate) mod data_access;
 pub(crate) mod description;
 pub use description::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
@@ -1178,6 +1179,12 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Render a validated classification table with the native heatmap producer.
+    #[must_use]
+    pub fn confusion_matrix(input: crate::ConfusionInput) -> Plot<crate::kind::ConfusionMatrix> {
+        Self::new(input.into_input())
+    }
+
     /// Construct a categorical heatmap.
     #[must_use]
     pub fn heatmap(
@@ -1185,7 +1192,12 @@ impl Plot<crate::kind::Any> {
         y: CategoryValues,
         fill: NumericValues,
     ) -> Plot<crate::kind::Heatmap> {
-        Self::new(PlotInput::Heatmap { x, y, fill })
+        Self::new(PlotInput::Heatmap {
+            x,
+            y,
+            fill,
+            confusion: None,
+        })
     }
 
     /// Construct a vertical bar plot.

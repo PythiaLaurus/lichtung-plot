@@ -60,7 +60,12 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
         return Ok(Box::new(move |resolver| {
             let fill = fill.primary_rectangle(resolver, "Value", None)?;
             let (x, y) = resolver.grid_axes(&fill)?;
-            Ok(PlotInput::Heatmap { x, y, fill })
+            Ok(PlotInput::Heatmap {
+                x,
+                y,
+                fill,
+                confusion: None,
+            })
         }));
     }
     let xy = matches!(kind, PlotKind::Line | PlotKind::Scatter);

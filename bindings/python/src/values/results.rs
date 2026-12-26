@@ -1982,6 +1982,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProfileQuantiles>()?;
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
+    module.add_class::<PyConfusionResult>()?;
     module.add_class::<PyHistogramResult>()?;
     module.add_class::<PyDotplotResult>()?;
     module.add_class::<PyQuantileDotResult>()?;
@@ -2190,5 +2191,83 @@ impl PyStackSpan {
         PyStackNode {
             native: self.native.right.clone(),
         }
+    }
+}
+
+record!(
+    PyConfusionResult,
+    "ConfusionResult",
+    "lichtung_plot.plots",
+    lichtung_plot::ConfusionResult
+);
+#[pymethods]
+impl PyConfusionResult {
+    #[getter]
+    fn labels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        super::data::key_tuple(py, self.native.labels())
+    }
+    #[getter]
+    fn counts(&self) -> Option<super::data::PyNdArray> {
+        self.native.counts().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::IntegerD2(v.clone()),
+        })
+    }
+    #[getter]
+    fn mass(&self) -> Option<super::data::PyNdArray> {
+        self.native.mass().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(v.clone()),
+        })
+    }
+    #[getter]
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
+    }
+    #[getter]
+    fn proportions(&self) -> Option<super::data::PyNdArray> {
+        self.native.proportions().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(v.clone()),
+        })
+    }
+    #[getter]
+    fn normalized_by(&self) -> Option<&'static str> {
+        use lichtung_plot::ConfusionNormalization as N;
+        match self.native.normalized_by() {
+            N::None => None,
+            N::True => Some("true"),
+            N::Pred => Some("pred"),
+            N::All => Some("all"),
+        }
+    }
+    #[getter]
+    fn denominators<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        use lichtung_plot::ConfusionDenominator as D;
+        let values = self
+            .native
+            .denominators()
+            .iter()
+            .map(|d| match d {
+                None => Ok(py.None()),
+                Some(D::Count(n)) => integer_object(py, n),
+                Some(D::Mass(m)) => Ok(m.into_pyobject(py)?.into_any().unbind()),
+                Some(D::ScaledMass { scale, multiple }) => {
+                    Ok((scale, multiple).into_pyobject(py)?.into_any().unbind())
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, values)
+    }
+    fn is_valid(&self, row: usize, column: usize) -> Option<bool> {
+        self.native.is_valid([row, column])
+    }
+    fn members<'py>(
+        &self,
+        py: Python<'py>,
+        row: usize,
+        column: usize,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .members([row, column])
+            .map(|v| PyTuple::new(py, v.iter().copied()))
+            .transpose()
     }
 }

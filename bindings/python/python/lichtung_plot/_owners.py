@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
 from decimal import Decimal as _Decimal
 from builtins import slice as _Slice
+from enum import Enum as _Enum
 from numbers import Integral
 from os import PathLike
 from typing import (
@@ -4849,6 +4850,82 @@ class Dumbbell(
     __slots__ = ()
 
 
+class ConfusionNormalization(str, _Enum):
+    __module__ = "lichtung_plot.plots"
+    TRUE = "true"
+    PRED = "pred"
+    ALL = "all"
+
+
+class ConfusionAnnotation(str, _Enum):
+    __module__ = "lichtung_plot.plots"
+    NONE = "none"
+    COUNT = "count"
+    MASS = "mass"
+    PROPORTION = "proportion"
+    BOTH = "both"
+
+
+_ConfusionNorm: TypeAlias = Literal["true", "pred", "all"] | ConfusionNormalization
+_ConfusionLabel: TypeAlias = (
+    Literal["none", "count", "mass", "proportion", "both"] | ConfusionAnnotation
+)
+
+
+class ConfusionMatrix(
+    _CategoricalX, _CategoricalY, _Annotations, _ContinuousColor, _FillAlpha, Plot,
+):
+    """One full original class domain, with true rows and predicted columns."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def confusion_result(self) -> _native.ConfusionResult:
+        """Read unmasked quantities, original keys and pair membership."""
+        return self._owner.confusion_result()
+
+    def normalize(self, by: _ConfusionNorm | None) -> ConfusionMatrix:
+        self._owner.confusion_normalize(by)
+        return self
+
+    def annotation(self, mode: _ConfusionLabel | None) -> ConfusionMatrix:
+        self._owner.confusion_annotation(mode)
+        return self
+
+    def highlight_diagonal(self, enabled: bool) -> ConfusionMatrix:
+        self._owner.highlight_diagonal(enabled)
+        return self
+
+    def display_mask(self, values: _BooleanInput | _native.CellValues | None) -> ConfusionMatrix:
+        self._owner.confusion_display_mask(values)
+        return self
+
+    def get_display_mask(self) -> _native.BooleanValues | None:
+        return self._owner.get_display_mask()
+
+    def get_display_mask_table(self) -> _native.CellValues | None:
+        return self._owner.get_display_mask_table()
+
+    def cell_value_format(self, format: _NumericFormatInput | None) -> ConfusionMatrix:
+        self._owner.cell_value_format(format)
+        return self
+
+    def proportion_format(self, format: _NumericFormatInput | None) -> ConfusionMatrix:
+        self._owner.proportion_format(format)
+        return self
+
+    def value_text_layout(self, layout: TextLayout) -> ConfusionMatrix:
+        self._owner.value_text_layout(layout)
+        return self
+
+    def x_category_order(self, order: _HeatmapOrder) -> ConfusionMatrix:
+        self._owner.x_category_order(order)
+        return self
+
+    def y_category_order(self, order: _HeatmapOrder) -> ConfusionMatrix:
+        self._owner.y_category_order(order)
+        return self
+
+
 class Heatmap(
     _CategoricalX, _CategoricalY, _Facet, _Annotations, _ContinuousColor, _FillAlpha, Plot,
 ):
@@ -7569,6 +7646,34 @@ def dumbbell(
         left_label=left_label, left_color=left_color,
         right_label=right_label, right_color=right_color, group=group,
     )).native_scale(native_scale)
+
+
+def confusion_matrix(
+    data: _DataSource | None = None, *,
+    true_labels: _DiscreteKeyInput | None = None,
+    predicted_labels: _DiscreteKeyInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    labels: _DiscreteKeyInput | None = None,
+    counts: _NumericRectangle | _native.NdArray[int] | None = None,
+    mass: _NumericRectangle | _native.NdArray[float] | None = None,
+    mass_unit: Unit | str | None = None,
+    proportions: _NumericRectangle | _native.NdArray[float] | None = None,
+    normalized_by: _ConfusionNorm | None = None,
+    normalize: _ConfusionNorm | None = None,
+    annotation: _ConfusionLabel | None = None,
+    highlight_diagonal: bool = False,
+    display_mask: _BooleanInput | _native.CellValues | None = None,
+) -> ConfusionMatrix:
+    """Reduce paired labels or display one supplied labeled square table."""
+    plot = ConfusionMatrix._from_owner(_native._PlotOwner.confusion_matrix(
+        data, true_labels=true_labels, predicted_labels=predicted_labels, weights=weights,
+        labels=labels, counts=counts, mass=mass, mass_unit=mass_unit, proportions=proportions,
+        normalized_by=normalized_by, normalize=normalize, annotation=annotation,
+        highlight_diagonal=highlight_diagonal,
+    ))
+    if display_mask is not None:
+        plot.display_mask(display_mask)
+    return plot
 
 
 @overload

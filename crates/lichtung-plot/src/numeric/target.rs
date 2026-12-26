@@ -26,6 +26,7 @@ pub(crate) enum Target {
     ColorLabelFor(ScaleRef),
     PointSizeLabel,
     LineWidthLabel,
+    ConfusionProportion,
     CellValue,
     TableValue(RawKey),
     EstimateLabel,
@@ -51,6 +52,8 @@ impl NumericTarget {
     pub const LINE_WIDTH_LABEL: Self = Self(Target::LineWidthLabel);
     /// Heatmap cell value annotations.
     pub const CELL_VALUE: Self = Self(Target::CellValue);
+    /// Fractions on a confusion matrix, independent of its count or mass format.
+    pub const CONFUSION_PROPORTION: Self = Self(Target::ConfusionProportion);
     /// Point-only Coefficient estimate labels.
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
     /// Waterfall base and terminal totals.

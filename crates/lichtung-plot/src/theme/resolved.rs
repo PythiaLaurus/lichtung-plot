@@ -379,7 +379,7 @@ impl PartialEq for ResolvedTheme {
 
 impl ResolvedTheme {
     pub(crate) fn apply_text_defaults(&mut self, kind: crate::plots::PlotKind) {
-        if kind == crate::plots::PlotKind::Heatmap {
+        if kind.uses_heatmap() {
             for side in 0..2 {
                 if self.text_layouts.ticks[side].is_none() {
                     self.text_layouts.ticks[side] = Some(

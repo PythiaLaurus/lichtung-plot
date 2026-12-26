@@ -239,7 +239,7 @@ impl EffectiveScaleOverrides {
             scales::{ColorChannel, ScaleChannel},
         };
         match source.kind() {
-            PlotKind::Heatmap => Some(ScaleChannel::FillColor),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => Some(ScaleChannel::FillColor),
             PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
             PlotKind::Scatter | PlotKind::Strip
                 if matches!(
@@ -949,7 +949,9 @@ impl PlotRegistration<'_> {
                     false
                 } else if matches!(
                     registered.source.kind(),
-                    crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+                    crate::plots::PlotKind::Heatmap
+                        | crate::plots::PlotKind::ConfusionMatrix
+                        | crate::plots::PlotKind::Beeswarm
                 ) {
                     if legends.is_some() {
                         has_continuous_legend(channel)
@@ -1504,7 +1506,9 @@ impl<'src> PlotRegistration<'src> {
                     &self.scope.address,
                     // Match the native track used by the source font census.
                     match self.kind() {
-                        crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm => {
+                        crate::plots::PlotKind::Heatmap
+                        | crate::plots::PlotKind::ConfusionMatrix
+                        | crate::plots::PlotKind::Beeswarm => {
                             crate::guides::LegendPosition::OutsideRight
                         }
                         _ => self.source.legend_position_spec(),
@@ -1963,7 +1967,7 @@ impl<'v> FamilyRef<'v> {
             Self::Stem(_) => crate::plots::PlotKind::Stem,
             Self::Errorbar(_) => crate::plots::PlotKind::Errorbar,
             Self::Interaction(_) => crate::plots::PlotKind::Interaction,
-            Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
+            Self::Heatmap(marks) => marks.kind,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
             Self::Waterfall(_) => crate::plots::PlotKind::Waterfall,
             Self::Drawing(_) => crate::plots::PlotKind::Drawing,

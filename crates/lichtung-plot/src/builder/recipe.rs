@@ -870,6 +870,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
     grammar::custom("total_format", false, NumericFormat::schema),
     grammar::optional::<bool>("heatmap_annotations"),
+    grammar::custom("proportion_format", false, NumericFormat::schema),
     grammar::custom("cell_value_format", false, NumericFormat::schema),
     grammar::custom("point_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
@@ -1690,6 +1691,7 @@ impl Blueprint {
             read_format(fields, "estimate_label_format")?.map(std::sync::Arc::new);
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
         let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+        let proportion_format = read_format(fields, "proportion_format")?.map(std::sync::Arc::new);
         let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
         let alpha_label_formats = [
             read_format(fields, "point_alpha_label_format")?.map(std::sync::Arc::new),
@@ -1986,6 +1988,7 @@ impl Blueprint {
                 payload.estimate_label_format = estimate_label_format;
                 payload.total_format = total_format;
                 payload.heatmap_annotations = heatmap_annotations;
+                payload.proportion_format = proportion_format;
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
                 // Axis declarations and authored geometry are already physical.
@@ -2356,7 +2359,7 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
         serde_json::json!({"properties":properties}),
         grammar::forbidden(&forbidden),
     );
-    if kind == PlotKind::Heatmap {
+    if kind.uses_heatmap() {
         shape = grammar::with(
             shape,
             serde_json::json!({
@@ -3749,6 +3752,7 @@ impl PlotDescription {
                 "estimate_label_format",
                 payload.estimate_label_format.as_deref(),
             ),
+            ("proportion_format", payload.proportion_format.as_deref()),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
             (

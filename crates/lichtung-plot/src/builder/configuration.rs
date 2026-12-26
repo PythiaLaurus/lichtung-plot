@@ -74,9 +74,10 @@ impl PlotInput {
             ));
         }
         if identity && source.selected_shape().len() == 2 {
-            let expected = self
+            let square = self.confusion().map(|c| [c.result.labels().len(); 2]);
+            let expected = square.as_ref().map(<[usize; 2]>::as_slice).or(self
                 .grid_primary()?
-                .map(|fill| fill.get_source().selected_shape());
+                .map(|fill| fill.get_source().selected_shape()));
             let actual = source.selected_shape();
             if expected != Some(actual) {
                 return Err(crate::Error::Data(
@@ -212,7 +213,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn with_numeric_format(mut self, target: NumericTarget, format: Option<NumericFormat>) -> Self {
         use crate::numeric::target::Target;
         let kind = self.description.kind();
-        let primary_color_ch = if kind == crate::spec::PlotKind::Heatmap {
+        let primary_color_ch = if kind.uses_heatmap() {
             crate::scales::ScaleChannel::FillColor
         } else {
             crate::scales::ScaleChannel::PointColor
@@ -302,6 +303,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::ColorLabelFor(_) => unreachable!("handled above"),
             Target::PointSizeLabel => &mut payload.point_size_label_format,
             Target::LineWidthLabel => &mut payload.line_width_label_format,
+            Target::ConfusionProportion => &mut payload.proportion_format,
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
@@ -484,7 +486,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn highlight_cells(mut self, values: BooleanValues) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().highlight_cells = Some(values);
         self.description.renew_role(DataRole::HighlightCells);
@@ -498,7 +500,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         values: impl Into<CellInput<BooleanValues>>,
     ) -> crate::Result<Self>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         let binding = self.description.input_ref().bind_mask(values.into())?;
         self.description.payload_mut().display_mask = binding;
@@ -531,7 +533,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Borrow the original record-aligned display mask.
     pub fn get_display_mask(&self) -> Option<&BooleanValues>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description
             .payload
@@ -543,7 +545,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Read the independent keyed source in auxiliary order, when provided.
     pub fn get_display_mask_table(&self) -> Option<&CellValues>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description
             .payload
@@ -1046,7 +1048,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn x_category_order(mut self, order: impl Into<CategoryOrder>) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().category_orders.x = order.into();
         self
@@ -1059,7 +1061,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn y_category_order(mut self, order: impl Into<CategoryOrder>) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().category_orders.y = order.into();
         self
@@ -1669,7 +1671,8 @@ impl Plot<crate::kind::Heatmap> {
         self.description.payload_mut().heatmap_annotations = visible;
         self
     }
-
+}
+impl<K: crate::kind::CellOptions> Plot<K> {
     /// Replace the cell-value format, without changing annotation visibility.
     /// None restores automatic numeric presentation.
     #[must_use]

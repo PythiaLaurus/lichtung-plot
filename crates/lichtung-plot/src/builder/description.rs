@@ -1901,6 +1901,7 @@ pub(crate) struct SharedPayload {
     pub(super) continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     pub(super) heatmap_layout: HeatmapLayout,
     pub(crate) heatmap_annotations: bool,
+    pub(crate) proportion_format: Option<Arc<NumericFormat>>,
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
@@ -2145,6 +2146,7 @@ impl PlotDescription {
             .clone_from(&src.continuous_color_scale);
         dst.heatmap_layout = src.heatmap_layout;
         dst.heatmap_annotations = src.heatmap_annotations;
+        dst.proportion_format.clone_from(&src.proportion_format);
         dst.cell_value_format.clone_from(&src.cell_value_format);
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
@@ -2406,6 +2408,7 @@ impl PlotDescription {
                 continuous_color_scale: None,
                 heatmap_layout: HeatmapLayout::default(),
                 heatmap_annotations: false,
+                proportion_format: None,
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
@@ -3690,6 +3693,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::Heatmap
+        | PlotKind::ConfusionMatrix
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar

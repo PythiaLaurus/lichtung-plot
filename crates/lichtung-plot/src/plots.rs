@@ -26,6 +26,10 @@ pub(crate) mod dumbbell;
 pub(crate) mod errorbar;
 pub(crate) mod eventplot;
 pub(crate) mod fills;
+pub use crate::{
+    ConfusionAnnotation, ConfusionDenominator, ConfusionInput, ConfusionNormalization,
+    ConfusionResult,
+};
 pub use fills::{FillCondition, FillInterpolate};
 pub(crate) mod heatmap;
 pub(crate) mod histogram;

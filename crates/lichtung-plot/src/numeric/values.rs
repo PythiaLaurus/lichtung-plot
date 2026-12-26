@@ -14,7 +14,9 @@ fn role<'a>(
     theme: &'a crate::text::TextRequestContext<'_, '_>,
 ) -> Result<&'a TextTheme> {
     match plot.kind() {
-        PlotKind::Heatmap => Ok(theme.text_contrast()?.select(Color::TRANSPARENT)),
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
+            Ok(theme.text_contrast()?.select(Color::TRANSPARENT))
+        }
         PlotKind::Waterfall => Ok(&theme.typography.annotations.waterfall_total),
         _ => Ok(&theme.typography.annotations.estimate_detail),
     }
@@ -26,7 +28,7 @@ fn sources(
     mut visit: impl FnMut(&Text) -> Result<()>,
 ) -> Result<()> {
     match plot.kind() {
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             if let Some(marks) = family(registered, "Heatmap", |family| match family {
                 PreparedFamily::Heatmap(marks) => Some(marks),
                 _ => None,
@@ -75,7 +77,7 @@ fn family<'a, T>(
 fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> {
     let plot = context.registered.source;
     match plot.kind() {
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             Ok(
                 family(Some(context.registered), "Heatmap", |family| match family {
                     PreparedFamily::Heatmap(marks) => Some(marks),

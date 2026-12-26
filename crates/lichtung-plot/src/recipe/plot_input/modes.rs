@@ -1150,6 +1150,12 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
                 grouped: false,
             },
         ],
+        K::ConfusionMatrix => vec![
+            group("predictions", PREDICTIONS),
+            group("counts", COUNTS),
+            group("mass", MASS),
+            group("proportions", PROPORTIONS),
+        ],
         K::Heatmap => vec![group("cells", CELLS), group("grid", GRID)],
         K::StackedBar | K::StackedHorizontalBar => vec![group("estimates", STACKED)],
         K::Line => vec![
@@ -1284,3 +1290,46 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         grammar::object([(mode.name,shape)],&[mode.name])
     }))
 }
+
+const NORMALIZE: Field = custom("normalize", false, |_| {
+    grammar::choices(&["true", "pred", "all", "none"])
+})
+.example(Example::Literal(r#""true""#));
+const ANNOTATION: Field =
+    optional::<crate::ConfusionAnnotation>("annotation").example(Example::Literal(r#""none""#));
+const DIAGONAL: Field = optional::<bool>("highlight_diagonal").example(Example::Literal("true"));
+const PREDICTIONS: &[Field] = &[
+    category("true_labels", true),
+    category("predicted_labels", true),
+    numeric("weights", false),
+    category("labels", false),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const COUNTS: &[Field] = &[
+    category("labels", true),
+    collection("counts"),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const MASS: &[Field] = &[
+    category("labels", true),
+    collection("mass"),
+    custom("mass_unit", false, crate::recipe::units::unit_schema)
+        .example(Example::Literal(r#""kg""#)),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const PROPORTIONS: &[Field] = &[
+    category("labels", true),
+    collection("proportions"),
+    custom("normalized_by", true, |_| {
+        grammar::choices(&["true", "pred", "all"])
+    })
+    .example(Example::Literal(r#""true""#)),
+    ANNOTATION,
+    DIAGONAL,
+];

@@ -137,7 +137,7 @@ impl PlotInput {
     /// heatmap records can have the same keys without owning a rectangle.
     pub(crate) fn grid_primary(&self) -> crate::Result<Option<&crate::NumericValues>> {
         use crate::data::BindingGeneration::GridPosition;
-        let Self::Heatmap { x, y, fill } = self else {
+        let Self::Heatmap { x, y, fill, .. } = self else {
             return Ok(None);
         };
         // Gathering a subset as records retains the provenance of the
@@ -1550,7 +1550,7 @@ impl PlotDescription {
             HUE => Role::Hue,
             GROUP => Role::Group,
             SERIES => Role::Series,
-            COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
+            COLOR if self.kind().uses_heatmap() => Role::Fill,
             COLOR => Role::Color,
             HIGHLIGHT_CELLS => Role::HighlightCells,
             DISPLAY_MASK => Role::DisplayMask,
@@ -1891,6 +1891,7 @@ impl PlotDescription {
                 }
                 PlotKind::Interaction
                 | PlotKind::Heatmap
+                | PlotKind::ConfusionMatrix
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
@@ -1925,6 +1926,7 @@ impl PlotDescription {
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
+                | PlotKind::ConfusionMatrix
                 | PlotKind::Stem
                 | PlotKind::Area
                 | PlotKind::Ribbon
@@ -2194,7 +2196,7 @@ impl PlotDescription {
                 DataColumn::Numeric(left),
                 DataColumn::Numeric(right),
             ],
-            PlotInput::Heatmap { x, y, fill } => vec![
+            PlotInput::Heatmap { x, y, fill, .. } => vec![
                 DataColumn::Category(x),
                 DataColumn::Category(y),
                 DataColumn::Numeric(fill),
@@ -2349,7 +2351,7 @@ impl PlotDescription {
     ) -> Result<crate::theme::ContinuousColorScale, crate::Error> {
         use crate::theme::ContinuousColorScale;
         let family = match self.kind() {
-            crate::plots::PlotKind::Heatmap => "heatmap",
+            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::ConfusionMatrix => "heatmap",
             crate::plots::PlotKind::Beeswarm => "beeswarm",
             crate::plots::PlotKind::Scatter => "scatter",
             crate::plots::PlotKind::Strip => "strip",
@@ -2370,7 +2372,7 @@ impl PlotDescription {
             default = ContinuousColorScale::sequential(None, None)?;
             &default
         };
-        let role = if self.kind() == crate::plots::PlotKind::Heatmap {
+        let role = if self.kind().uses_heatmap() {
             crate::theme::ContinuousColorRole::Area
         } else {
             crate::theme::ContinuousColorRole::Point
@@ -2381,7 +2383,11 @@ impl PlotDescription {
     /// Requested heatmap annotation policy.
     #[must_use]
     pub(crate) fn heatmap_annotations_spec(&self) -> bool {
-        self.payload.heatmap_annotations
+        self.input_ref()
+            .confusion()
+            .map_or(self.payload.heatmap_annotations, |input| {
+                input.label() != crate::ConfusionAnnotation::None
+            })
     }
 
     /// Caller-owned annotations for fully-null heatmap rows.
@@ -2472,7 +2478,7 @@ impl PlotDescription {
                         return Some(v.as_ref());
                     }
                 }
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                let primary_ch = if self.kind().uses_heatmap() {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor
@@ -2494,6 +2500,7 @@ impl PlotDescription {
                 };
                 return data.formats.get(key).map(Arc::as_ref);
             }
+            Target::ConfusionProportion => &payload.proportion_format,
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
@@ -2578,7 +2585,8 @@ impl PlotDescription {
                     false
                 }
             }
-            Target::CellValue => Capability::HeatmapOptions.admits(kind),
+            Target::ConfusionProportion => kind == PlotKind::ConfusionMatrix,
+            Target::CellValue => Capability::CellOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
             Target::Total => kind == PlotKind::Waterfall,
             Target::AlphaLabel(target) => [
@@ -3609,7 +3617,7 @@ impl PlotDescription {
         };
         let labels = policy.unwrap_or(&self.payload.labels);
         let mut source = Some(values.raw_name());
-        if self.kind() == PlotKind::Heatmap
+        if self.kind().uses_heatmap()
             && self.payload.input.grid_primary()?.is_some()
             && values.name() == "Value"
             && labels.resolve_color_source(values.raw_name())? == "Value"
@@ -4176,7 +4184,7 @@ impl PlotDescription {
                         })
                     }
                 };
-                if kind == Some(PlotKind::Heatmap) {
+                if kind.is_some_and(PlotKind::uses_heatmap) {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor
@@ -4204,7 +4212,7 @@ impl PlotDescription {
     ) {
         if panel.steps().is_empty() {
             if let Some(fmt) = &self.payload.color_label_format {
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                let primary_ch = if self.kind().uses_heatmap() {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor
@@ -4403,7 +4411,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         use crate::data::CapturedCollection;
         let input = self.description.payload.input.as_ref();
         match input {
-            PlotInput::Heatmap { x, y, fill } if input.grid_primary().ok()?.is_some() => {
+            PlotInput::Heatmap { x, y, fill, .. } if input.grid_primary().ok()?.is_some() => {
                 Some(CapturedCollection::Grid {
                     source: fill.get_source(),
                     x,

@@ -26,19 +26,19 @@ use crate::values::numeric::AxisRoots;
 // owners never cross an erased Plot<Any> boundary.
 macro_rules! ordinary_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [] $consumer, $($args)*)
+        all_families!(@with [ConfusionMatrix] $consumer, $($args)*)
     };
 }
 
 macro_rules! non_table_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [MappedMarginal, MappedMatrix] $consumer, $($args)*)
+        all_families!(@with [ConfusionMatrix, MappedMarginal, MappedMatrix] $consumer, $($args)*)
     };
 }
 
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
+        all_families! { @with [ConfusionMatrix, MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
@@ -132,11 +132,12 @@ pub(crate) enum ElementRootSlot {
 impl ElementRootSlot {
     // Keep each primary callback in its own slot. A detached panel must
     // restore the exact formatter or transform, even for shared holders.
-    const PRIMARY: [Self; 9] = [
+    const PRIMARY: [Self; 10] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
         Self::PrimaryMark(CallbackSlot::ColorScale.index()),
         Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
+        Self::PrimaryMark(CallbackSlot::ConfusionProportion.index()),
         Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
         Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
         Self::PrimaryProjection(CallbackSlot::XScale.index()),
@@ -188,6 +189,7 @@ enum CallbackSlot {
     YFormat,
     ColorFormat,
     HeatmapValues,
+    ConfusionProportion,
     EstimateLabels,
     TotalFormat,
     XTick,
@@ -227,6 +229,7 @@ impl CallbackSlot {
             Self::YFormat => 1,
             Self::ColorFormat => 2,
             Self::HeatmapValues => 3,
+            Self::ConfusionProportion => 27,
             Self::EstimateLabels => 4,
             Self::TotalFormat => 5,
             Self::XTick => 6,
@@ -620,7 +623,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 27],
+    slots: [CallbackRoots; 28],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -1855,6 +1858,7 @@ impl PlotScopeRoots {
         for slot in [
             CallbackSlot::ColorFormat,
             CallbackSlot::HeatmapValues,
+            CallbackSlot::ConfusionProportion,
             CallbackSlot::EstimateLabels,
             CallbackSlot::TotalFormat,
             CallbackSlot::PointAlphaFormat,

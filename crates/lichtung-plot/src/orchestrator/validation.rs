@@ -449,6 +449,7 @@ impl PlotDescription {
                 kind,
                 PlotKind::PointInterval
                     | PlotKind::Heatmap
+                    | PlotKind::ConfusionMatrix
                     | PlotKind::Bar
                     | PlotKind::HorizontalBar
                     | PlotKind::StackedBar
@@ -460,7 +461,7 @@ impl PlotDescription {
                 format!("{kind:?}: primary category ordering is not supported").into(),
             ));
         }
-        if kind != PlotKind::Heatmap
+        if !kind.uses_heatmap()
             && (!matches!(self.x_category_order_spec(), CategoryOrder::Observed)
                 || !matches!(self.y_category_order_spec(), CategoryOrder::Observed))
         {
@@ -548,7 +549,7 @@ impl PlotDescription {
                     true,
                 )?;
             }
-            PlotKind::Heatmap => {
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                 self.validate_faceted_heatmap_category_orders(configured_source_rows)?;
             }
             _ => {}
@@ -1193,7 +1194,10 @@ impl PlotDescription {
             ).into()));
         }
 
-        let supports_color = matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
+        let supports_color = matches!(
+            kind,
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+        );
         if let Some(column) = self.color_col().filter(|_| !supports_color) {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: continuous color column {column:?} is not supported")
@@ -1241,13 +1245,13 @@ impl PlotDescription {
                 .into(),
             ));
         }
-        if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {
+        if self.highlight_cells_col().is_some() && !kind.uses_heatmap() {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
             ));
         }
         if (self.display_mask_col().is_some() || self.annotation_values_spec().is_some())
-            && kind != PlotKind::Heatmap
+            && !kind.uses_heatmap()
         {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: a heatmap display mask or annotation source is not supported")

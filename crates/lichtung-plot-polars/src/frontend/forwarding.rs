@@ -190,8 +190,8 @@ forward!(x_category_labels(selection: CategoryLabelSelection) => CategoricalX);
 forward!(y_category_labels(selection: CategoryLabelSelection) => CategoricalY);
 forward!(native_scale(enabled:bool)=>NativeScale);
 forward!(category_order(order: impl Into<CategoryOrder>) => CategoryOrder);
-forward!(x_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
-forward!(y_category_order(order: impl Into<CategoryOrder>) => HeatmapOptions);
+forward!(x_category_order(order: impl Into<CategoryOrder>) => CellOptions);
+forward!(y_category_order(order: impl Into<CategoryOrder>) => CellOptions);
 forward!(x_window(window: lichtung_plot::coordinates::AxisWindow) => NumericX);
 forward!(y_window(window: lichtung_plot::coordinates::AxisWindow) => NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>) => NumericX);
@@ -4187,3 +4187,8 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_baseline()
     }
 }
+
+family_forward!(ConfusionMatrix, cell_value_format(format: impl Into<Option<NumericFormat>>));
+family_forward!(ConfusionMatrix, proportion_format(format: impl Into<Option<NumericFormat>>));
+family_forward!(ConfusionMatrix,value_text_layout(layout:TextLayout));
+family_forward!(ConfusionMatrix,highlight_diagonal(enabled:bool));

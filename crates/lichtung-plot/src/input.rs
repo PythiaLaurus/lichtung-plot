@@ -712,6 +712,7 @@ pub(crate) enum PlotInput {
         endpoints: DumbbellEndpoints,
     },
     Heatmap {
+        confusion: Option<std::sync::Arc<crate::ConfusionInput>>,
         x: CategoryValues,
         y: CategoryValues,
         fill: NumericValues,

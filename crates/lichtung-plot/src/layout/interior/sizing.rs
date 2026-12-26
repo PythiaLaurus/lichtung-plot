@@ -67,7 +67,10 @@ pub(crate) fn guided_preference(
     plot: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
 ) -> Result<Option<GuidedPreference>, Error> {
-    let native = matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+    let native = matches!(
+        plot.kind(),
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+    );
     let position = if native {
         crate::guides::LegendPosition::OutsideRight
     } else {
@@ -136,7 +139,11 @@ pub(crate) fn guided_body_height(
     }
     let available = width - hard.0 - gap;
     if available <= 0.0
-        || (available < natural.0 && !matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
+        || (available < natural.0
+            && !matches!(
+                plot.kind(),
+                PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+            ))
     {
         // This proposal does not select an Auto edge. The existing containing
         // frame trials report the selected width-dependent content height.
@@ -244,7 +251,9 @@ pub(crate) fn body_preference(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Matrix) => {
             crate::plots::matrix::natural_body_preference(plot, registered, operation, theme)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
+        InteriorRoute::SpecializedGrid(
+            SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix,
+        ) => {
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
         InteriorRoute::SpecializedGrid(
@@ -1077,7 +1086,7 @@ impl PlotDescription {
     ) -> Result<f64, Error> {
         let hard = self.intrinsic_body_minimum(registered, intrinsic, operation, theme, ranges)?;
         let height = match self.kind() {
-            PlotKind::Heatmap => {
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                 crate::plots::heatmap::natural_body_height(self, registered, theme, width)
             }
             PlotKind::Beeswarm => crate::plots::beeswarm::natural_body_height(

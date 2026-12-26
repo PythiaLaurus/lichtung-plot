@@ -395,7 +395,7 @@ impl PlotDescription {
     }
 
     pub(super) fn color_channel(&self) -> Channel {
-        if self.kind() == PlotKind::Heatmap {
+        if self.kind().uses_heatmap() {
             Channel::FillColor
         } else {
             Channel::PointColor

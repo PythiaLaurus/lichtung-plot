@@ -20,7 +20,7 @@ pub(super) fn title_minima(
     if let Some(axes) = registered
         .axes
         .coordinate()
-        .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
+        .filter(|_| !registered.source.kind().uses_heatmap())
     {
         for (side, span) in spans.iter_mut().enumerate() {
             if !registered.component_axis_declared(side) {

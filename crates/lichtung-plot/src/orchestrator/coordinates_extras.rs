@@ -184,7 +184,9 @@ fn push_plot_channel_blocks<'a>(
     } else if native_overlay
         && matches!(
             plot.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+            crate::spec::PlotKind::Heatmap
+                | crate::spec::PlotKind::ConfusionMatrix
+                | crate::spec::PlotKind::Beeswarm
         )
         && plot.color_dimension_key().is_some()
     {
@@ -471,7 +473,9 @@ fn push_plot_source_guide_census(
     } else if include_native_color
         && matches!(
             desc.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+            crate::spec::PlotKind::Heatmap
+                | crate::spec::PlotKind::ConfusionMatrix
+                | crate::spec::PlotKind::Beeswarm
         )
     {
         if let Some(col) = desc.color_col() {
@@ -481,7 +485,7 @@ fn push_plot_source_guide_census(
                     ChannelText::Title(&title, slot, Kind::Color, None),
                     GUIDE_NUMERIC_ALPHABET,
                 )?;
-                let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
+                let concrete = if desc.kind().uses_heatmap() {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor
@@ -3811,12 +3815,14 @@ fn emit_channel_guides(
     if host.payload.primary_present
         && matches!(
             host.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+            crate::spec::PlotKind::Heatmap
+                | crate::spec::PlotKind::ConfusionMatrix
+                | crate::spec::PlotKind::Beeswarm
         )
     {
         if let Some(col) = host.color_col() {
             if let Some(crate::data::DataColumn::Numeric(nv)) = host.data_column(col) {
-                let concrete = if host.kind() == crate::spec::PlotKind::Heatmap {
+                let concrete = if host.kind().uses_heatmap() {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor
@@ -4087,12 +4093,14 @@ fn emit_plot_source_channel_guides<'a>(
     } else if include_native_color
         && matches!(
             source.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+            crate::spec::PlotKind::Heatmap
+                | crate::spec::PlotKind::ConfusionMatrix
+                | crate::spec::PlotKind::Beeswarm
         )
     {
         if let Some(col) = source.color_col() {
             if let Some(crate::data::DataColumn::Numeric(values)) = source.data_column(col) {
-                let concrete = if source.kind() == crate::spec::PlotKind::Heatmap {
+                let concrete = if source.kind().uses_heatmap() {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor

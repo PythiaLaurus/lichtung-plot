@@ -1328,7 +1328,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !sci.from_read_element
             && !matches!(
                 panel.source.kind(),
-                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap
+                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap | PlotKind::ConfusionMatrix
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
@@ -1337,7 +1337,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
                 && crate::orchestrator::registration::channel_guides_visible(panel)
                 && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
                 && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
-        let destination = (panel.source.kind() != PlotKind::Heatmap
+        let destination = (!panel.source.kind().uses_heatmap()
             && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
         if sci.source.is_host_axis_function() {
@@ -1387,7 +1387,7 @@ pub(crate) fn resolve_deferred_host_axis_overlays(
     if !has_deferred_host_axis_overlays(panel) {
         return Ok(());
     }
-    let destination = (panel.source.kind() != PlotKind::Heatmap
+    let destination = (!panel.source.kind().uses_heatmap()
         && panel.source.payload.element_overrides.is_empty())
     .then_some(&panel.appearance);
     let added = panel.source.added_layers_spec();
@@ -1984,7 +1984,7 @@ fn measure_registered_marks(
                 bare_surface,
             )
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             let PreparedFamily::Heatmap(ref prepared) = registered.family else {
                 return Err(Error::Render("Heatmap overlay preparation missing".into()).into());
             };

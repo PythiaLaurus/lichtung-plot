@@ -609,7 +609,7 @@ fn collect_shared_colorbars(
             continue;
         };
         let theme = themes[index].as_ref().expect("continuous guide mount");
-        let channel = if plot.kind() == crate::spec::PlotKind::Heatmap {
+        let channel = if plot.kind().uses_heatmap() {
             crate::scales::ScaleChannel::FillColor
         } else {
             crate::scales::ScaleChannel::PointColor
@@ -679,7 +679,7 @@ fn include_colorbar_identity(
     if member.scoped_key.0 != root {
         source.collect_normalized_color_formats_for_panel(&member.scoped_key.0, &mut formats);
     }
-    let missing = if source.kind() == crate::spec::PlotKind::Heatmap {
+    let missing = if source.kind().uses_heatmap() {
         let local = source
             .payload
             .panel_themes

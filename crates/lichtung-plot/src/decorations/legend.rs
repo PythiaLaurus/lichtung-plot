@@ -998,7 +998,7 @@ impl Legend {
         natural: f64,
     ) -> crate::Result<f64> {
         let height = self.allocation_height();
-        if kind == crate::plots::PlotKind::Heatmap && self.metrics.heatmap_fraction().is_some() {
+        if kind.uses_heatmap() && self.metrics.heatmap_fraction().is_some() {
             if let Some(ramp) = self.heatmap_ramp()? {
                 return Ok(height + (natural - ramp.height()).max(0.));
             }

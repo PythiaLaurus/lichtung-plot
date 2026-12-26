@@ -67,7 +67,7 @@ impl NumericInputs {
                 source.y_axis_spec().minor_ticks.format.clone(),
             ],
             color: {
-                let primary_ch = if source.kind() == crate::spec::PlotKind::Heatmap {
+                let primary_ch = if source.kind().uses_heatmap() {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor
@@ -105,7 +105,7 @@ impl NumericInputs {
             && self.axes[0] == source.x_axis_spec().format
             && self.axes[1] == source.y_axis_spec().format
             && self.color.as_ref() == {
-                let primary_ch = if source.kind() == crate::spec::PlotKind::Heatmap {
+                let primary_ch = if source.kind().uses_heatmap() {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor

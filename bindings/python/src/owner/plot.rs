@@ -158,6 +158,10 @@ fn numeric_target(
         "point_size_label" => (Target::POINT_SIZE_LABEL, CallbackSlot::PointSizeFormat),
         "line_width_label" => (Target::LINE_WIDTH_LABEL, CallbackSlot::LineWidthFormat),
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
+        "confusion_proportion" => (
+            Target::CONFUSION_PROPORTION,
+            CallbackSlot::ConfusionProportion,
+        ),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
         "point_alpha_label" => (Target::POINT_ALPHA_LABEL, CallbackSlot::PointAlphaFormat),
@@ -322,7 +326,7 @@ macro_rules! prepare_source_rows {
         match $native {
             $(NativePlot::$kind($config) =>
                 $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
-            NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(
+            NativePlot::ConfusionMatrix(_) | NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(
                 PyTypeError::new_err("this exact plot family does not support that input operation"),
             ),
         }
@@ -404,7 +408,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, ConfusionMatrix, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Ohlc], $config => $body)
     };
@@ -1593,6 +1597,13 @@ owner_api! {
             term: &Bound<'_, PyAny>, estimate: &Bound<'_, PyAny>,
             lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>, reference: &Bound<'_, PyAny>,
         ) => Forest, ForestArgs { term, estimate, lower, upper, reference };
+        #[pyo3(signature=(data=None,*,true_labels,predicted_labels,weights,labels,counts,mass,proportions,normalized_by,normalize,annotation,highlight_diagonal,mass_unit))]
+        #[allow(clippy::too_many_arguments, reason="four mutually exclusive confusion matrix inputs")]
+        fn confusion_matrix(
+            true_labels:&Bound<'_,PyAny>,predicted_labels:&Bound<'_,PyAny>,weights:&Bound<'_,PyAny>,labels:&Bound<'_,PyAny>,
+            counts:&Bound<'_,PyAny>,mass:&Bound<'_,PyAny>,proportions:&Bound<'_,PyAny>,normalized_by:&Bound<'_,PyAny>,
+            normalize:&Bound<'_,PyAny>,annotation:&Bound<'_,PyAny>,highlight_diagonal:&Bound<'_,PyAny>,mass_unit:&Bound<'_,PyAny>,
+        )=>ConfusionMatrix,ConfusionArgs{true_labels,predicted_labels,weights,labels,counts,mass,proportions,normalized_by,normalize,annotation,highlight_diagonal,mass_unit};
         #[pyo3(signature = (data=None, *, grid, x, y, fill, unset))]
         fn heatmap(
             grid: &Bound<'_, PyAny>, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
@@ -1790,6 +1801,7 @@ owner_api! {
         fn summary_sampling_units(values: &Bound<'_, PyAny>): SummaryLine =>
             input::panel::summary_sampling_units(config, roots, values);
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
+        fn confusion_display_mask(values:&Bound<'_,PyAny>): ConfusionMatrix=>input::confusion::mask(config,roots,values);
         fn display_mask(values: &Bound<'_, PyAny>): Heatmap => input::display_mask(config, roots, values);
         fn annotation_values(values: &Bound<'_, PyAny>): Heatmap => input::annotation_values(config, roots, values);
 
@@ -2441,7 +2453,7 @@ owner_api! {
         significance_text_layout: SignificanceStyle;
         matrix_row_text_layout: MatrixFamily;
         matrix_column_text_layout: MatrixFamily;
-        value_text_layout: Heatmap;
+        value_text_layout: CellOptions;
         null_row_text_layout: Heatmap;
         total_text_layout: Waterfall;
     }
@@ -2452,7 +2464,8 @@ owner_api! {
         y_minor_tick_format: NumericY => YMinorFormat;
         color_label_format: ContinuousColor => ColorFormat;
         estimate_label_format: Coefficient => EstimateLabels;
-        cell_value_format: Heatmap => HeatmapValues;
+        cell_value_format: CellOptions => HeatmapValues;
+        proportion_format: ConfusionMatrix => ConfusionProportion;
         total_format: Waterfall => TotalFormat;
         point_alpha_label_format: PointAlpha => PointAlphaFormat;
         line_alpha_label_format: LineAlpha => LineAlphaFormat;
@@ -3745,8 +3758,29 @@ owner_api! {
             config.native.get_significance_layout().map(|native| values::significance::PySignificanceLayout { native })))
     }
 
+    fn confusion_result(&self)->PyResult<values::results::PyConfusionResult>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::ConfusionMatrix(config)=native.as_ref() else{return Err(PyTypeError::new_err("expected a ConfusionMatrix"))};
+        Ok(values::results::PyConfusionResult{native:config.native.confusion_result().clone()})
+    }
+
+    fn confusion_normalize(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
+        let by=input::confusion::normalization(value)?;
+        Self::update(slf,|native|try_map_kinds!(native,[ConfusionMatrix],plot=>plot.normalize(by)))
+    }
+    fn confusion_annotation(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
+        let mode=input::confusion::annotation(value)?;
+        Self::update(slf,|native|try_map_kinds!(native,[ConfusionMatrix],plot=>plot.annotation(mode)))
+    }
+    fn highlight_diagonal(slf:&Bound<'_,Self>,enabled:bool)->PyResult<()>{
+        Self::update(slf,|native|map_capability!(ConfusionMatrix,native,plot=>plot.highlight_diagonal(enabled)))
+    }
+
     fn get_display_mask_table(&self)->PyResult<Option<input::PyCellValues>>{
         let native=native_snapshot(self.native.as_ref())?;
+        if let NativePlot::ConfusionMatrix(config)=native.as_ref(){
+            return Ok(config.native.get_display_mask_table().cloned().map(|native|input::PyCellValues{native}));
+        }
         let NativePlot::Heatmap(config)=native.as_ref() else {
             return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
         };
@@ -3763,6 +3797,9 @@ owner_api! {
 
     fn get_display_mask(&self)->PyResult<Option<values::data::PyBooleanValues>>{
         let native=native_snapshot(self.native.as_ref())?;
+        if let NativePlot::ConfusionMatrix(config)=native.as_ref(){
+            return Ok(config.native.get_display_mask().cloned().map(|native|values::data::PyBooleanValues{native}));
+        }
         let NativePlot::Heatmap(config)=native.as_ref() else {
             return Err(PyTypeError::new_err("display_mask requires a Heatmap"));
         };
@@ -5051,14 +5088,14 @@ owner_api! {
     fn x_category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {
-            map_capability!(Heatmap, native, plot => plot.x_category_order(order))
+            map_capability!(CellOptions, native, plot => plot.x_category_order(order))
         })
     }
 
     fn y_category_order(slf: &Bound<'_, Self>, order: &Bound<'_, PyAny>) -> PyResult<()> {
         let order = policy::category_order(order)?;
         Self::update(slf, |native| {
-            map_capability!(Heatmap, native, plot => plot.y_category_order(order))
+            map_capability!(CellOptions, native, plot => plot.y_category_order(order))
         })
     }
 

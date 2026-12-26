@@ -23,9 +23,10 @@ use crate::Plot;
 #[cfg(test)]
 mod tests;
 
-const MAX_CELLS: usize = 1_000_000;
+pub(crate) const MAX_CELLS: usize = 1_000_000;
 #[derive(Debug, PartialEq)]
 pub(crate) struct HeatmapData {
+    pub(crate) kind: crate::plots::PlotKind,
     x_len: usize,
     y_len: usize,
     cells: Vec<Option<f64>>,
@@ -1913,6 +1914,7 @@ pub(crate) fn prepare(
     let x_values = normalized_categories(data, x_col, "x")?;
     let y_values = normalized_categories(data, y_col, "y")?;
     let fills = crate::data::nullable_finite_f64(data, color_col, "heatmap")?;
+    let confusion = chart.input_ref().confusion();
     let highlights = chart
         .highlight_cells_col()
         .map(|column| crate::data::strict_bool(data, column, "heatmap"))
@@ -2019,7 +2021,14 @@ pub(crate) fn prepare(
             fill_alphas[index] = Some(ObservationAlpha::resolve(data, &alpha, row)?);
         }
         highlighted[y_index * x_levels.len() + x_index] =
-            highlights.as_ref().is_some_and(|values| values[row]);
+            highlights.as_ref().is_some_and(|values| values[row])
+                || confusion.is_some_and(|c| {
+                    c.diagonal && {
+                        let k = c.result.labels().len();
+                        let slot = data.row_index(row);
+                        slot / k == slot % k
+                    }
+                });
     }
     let mut null_row_annotations = resolve_null_row_annotations(
         chart,
@@ -2065,6 +2074,12 @@ pub(crate) fn prepare(
             None,
         )
         .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor));
+    let shared_domain = shared_domain.or_else(|| {
+        (finite.is_empty()
+            && selection.get_domain().is_none()
+            && confusion.is_some_and(|c| c.result.proportions().is_some()))
+        .then_some((0., 1.))
+    });
     if finite.is_empty() && selection.get_domain().is_none() && shared_domain.is_none() {
         return Err(Error::Data(
             "heatmap: color column must contain at least one finite value unless explicit color limits are set; provide an exact domain if all finite cells are masked"
@@ -2103,69 +2118,88 @@ pub(crate) fn prepare(
     let visible = |index: usize| {
         chart.heatmap_annotations_spec() && cells[index].is_some() && !display_mask[index]
     };
-    let number = |index: usize| -> Option<f64> {
-        if !visible(index) {
-            return None;
-        }
-        match annotation {
-            None => cells[index],
-            Some(crate::AnnotationValues::Numeric(values)) => values.get(slots[index]?).flatten(),
-            _ => None,
-        }
-    };
-    let numbers = (0..cell_count).filter_map(|i| number(i).map(|v| (i, v)));
-    let count = numbers.clone().count();
-    let value_presentation = if count > 0 {
+    let (value_presentation, value_labels) = if let Some(input) = confusion {
         numeric.check_data(data)?;
-        let values = crate::numeric::source::collect_values(
-            count,
-            numbers.map(|(index, value)| {
-                Ok(crate::numeric::context::ContextValue {
-                    operand: crate::numeric::operand::Operand::number(value, false),
-                    identity: crate::numeric::context::Identity::Heatmap(
-                        crate::data::source::copy_source_string(&y_levels[index / x_levels.len()])?,
-                        crate::data::source::copy_source_string(&x_levels[index % x_levels.len()])?,
-                    ),
-                })
-            }),
-        )?;
-        let info = numeric.context(
-            crate::formatting::NumericRole::HeatmapValues,
-            crate::formatting::NumericPurpose::ActualSet,
-            values,
-            None,
-        )?;
-        Some(crate::numeric::set::NumericPresentation::annotations(
-            chart.cell_value_format_spec(),
+        confusion_labels(
+            chart,
+            input,
             numeric,
-            info,
-        )?)
+            [&x_levels, &y_levels],
+            &slots,
+            &cells,
+            visible,
+        )?
     } else {
-        None
-    };
-    let mut selected = value_presentation
-        .as_ref()
-        .map(|presentation| presentation.set.labels.iter());
-    let value_labels = crate::data::source::collect_source((0..cell_count).map(|index| {
-        if !visible(index) {
-            return Ok(None);
-        }
-        if let Some(crate::AnnotationValues::Text(text)) = annotation {
-            return slots[index]
-                .and_then(|row| text.get(row).flatten())
-                .map(|value| crate::data::source::copy_source_string(value.as_str()))
-                .transpose();
-        }
-        if number(index).is_some() {
-            let label = selected
-                .as_mut()
-                .and_then(Iterator::next)
-                .ok_or_else(|| Error::Render("prepared Heatmap numeric source missing".into()))?;
-            crate::data::source::copy_source_string(label).map(Some)
+        let number = |index: usize| -> Option<f64> {
+            if !visible(index) {
+                return None;
+            }
+            match annotation {
+                None => cells[index],
+                Some(crate::AnnotationValues::Numeric(values)) => {
+                    values.get(slots[index]?).flatten()
+                }
+                _ => None,
+            }
+        };
+        let numbers = (0..cell_count).filter_map(|i| number(i).map(|v| (i, v)));
+        let count = numbers.clone().count();
+        let value_presentation = if count > 0 {
+            numeric.check_data(data)?;
+            let values = crate::numeric::source::collect_values(
+                count,
+                numbers.map(|(index, value)| {
+                    Ok(crate::numeric::context::ContextValue {
+                        operand: crate::numeric::operand::Operand::number(value, false),
+                        identity: crate::numeric::context::Identity::Heatmap(
+                            crate::data::source::copy_source_string(
+                                &y_levels[index / x_levels.len()],
+                            )?,
+                            crate::data::source::copy_source_string(
+                                &x_levels[index % x_levels.len()],
+                            )?,
+                        ),
+                    })
+                }),
+            )?;
+            let info = numeric.context(
+                crate::formatting::NumericRole::HeatmapValues,
+                crate::formatting::NumericPurpose::ActualSet,
+                values,
+                None,
+            )?;
+            Some(crate::numeric::set::NumericPresentation::annotations(
+                chart.cell_value_format_spec(),
+                numeric,
+                info,
+            )?)
         } else {
-            Ok(None)
-        }
-    }))?;
+            None
+        };
+        let mut selected = value_presentation
+            .as_ref()
+            .map(|presentation| presentation.set.labels.iter());
+        let value_labels = crate::data::source::collect_source((0..cell_count).map(|index| {
+            if !visible(index) {
+                return Ok(None);
+            }
+            if let Some(crate::AnnotationValues::Text(text)) = annotation {
+                return slots[index]
+                    .and_then(|row| text.get(row).flatten())
+                    .map(|value| crate::data::source::copy_source_string(value.as_str()))
+                    .transpose();
+            }
+            if number(index).is_some() {
+                let label = selected.as_mut().and_then(Iterator::next).ok_or_else(|| {
+                    Error::Render("prepared Heatmap numeric source missing".into())
+                })?;
+                crate::data::source::copy_source_string(label).map(Some)
+            } else {
+                Ok(None)
+            }
+        }))?;
+        (value_presentation, value_labels)
+    };
     let value_owners = crate::data::source::collect_source(value_labels.iter().enumerate().map(
         |(index, label)| {
             use std::fmt::Write;
@@ -2232,6 +2266,7 @@ pub(crate) fn prepare(
         crate::theme::ColorbarPaint::Gradient(std::sync::Arc::default())
     };
     let prepared = HeatmapData {
+        kind: chart.kind(),
         slots,
         x_len: x_levels.len(),
         y_len: y_levels.len(),
@@ -2499,6 +2534,7 @@ struct CellPayload {
     text: Option<PlacedText>,
     text_owner: Option<CellTextOwner>,
     observation: Option<(usize, Option<usize>)>,
+    members: Option<std::sync::Arc<crate::data::SourceMembers>>,
     cross: Option<[[Point2D; 2]; 2]>,
     member_key: crate::elements::MemberKey,
 }
@@ -2533,6 +2569,9 @@ impl CellPayload {
         };
         let tag = |role| {
             let tag = PrimaryMarkTag::role(role).with_member(self.member_key.clone());
+            if let Some(members) = &self.members {
+                return tag.with_source_members(std::sync::Arc::clone(members));
+            }
             match self.observation {
                 Some((slot, id)) => tag.with_row(slot, id),
                 None => tag,
@@ -2896,6 +2935,25 @@ fn select_cells_spans(
                 .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
         })
         .collect();
+    let confusion = source.input_ref().confusion();
+    let inputs = if confusion.is_some_and(|c| c.pairs.is_some()) {
+        source.primary_layer_data(&source.primary_declaration()?)
+    } else {
+        Vec::new()
+    };
+    let pair_columns = inputs
+        .iter()
+        .filter(|value| {
+            matches!(
+                value.info().role(),
+                Some(
+                    crate::data::DataRole::TrueLabels
+                        | crate::data::DataRole::PredictedLabels
+                        | crate::data::DataRole::Weights
+                )
+            )
+        })
+        .collect::<Vec<_>>();
     let stride = prepared.x_len;
     let x_count = levels[0].len().min(prepared.x_len);
     let y_count = levels[1].len().min(prepared.y_len);
@@ -2929,6 +2987,7 @@ fn select_cells_spans(
                     cross: None,
                     text_owner: Some(CellTextOwner::Merged(y_index)),
                     observation: None,
+                    members: None,
                     text: None,
                     member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
                 });
@@ -2960,7 +3019,9 @@ fn select_cells_spans(
             // Explicit triangle order can transpose an observed pair into
             // the active half. Its input keys still own the cell and label.
             let member_key = match (prepared.slots[cell_idx], x_col, y_col) {
-                (Some(slot), Some(x), Some(y)) if prepared.layout != HeatmapLayout::Cartesian => {
+                (Some(slot), Some(x), Some(y))
+                    if confusion.is_some() || prepared.layout != HeatmapLayout::Cartesian =>
+                {
                     let (row, column) = y.key_at(slot).zip(x.key_at(slot)).ok_or_else(|| {
                         Error::Render("heatmap cell lost its original coordinate keys".into())
                     })?;
@@ -3002,12 +3063,27 @@ fn select_cells_spans(
                 },
                 text: None,
                 text_owner: None,
-                observation: prepared.slots[cell_idx].map(|slot| {
-                    (
-                        slot,
-                        source.source_row_map().and_then(|rows| rows.get(slot)),
-                    )
-                }),
+                members: confusion
+                    .and_then(|input| {
+                        let k = input.result.labels().len();
+                        let slot = prepared.slots[cell_idx]?;
+                        input.result.members([slot / k, slot % k])
+                    })
+                    .map(|slots| {
+                        crate::data::source::source_arc(crate::data::SourceMembers::from_slots(
+                            &pair_columns,
+                            slots.iter().copied(),
+                        )?)
+                    })
+                    .transpose()?,
+                observation: prepared.slots[cell_idx]
+                    .filter(|_| confusion.is_none())
+                    .map(|slot| {
+                        (
+                            slot,
+                            source.source_row_map().and_then(|rows| rows.get(slot)),
+                        )
+                    }),
                 cross: None,
                 member_key,
             };
@@ -3274,3 +3350,105 @@ fn check_annotation_tracks(
 }
 
 mod guide;
+
+type CellLabels = (
+    Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
+    Vec<Option<String>>,
+);
+
+// Use the retained original slot, never the potentially reordered paint index.
+// Each quantity forms its own complete annotation set and selects its own precision.
+fn confusion_labels(
+    chart: &PlotDescription,
+    input: &crate::ConfusionInput,
+    numeric: crate::numeric::source::NumericBinding<'_>,
+    levels: [&[String]; 2],
+    slots: &[Option<usize>],
+    fills: &[Option<f64>],
+    visible: impl Fn(usize) -> bool,
+) -> crate::Result<CellLabels> {
+    use crate::{
+        data::source::{collect_source, copy_source_string},
+        numeric::{
+            context::{ContextValue, Identity},
+            operand::Operand,
+            set::NumericPresentation,
+        },
+        ConfusionAnnotation as A,
+    };
+    let r = &input.result;
+    let k = r.labels().len();
+    let mut labels = collect_source((0..slots.len()).map(|_| Ok(None::<String>)))?;
+    let indices = collect_source((0..slots.len()).filter(|&i| visible(i)).map(Ok))?;
+    if indices.is_empty() {
+        return Ok((None, labels));
+    }
+    let mut retained = None;
+    let mode = input.label();
+    for fraction in [false, true] {
+        if !matches!(
+            (fraction, mode),
+            (false, A::Count | A::Mass | A::Both) | (true, A::Proportion | A::Both)
+        ) {
+            continue;
+        }
+        let values = collect_source(indices.iter().map(|&i| {
+            let slot = slots[i].expect("visible cell");
+            let at = [slot / k, slot % k];
+            let operand = if fraction {
+                Operand::number(fills[i].expect("defined probability"), false)
+            } else if let Some(counts) = r.counts() {
+                Operand::from(counts.get(at).flatten().expect("present count").clone())
+            } else {
+                let mass = if r.proportions().is_some() {
+                    *r.mass()
+                        .and_then(|m| m.get(at))
+                        .flatten()
+                        .expect("present mass")
+                } else {
+                    fills[i].expect("converted mass")
+                };
+                Operand::number(mass, false)
+            };
+            Ok(ContextValue {
+                operand,
+                identity: Identity::Heatmap(
+                    copy_source_string(&levels[1][i / levels[0].len()])?,
+                    copy_source_string(&levels[0][i % levels[0].len()])?,
+                ),
+            })
+        }))?;
+        let info = numeric.context(
+            crate::formatting::NumericRole::HeatmapValues,
+            crate::formatting::NumericPurpose::ActualSet,
+            values,
+            None,
+        )?;
+        let format = if fraction {
+            chart.payload.proportion_format.as_ref().or_else(|| {
+                (mode != A::Both)
+                    .then(|| chart.cell_value_format_spec())
+                    .flatten()
+            })
+        } else {
+            chart.cell_value_format_spec()
+        };
+        let presentation = NumericPresentation::annotations(format, numeric, info)?;
+        if mode == A::Both && presentation.set.explanation.is_some() {
+            return Err(Error::Data(
+                "confusion_matrix: both requires self-contained formats for each line".into(),
+            ));
+        }
+        for (&i, value) in indices.iter().zip(&presentation.set.labels) {
+            crate::operation::check()?;
+            if let Some(first) = &mut labels[i] {
+                first.push('\n');
+                first.push_str(value);
+            } else {
+                labels[i] = Some(copy_source_string(value)?);
+            }
+        }
+        retained = Some(presentation);
+    }
+    Ok((retained, labels))
+}

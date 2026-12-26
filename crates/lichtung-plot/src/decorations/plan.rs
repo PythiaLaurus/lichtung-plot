@@ -661,7 +661,7 @@ pub(crate) fn plan_plot(
     // create a second, outer guide on a Canvas mount.
     let discrete_guide = if matches!(
         kind,
-        PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm | PlotKind::Matrix
     ) {
         None
     } else {
@@ -685,7 +685,10 @@ pub(crate) fn plan_plot(
             == LegendPolicy::Hidden
         || (position != LegendPosition::Auto && !is_outside(position));
     if entry.content_height
-        && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm)
+        && !matches!(
+            kind,
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+        )
         && (!entry.fill_content_height || bypass_outside_guide)
     {
         let (frame, preferred) = content_frame(factory, &entry, &request, round, address, None)?;

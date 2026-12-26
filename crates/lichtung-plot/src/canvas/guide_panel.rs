@@ -63,7 +63,9 @@ fn individual_guides(plot: &crate::builder::PlotDescription) -> bool {
     plot.has_facets()
         && matches!(
             plot.kind(),
-            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+            crate::plots::PlotKind::Heatmap
+                | crate::plots::PlotKind::ConfusionMatrix
+                | crate::plots::PlotKind::Beeswarm
         )
 }
 

@@ -92,6 +92,8 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
+pub(crate) mod confusion;
+pub(crate) use confusion::{confusion_matrix, ConfusionArgs};
 pub(crate) use wide::{
     boxenplot, boxenplot_summary_data, boxplot, boxplot_summary_data, heatmap, line, line_band,
     line_band_levels, matrix, ridgeline_curves_data, violin, violin_curves_data,

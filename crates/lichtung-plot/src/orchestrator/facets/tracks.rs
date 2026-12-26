@@ -211,7 +211,9 @@ fn measure(
             )?;
             let guided = if matches!(
                 registered.source.kind(),
-                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+                crate::plots::PlotKind::Heatmap
+                    | crate::plots::PlotKind::ConfusionMatrix
+                    | crate::plots::PlotKind::Beeswarm
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
@@ -432,7 +434,9 @@ fn measure(
             let width = width - left - right;
             let guide = if matches!(
                 registered.source.kind(),
-                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
+                crate::plots::PlotKind::Heatmap
+                    | crate::plots::PlotKind::ConfusionMatrix
+                    | crate::plots::PlotKind::Beeswarm
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,

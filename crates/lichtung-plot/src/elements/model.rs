@@ -2425,7 +2425,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Endpoint, Some(S::Left), 0),
             (R::Endpoint, Some(S::Right), 0),
         ],
-        K::Heatmap => &[
+        K::Heatmap | K::ConfusionMatrix => &[
             (R::Cell, None, 0),
             (R::DataLabel, None, 0),
             (R::MissingMark, None, 0),

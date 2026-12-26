@@ -40,6 +40,7 @@
 | `coefficient` | 具名加性对比或估计，可带可用性状态、详情和数值标签 | [估计比较](#estimate-comparisons) |
 | `forest` | 相对参照值的估计与区间，可按 Log10 显示 | [效应与区间](#effect-intervals) |
 | `dumbbell` | 用连接线配对的成对位置 | [估计比较](#estimate-comparisons) |
+| `confusion_matrix` | 真实与预测类别配对，或带标签的方阵 | [分类误差](#confusion-matrix) |
 | `heatmap` | 用连续数值着色的分类行列网格 | [响应热图](#expression-heatmap) |
 | `bar` | 竖向样本或给定估计 | [估计比较](#estimate-comparisons) |
 | `horizontal_bar` | 横向样本或给定估计 | [估计比较](#estimate-comparisons) |

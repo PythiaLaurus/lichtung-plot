@@ -208,14 +208,19 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             Cap::HeatmapOptions,
             &[
                 "heatmap_null_row_annotations",
-                "highlight_cells",
-                "keyed_display_mask",
                 "keyed_annotation_values",
-                "display_mask",
                 "annotation_values",
                 "annotation_kind",
                 "heatmap_layout",
                 "heatmap_annotations",
+            ],
+        ),
+        (
+            Cap::CellOptions,
+            &[
+                "highlight_cells",
+                "keyed_display_mask",
+                "display_mask",
                 "cell_value_format",
                 "x_order",
                 "y_order",
@@ -374,6 +379,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedHorizontalBar
     );
     permissions.extend([
+        (
+            kind == PlotKind::ConfusionMatrix,
+            &["proportion_format"][..],
+        ),
         (bars, &["bar_spacing", "bar_align", "bar_point_layers"][..]),
         (bars || kind == PlotKind::Ohlc, &["bar_width"]),
         (
@@ -521,7 +530,8 @@ fn text_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (Cap::YAxisText, &["y_tick"]),
         (Cap::Facet, &["facet_row", "facet_column"]),
         (Cap::Legend, &["guide_title", "guide_entry", "guide_number"]),
-        (Cap::HeatmapOptions, &["value", "null_row"]),
+        (Cap::HeatmapOptions, &["null_row"]),
+        (Cap::CellOptions, &["value"]),
         (Cap::EstimateDetailText, &["estimate"]),
         (Cap::SignificanceStyle, &["significance"]),
     ]

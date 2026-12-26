@@ -308,9 +308,9 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::ReferenceLine, None, 0));
             }
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             out.push((R::Cell, None, 0));
-            if p.heatmap_annotations {
+            if desc.heatmap_annotations_spec() {
                 out.push((R::DataLabel, None, 0));
             }
             if heatmap_has_missing_cells(desc) {
@@ -964,7 +964,7 @@ pub(crate) fn editable_fields_for_primary_role(
     // Primary `Line` roles on scientific plots never carry line_alpha unless admitted, and
     // constructor-owned color sources protect declaration-level color replacement.
     if !is_member_selected {
-        if desc.kind == PlotKind::Heatmap && role == ElementRole::Cell {
+        if desc.kind.uses_heatmap() && role == ElementRole::Cell {
             fields.retain(|f| {
                 !matches!(f, F::Fill | F::FillColor | F::FillPattern | F::HatchSpacing)
             });
@@ -1062,7 +1062,10 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     match (kind, role) {
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
-        (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
+        (
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix,
+            R::Cell | R::DataLabel | R::MissingMark,
+        ) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
@@ -1105,7 +1108,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         }
         (PlotKind::Line | PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
         (PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
-        (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
+        (PlotKind::Heatmap | PlotKind::ConfusionMatrix, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
             vec![M::Level]

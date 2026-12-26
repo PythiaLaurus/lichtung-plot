@@ -27,6 +27,7 @@ use super::{
 
 mod cf_time;
 mod collection;
+mod confusion;
 pub(crate) mod errorbar;
 mod function;
 pub(crate) mod position;
@@ -174,6 +175,9 @@ pub(crate) fn read(
         return collection::read(group, kind, mode);
     }
     match (kind, mode) {
+        (PlotKind::ConfusionMatrix, "predictions" | "counts" | "mass" | "proportions") => {
+            confusion::read(group!()?, mode)
+        }
         (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),
         (PlotKind::Scatter, "xy") => {
             let mut group = group!()?;
@@ -348,7 +352,18 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Heatmap, "cells") => {
-            simple!(Heatmap,x:Category=>category,y:Category=>category,fill:Numeric=>numeric)
+            let mut group = group!()?;
+            let x = group.required("x", Category)?;
+            let y = group.required("y", Category)?;
+            let fill = group.required("fill", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Heatmap {
+                    x: x.category(resolver)?,
+                    y: y.category(resolver)?,
+                    fill: fill.numeric(resolver)?,
+                    confusion: None,
+                })
+            }))
         }
         (PlotKind::StackedBar | PlotKind::StackedHorizontalBar, "estimates") => {
             let mut group = group!()?;
@@ -2100,7 +2115,16 @@ pub(crate) fn capture(
         PlotInput::ViolinCurves { profiles, .. } | PlotInput::RidgelineCurves { profiles, .. } => {
             capture_density_profiles(profiles, context, path)
         }
-        PlotInput::Heatmap { x, y, fill } => {
+        PlotInput::Heatmap {
+            confusion: Some(input),
+            ..
+        } => confusion::capture(input, context, path),
+        PlotInput::Heatmap {
+            x,
+            y,
+            fill,
+            confusion: None,
+        } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
         }
         PlotInput::StackedBar {

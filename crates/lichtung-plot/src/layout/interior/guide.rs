@@ -558,6 +558,7 @@ pub(crate) fn guide_sources(
         | PlotKind::Coefficient
         | PlotKind::Forest
         | PlotKind::Heatmap
+        | PlotKind::ConfusionMatrix
         | PlotKind::Beeswarm
         | PlotKind::Drawing
         | PlotKind::Table => Ok(Vec::new()),
@@ -636,7 +637,7 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
-            let channel = if source.kind() == PlotKind::Heatmap {
+            let channel = if source.kind().uses_heatmap() {
                 crate::scales::ScaleChannel::FillColor
             } else {
                 crate::scales::ScaleChannel::PointColor
@@ -647,8 +648,11 @@ pub(crate) fn prepare_guide_contribution(
         } else {
             continuous_source(source, scope, family, appearance)?
         };
-        let facet_shared_alpha =
-            source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+        let facet_shared_alpha = source.has_facets()
+            && !matches!(
+                source.kind(),
+                PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+            );
         let defer_local_alpha = policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
             && (content.is_replace() || (content.has_edits() && !facet_shared_alpha));
@@ -1001,7 +1005,10 @@ fn finalize_discrete_guides(
         .is_some_and(|panel| panel.policy.discrete_guide_use == GuideUse::SharedSuppressed);
     if facet_theme.is_some()
         && !shared
-        && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+        && matches!(
+            chart.kind(),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+        )
     {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
@@ -1106,11 +1113,13 @@ pub(crate) fn continuous_source(
         return Ok(None);
     };
     let mut descriptor = match chart.kind() {
-        PlotKind::Heatmap => family_marks(family, scope, chart.kind(), |family| match family {
-            F::Heatmap(marks) => Some(marks),
-            _ => None,
-        })?
-        .guide_descriptor(field, theme)?,
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
+            family_marks(family, scope, chart.kind(), |family| match family {
+                F::Heatmap(marks) => Some(marks),
+                _ => None,
+            })?
+            .guide_descriptor(field, theme)?
+        }
         PlotKind::Beeswarm => family_marks(family, scope, chart.kind(), |family| match family {
             F::Beeswarm(marks) => Some(marks),
             _ => None,
@@ -1238,7 +1247,7 @@ pub(crate) fn alpha_sources(
             standard!(F::Distribution { marks, .. } => marks);
         }
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
-        PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
         PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
         PlotKind::Marginal => match family {

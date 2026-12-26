@@ -166,6 +166,11 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
         return axis_binding_object(value.py(), captured.native.clone()).map(Some);
     }
     if let Ok(arr) = value.extract::<PyRef<'_, crate::values::data::PyNdArray>>() {
+        if let lichtung_plot::data::ArrayValues::IntegerD2(nd) = &arr.native {
+            return BindingObject::integer_matrix(nd)
+                .map(Some)
+                .map_err(crate::native_error);
+        }
         if let lichtung_plot::data::ArrayValues::F64D2(nd) = &arr.native {
             return BindingObject::numeric_matrix(nd)
                 .map(Some)

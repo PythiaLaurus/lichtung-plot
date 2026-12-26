@@ -136,7 +136,12 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             payload
                 .cell_value_format
                 .as_deref()
-                .filter(|format| payload.heatmap_annotations || format.is_declarative()),
+                .filter(|format| source.heatmap_annotations_spec() || format.is_declarative()),
+            false,
+        ),
+        (
+            "proportion_format",
+            payload.proportion_format.as_deref(),
             false,
         ),
         ("total_format", payload.total_format.as_deref(), false),
@@ -370,6 +375,7 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let estimates = read_format(fields, "estimate_label_format")?;
     let totals = read_format(fields, "total_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+    let proportions = read_format(fields, "proportion_format")?;
     let cells = read_format(fields, "cell_value_format")?;
     let alpha = [
         read_format(fields, "point_alpha_label_format")?,
@@ -399,6 +405,12 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         .map(Arc::new);
         payload.total_format =
             apply_format(totals, payload.total_format.as_deref(), "total_format")?.map(Arc::new);
+        payload.proportion_format = apply_format(
+            proportions,
+            payload.proportion_format.as_deref(),
+            "proportion_format",
+        )?
+        .map(Arc::new);
         payload.cell_value_format = apply_format(
             cells,
             payload.cell_value_format.as_deref(),
@@ -630,6 +642,7 @@ pub(super) fn project(
         ("color_label_format", true),
         ("estimate_label_format", false),
         ("total_format", false),
+        ("proportion_format", false),
         ("cell_value_format", false),
         ("point_alpha_label_format", false),
         ("line_alpha_label_format", false),

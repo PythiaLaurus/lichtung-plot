@@ -65,6 +65,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "dumbbell": {
         "category": "category", "left": "numeric", "right": "numeric", "group": "category",
     },
+    "confusion_matrix": {"true_labels": "category", "predicted_labels": "category", "weights": "numeric"},
     "heatmap": {"x": "category", "y": "category", "fill": "numeric"},
     "bar": {
         "category": "category", "samples": "numeric", "estimate": "numeric",
@@ -147,6 +148,10 @@ def prepare(
     except TypeError as error:
         parameters = ", ".join(signature.parameters)
         raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    if name == "confusion_matrix" and any(
+        options.get(key) is not None for key in ("counts", "mass", "proportions")
+    ):
+        return construct(**options).default_theme(None)
     if name == "Drawing" or (
         name in ("histogram", "raincloud") and options.get("geometry") is not None
     ):
@@ -259,6 +264,8 @@ def prepare(
         # The long-form series column is required even though the shared
         # constructor signature also accepts a thickness matrix.
         implicit.add("series")
+    if name == "confusion_matrix":
+        implicit.update({"true_labels", "predicted_labels"})
     if name == "heatmap":
         implicit.add("fill")
     if "samples" in roles and not options.keys() & {"samples", "estimate"}:

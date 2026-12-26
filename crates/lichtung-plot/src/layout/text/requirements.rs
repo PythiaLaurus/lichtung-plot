@@ -1020,7 +1020,12 @@ impl PreparedTextRequirement {
         ) == crate::decorations::legend::discrete::scoped::GuideUse::Local
         {
             if let Some(plots) = plots {
-                if plot.has_facets() && matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                if plot.has_facets()
+                    && matches!(
+                        kind,
+                        PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+                    )
+                {
                     for (index, panel) in plots.iter().enumerate() {
                         if let Some(guide) = &panel.guide.descriptor {
                             let index = u32::try_from(index).map_err(|_| {
@@ -1054,7 +1059,10 @@ impl PreparedTextRequirement {
                     };
                     let role = if kind == PlotKind::Matrix {
                         AddressRole::InsideGuide
-                    } else if matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                    } else if matches!(
+                        kind,
+                        PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
+                    ) {
                         AddressRole::OutsideGuideRight
                     } else {
                         crate::decorations::legend::address_role(plot.legend_position_spec())
@@ -1372,9 +1380,9 @@ fn push_deferred_plot_requirements(
                 )?;
             }
         }
-    } else if kind == PlotKind::Heatmap {
+    } else if kind.uses_heatmap() {
         let heatmap = plots
-            .filter(|_| plot.kind() == PlotKind::Heatmap)
+            .filter(|_| plot.kind().uses_heatmap())
             .ok_or_else(|| {
                 Error::Render("heatmap census requires root-prepared semantics".into())
             })?;
@@ -1911,11 +1919,16 @@ fn automatic_category_labels(
         .map(|values| {
             let normalized = matches!(
                 (kind, x_axis),
-                (PlotKind::Trajectory | PlotKind::Heatmap, true)
-                    | (
-                        PlotKind::Dumbbell | PlotKind::PointInterval | PlotKind::Heatmap,
-                        false
-                    )
+                (
+                    PlotKind::Trajectory | PlotKind::Heatmap | PlotKind::ConfusionMatrix,
+                    true
+                ) | (
+                    PlotKind::Dumbbell
+                        | PlotKind::PointInterval
+                        | PlotKind::Heatmap
+                        | PlotKind::ConfusionMatrix,
+                    false
+                )
             );
             let levels = if normalized {
                 Cow::Owned(

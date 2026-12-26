@@ -109,6 +109,7 @@ const FIELDS: &[&str] = &[
     "total_format",
     "heatmap_annotations",
     "cell_value_format",
+    "proportion_format",
     "point_alpha_label_format",
     "line_alpha_label_format",
     "fill_alpha_label_format",
@@ -1050,7 +1051,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     "added_layers" => guide_text::schema(ctx),
                     "color_label_format"
                     | "estimate_label_format"
-                    | "cell_value_format"
+                    | "cell_value_format" | "proportion_format"
                     | "point_alpha_label_format"
                     | "line_alpha_label_format"
                     | "fill_alpha_label_format"

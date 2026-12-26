@@ -290,6 +290,7 @@ impl PlotDescription {
                 | K::Ohlc
                 | K::Stairs
                 | K::Heatmap
+                | K::ConfusionMatrix
                 | K::Bar
                 | K::HorizontalBar
                 | K::StackedBar
@@ -334,6 +335,7 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::ConfusionMatrix
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
@@ -364,7 +366,7 @@ impl PlotDescription {
                 AlphaRoleOwnership::SingleRole(R::Band)
             }
             K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
-            K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
+            K::Heatmap | K::ConfusionMatrix => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
@@ -475,6 +477,7 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::ConfusionMatrix
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
@@ -491,7 +494,7 @@ impl PlotDescription {
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall | K::Timeline | K::Ohlc => {
+                K::Heatmap | K::ConfusionMatrix | K::Waterfall | K::Timeline | K::Ohlc => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density

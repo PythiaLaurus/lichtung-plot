@@ -1434,6 +1434,7 @@ define_plot_kinds! {
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",
     Dumbbell => "Horizontal paired endpoint estimates with optional replicate identity.",
+    ConfusionMatrix => "Actual by predicted classification matrix.",
     Heatmap => "Categorical grid with a continuous numeric fill.",
     Bar => "Bar plot with CI error bars.",
     HorizontalBar => "Horizontal bar plot.",
@@ -1454,6 +1455,10 @@ define_plot_kinds! {
 }
 
 impl PlotKind {
+    pub(crate) const fn uses_heatmap(self) -> bool {
+        matches!(self, Self::Heatmap | Self::ConfusionMatrix)
+    }
+
     /// The canonical name of the actual plot family.
     pub const fn name(self) -> &'static str {
         match self {
@@ -1485,6 +1490,7 @@ impl PlotKind {
             Self::Coefficient => "coefficient",
             Self::Forest => "forest",
             Self::Dumbbell => "dumbbell",
+            Self::ConfusionMatrix => "confusion_matrix",
             Self::Heatmap => "heatmap",
             Self::Bar => "bar",
             Self::HorizontalBar => "horizontal_bar",

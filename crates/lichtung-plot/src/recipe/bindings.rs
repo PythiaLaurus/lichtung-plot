@@ -900,6 +900,47 @@ impl BindingInput for Vec<NumericValues> {
     }
 }
 
+pub(super) fn integer_matrix_columns(
+    array: &crate::data::NdArray<crate::data::ExactInteger, 2>,
+) -> Result<Vec<crate::data::IntegerValues>> {
+    use crate::data::source::collect_source;
+    let [rows, cols] = array.shape();
+    collect_source((0..cols).map(|c| {
+        crate::data::IntegerValues::nullable(
+            format!("Column {}", c + 1),
+            (0..rows).map(|r| array.get([r, c]).flatten().cloned()),
+        )
+    }))
+}
+impl BindingInput for crate::data::NdArray<crate::data::ExactInteger, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::integer_matrix(self)
+    }
+}
+impl BindingInput for &crate::data::NdArray<crate::data::ExactInteger, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::integer_matrix(self)
+    }
+}
+impl BindingObject<'_> {
+    /// Retain exact integer columns and nulls of a supplied matrix.
+    #[doc(hidden)]
+    pub fn integer_matrix(
+        array: &crate::data::NdArray<crate::data::ExactInteger, 2>,
+    ) -> Result<Self> {
+        let fields = crate::data::source::collect_source(
+            integer_matrix_columns(array)?.into_iter().map(|column| {
+                Ok(BindingField::new(
+                    None,
+                    column.name().to_owned(),
+                    true,
+                    BindingObject::integer(&column)?,
+                ))
+            }),
+        )?;
+        Ok(Self::table(array.shape()[0], fields))
+    }
+}
 pub(super) fn matrix_columns(array: &crate::data::NdArray<f64, 2>) -> Result<Vec<NumericValues>> {
     use crate::data::source::collect_source;
     let [rows, cols] = array.shape();

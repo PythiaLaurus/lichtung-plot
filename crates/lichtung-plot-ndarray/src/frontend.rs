@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod alpha;
+mod confusion;
 mod constructors;
 mod forwarding;
 mod geometry;
@@ -230,6 +231,7 @@ families!(
     Coefficient,
     Forest,
     Dumbbell,
+    ConfusionMatrix,
     Heatmap,
     Bar,
     HorizontalBar,

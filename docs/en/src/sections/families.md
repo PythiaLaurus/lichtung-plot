@@ -41,6 +41,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
 | `dumbbell` | Paired positions joined by connectors | [Estimate comparisons](#estimate-comparisons) |
+| `confusion_matrix` | Paired class labels or a labeled square summary | [Classification errors](#confusion-matrix) |
 | `heatmap` | Categorical rows and columns filled by a continuous value | [Response heatmap](#expression-heatmap) |
 | `bar` | Vertical samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `horizontal_bar` | Horizontal samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |

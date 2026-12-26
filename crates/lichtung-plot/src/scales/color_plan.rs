@@ -58,7 +58,7 @@ pub(crate) fn authored_point_use(
     // A composed or edited element can replace the mapped paint or its alpha.
     // Only a simple leaf with its mapped fill intact supplies paper evidence.
     if !admits_mounted_selection(selection)
-        || host.kind() == crate::plots::PlotKind::Heatmap
+        || host.kind().uses_heatmap()
         || !host.payload.element_overrides.is_empty()
         || !matches!(element.kind(), crate::elements::ElementKind::Point { .. })
         || !matches!(element.get_fill(), crate::style::StyleOverride::Inherited)

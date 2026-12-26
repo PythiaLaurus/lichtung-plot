@@ -61,14 +61,17 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, ConfusionMatrix, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
 impl InteriorRoute {
     /// These producers own their tracks but measure a single native axis pair.
     pub(crate) const fn supports_primary_axis_components(self) -> bool {
         self.supports_secondary_axis_components()
-            || matches!(self, Self::SpecializedGrid(SpecializedGrid::Heatmap))
+            || matches!(
+                self,
+                Self::SpecializedGrid(SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix)
+            )
     }
 
     pub(crate) const fn supports_secondary_axis_components(self) -> bool {
@@ -140,9 +143,9 @@ pub(crate) fn measure(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Marginal) => {
             crate::plots::marginal::measure(source, context, request)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
-            crate::plots::heatmap::measure(source, context, request)
-        }
+        InteriorRoute::SpecializedGrid(
+            SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix,
+        ) => crate::plots::heatmap::measure(source, context, request),
         InteriorRoute::SpecializedGrid(SpecializedGrid::Beeswarm) => {
             crate::plots::beeswarm::measure(source, context, request)
         }
@@ -331,7 +334,7 @@ impl PlotDescription {
         // intrinsics in the specialized mark minimum below.
         if matches!(
             self.kind(),
-            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::Matrix
+            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Matrix
         ) {
             if let Some(registered) = registered {
                 return coordinate::title_minima(registered, theme);
@@ -434,9 +437,11 @@ impl PlotDescription {
             PlotKind::Interaction => Some(crate::plots::interaction::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Heatmap => Some(crate::plots::heatmap::intrinsic_body_minimum(
-                registered, intrinsic, operation, theme,
-            )?),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
+                Some(crate::plots::heatmap::intrinsic_body_minimum(
+                    registered, intrinsic, operation, theme,
+                )?)
+            }
             PlotKind::Beeswarm => Some(crate::plots::beeswarm::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
             )?),

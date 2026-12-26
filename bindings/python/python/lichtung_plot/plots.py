@@ -10,6 +10,7 @@ from ._native import (
     CellStyle,
     MarkWidth,
     TableField,
+    ConfusionResult,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
     RaincloudGeometry,
@@ -59,6 +60,9 @@ from ._owners import (
     Eventplot,
     FillBetween,
     Forest,
+    ConfusionAnnotation,
+    ConfusionMatrix,
+    ConfusionNormalization,
     Heatmap,
     Histogram,
     HorizontalBar,
@@ -147,6 +151,7 @@ class PlotKind(_Enum):
     COEFFICIENT = "coefficient"
     FOREST = "forest"
     DUMBBELL = "dumbbell"
+    CONFUSION_MATRIX = "confusion_matrix"
     HEATMAP = "heatmap"
     BAR = "bar"
     HORIZONTAL_BAR = "horizontal_bar"
@@ -209,6 +214,10 @@ __all__ = [
     "Eventplot",
     "FillBetween",
     "Forest",
+    "ConfusionMatrix",
+    "ConfusionNormalization",
+    "ConfusionAnnotation",
+    "ConfusionResult",
     "Heatmap",
     "Histogram",
     "HistogramBinsData",

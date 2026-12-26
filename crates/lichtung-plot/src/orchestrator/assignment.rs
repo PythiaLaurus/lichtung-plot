@@ -934,6 +934,7 @@ pub(crate) fn completion_frame(
         && matches!(
             kind,
             crate::plots::PlotKind::Heatmap
+                | crate::plots::PlotKind::ConfusionMatrix
                 | crate::plots::PlotKind::Beeswarm
                 | crate::plots::PlotKind::Matrix
         )

@@ -529,11 +529,9 @@ impl PlotDescription {
         roles.values
     }
 
-    /// Preserve the primary declaration's real observation columns, roles,
-    /// slots and identities as an immutable panel input domain.
-    pub(crate) fn primary_panel_inputs(&self) -> Result<PanelInputs> {
+    pub(crate) fn primary_declaration(&self) -> Result<ElementRef> {
         let base = OccurrenceIdentity::root_plot(self);
-        let owner = crate::elements::ops::root_layer_refs(
+        crate::elements::ops::root_layer_refs(
             self,
             &base.root,
             &base.ancestors,
@@ -543,7 +541,13 @@ impl PlotDescription {
         )
         .into_iter()
         .find_map(|(owner, _)| (owner.layer_slot() == Some(LayerSlot::Primary)).then_some(owner))
-        .ok_or_else(|| Error::Data("map_facets requires a primary plot layer".into()))?;
+        .ok_or_else(|| Error::Data("missing primary plot layer".into()))
+    }
+
+    /// Preserve the primary declaration's real observation columns, roles,
+    /// slots and identities as an immutable panel input domain.
+    pub(crate) fn primary_panel_inputs(&self) -> Result<PanelInputs> {
+        let owner = self.primary_declaration()?;
         let mut roles = RoleInventory::new(self, &owner);
         roles.for_panel = true;
         roles.primary();
@@ -883,7 +887,18 @@ impl<'a> RoleInventory<'a> {
             }
         }
         let name = component.name().map(str::to_owned);
-        let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+        let slot = if matches!(
+            role,
+            Role::TrueLabels | Role::PredictedLabels | Role::Weights
+        ) && self
+            .description
+            .is_some_and(|p| p.kind() == crate::plots::PlotKind::ConfusionMatrix)
+        {
+            DomainSlot::Cells(Role::TrueLabels)
+        } else {
+            DomainSlot::Observations
+        };
+        let domain = self.domain(slot, self.length, vec![component]);
         self.push(
             role,
             payload,
@@ -1409,8 +1424,14 @@ impl<'a> RoleInventory<'a> {
         let shape = values.shape();
         let length = values.len();
         let payload = crate::data::DataPayload::Array(values);
-        let component = crate::data::DataComponentInfo::captured("values", &payload)
+        let mut component = crate::data::DataComponentInfo::captured("values", &payload)
             .expect("native array component");
+        if let Some(input) = self
+            .description
+            .and_then(|plot| plot.input_ref().confusion())
+        {
+            component = component.with_unit(input.result.mass_unit().cloned());
+        }
         let domain = self.domain(DomainSlot::Observations, length, vec![component]);
         self.push(role, payload, Some(shape), None, vec![domain]);
     }
@@ -1869,7 +1890,57 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Left, left);
                 self.numeric(Role::Right, right);
             }
-            PlotInput::Heatmap { x, y, fill } => {
+            PlotInput::Heatmap {
+                confusion: Some(input),
+                ..
+            } => {
+                let saved = self.length;
+                if let Some(pairs) = &input.pairs {
+                    self.length = pairs.actual.len();
+                    self.category(Role::TrueLabels, &pairs.actual);
+                    self.category(Role::PredictedLabels, &pairs.predicted);
+                    if let Some(w) = &pairs.weights {
+                        self.numeric(Role::Weights, w);
+                    }
+                    self.length = saved;
+                } else {
+                    let r = &input.result;
+                    if let Some(v) = r.counts() {
+                        self.array(Role::Count, crate::data::ArrayValues::IntegerD2(v.clone()));
+                    } else if let Some(v) = r.mass() {
+                        self.array(Role::Mass, crate::data::ArrayValues::F64D2(v.clone()));
+                    } else if let Some(v) = r.proportions() {
+                        self.array(
+                            Role::Probability,
+                            crate::data::ArrayValues::F64D2(v.clone()),
+                        );
+                    }
+                }
+                if let Some(labels) = &input.domain {
+                    let payload = match labels.key_values() {
+                        KeyValues::Strings(v) => DataPayload::Category(v),
+                        KeyValues::Raw(v) => DataPayload::RawKeys(v),
+                    };
+                    let domain = self.domain(
+                        DomainSlot::Cells(Role::Labels),
+                        labels.len(),
+                        vec![DataComponentInfo::category(vec![], labels)],
+                    );
+                    self.push(
+                        Role::Labels,
+                        payload,
+                        Some(vec![labels.len()]),
+                        Some(labels.name()),
+                        vec![domain],
+                    );
+                }
+            }
+            PlotInput::Heatmap {
+                x,
+                y,
+                fill,
+                confusion: None,
+            } => {
                 self.category(Role::X, x);
                 self.category(Role::Y, y);
                 self.numeric(Role::Fill, fill);

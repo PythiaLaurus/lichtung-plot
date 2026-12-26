@@ -385,7 +385,8 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Density
         | PlotKind::Stairs
         | PlotKind::Waterfall
-        | PlotKind::Heatmap => ScaleChannel::FillColor,
+        | PlotKind::Heatmap
+        | PlotKind::ConfusionMatrix => ScaleChannel::FillColor,
         _ => ScaleChannel::PointColor,
     }
 }
@@ -637,7 +638,7 @@ fn collect_slot_candidates(
                     out.push((ScaleChannel::PointColor, d));
                 }
             } else if let Some(col) = desc.color_col() {
-                let concrete = if desc.kind() == PlotKind::Heatmap {
+                let concrete = if desc.kind().uses_heatmap() {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor
@@ -912,7 +913,7 @@ pub(crate) fn resolve_mounted_continuous(
             *scale = scale.resolved_for(appearance.color_scales(), role)?;
             member.ordered_point_use = match content {
                 Some(AddedLayerContent::Scientific(layer)) => {
-                    let destination = (plot.kind() != PlotKind::Heatmap
+                    let destination = (!plot.kind().uses_heatmap()
                         && plot.payload.element_overrides.is_empty())
                     .then_some(theme);
                     super::color_plan::native_point_use(

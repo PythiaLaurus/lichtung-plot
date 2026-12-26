@@ -558,7 +558,7 @@ pub(crate) fn prepare_plot_registration(
                 .set_local_hues(hues)?;
             Ok(PreparedFamily::Marginal(marks))
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             let (marks, levels) = crate::plots::heatmap::prepare(
                 source,
                 data,
@@ -1032,6 +1032,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Waterfall
             | PlotKind::Beeswarm
             | PlotKind::Heatmap
+            | PlotKind::ConfusionMatrix
             | PlotKind::Marginal
             | PlotKind::Density
             | PlotKind::Ecdf
@@ -1646,7 +1647,7 @@ pub(crate) fn prepare_registered(
                 PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
                     prepared.expect("prepared facet estimates")
                 }
-                PlotKind::Heatmap => {
+                PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                     let (marks, levels) = crate::plots::heatmap::prepare(
                         source,
                         data,
@@ -2472,7 +2473,7 @@ fn prepare(
                 slots,
             ]
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             marks!(reference, PreparedFamily::Heatmap(marks) => marks, "heatmap axes require retained semantics");
             let [x, y] = prepared_axes
                 .as_mut()
@@ -2741,6 +2742,7 @@ fn prepare(
                         | PlotKind::Forest
                         | PlotKind::Dumbbell
                         | PlotKind::Heatmap
+                        | PlotKind::ConfusionMatrix
                 );
             let retained =
                 crate::layout::panel::category_ticks(display, is_drawing, reverse, AxisTick::new)?;
