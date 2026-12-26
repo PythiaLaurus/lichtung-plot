@@ -67,28 +67,40 @@ impl EulerPayload {
     }
 }
 
+// A uniform scan can miss all components, and the widest gap between
+// vertex heights can be entirely empty. Pick a height crossed by a real
+// edge, staying strictly between adjacent vertex heights to avoid tangency.
+fn interior_scan(path: &BezPath) -> Option<f64> {
+    let edges = || {
+        path.segments().filter_map(|segment| match segment {
+            PathSeg::Line(line) => Some(line),
+            _ => None,
+        })
+    };
+    let edge =
+        edges().max_by(|a, b| (a.p1.y - a.p0.y).abs().total_cmp(&(b.p1.y - b.p0.y).abs()))?;
+    let (mut low, mut high) = (edge.p0.y.min(edge.p1.y), edge.p0.y.max(edge.p1.y));
+    let center = low.midpoint(high);
+    for line in edges() {
+        let y = line.p0.y;
+        if y <= center {
+            low = low.max(y);
+        } else {
+            high = high.min(y);
+        }
+    }
+    let y = low.midpoint(high);
+    (low < y && y < high).then_some(y)
+}
+
 // Scan across all rings, grouping adjacent x-monotone strips. A centroid
 // may lie in a hole or between islands; a positive interior span cannot.
 fn interior(path: &BezPath, sliced: bool) -> Result<Point> {
     let rect = path.bounding_box();
     let mut best = None;
     let mut cuts = Vec::new();
-    // Also sample the largest gap between vertex heights. Separate
-    // islands can leave every regularly spaced scan line in empty space.
-    let mut heights: Vec<_> = path
-        .segments()
-        .filter_map(|seg| match seg {
-            PathSeg::Line(line) => Some(line.p0.y),
-            _ => None,
-        })
-        .collect();
-    heights.sort_by(f64::total_cmp);
-    let fallback = heights
-        .windows(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|pair| pair[0].midpoint(pair[1]));
     let scans = (0..49).map(|i| rect.y0 + rect.height() * (f64::from(i) + 0.5) / 49.);
-    for y in scans.chain(fallback) {
+    for y in scans.chain(interior_scan(path)) {
         crate::operation::checkpoint()?;
         cuts.clear();
         for seg in path.segments() {
