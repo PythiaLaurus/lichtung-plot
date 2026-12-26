@@ -1784,6 +1784,8 @@ pub(crate) enum AxisDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecorationMode {
     Standard,
+    /// The panel owns its surface and guides but has no scientific axes.
+    Axisless,
     /// A linked scientific child paints the panel and axes. The parent
     /// still owns guides for its remaining native marks.
     ChildAxes,

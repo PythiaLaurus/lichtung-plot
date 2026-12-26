@@ -596,6 +596,7 @@ pub(crate) fn measure(
         Layout::envelope(clip),
         crate::orchestrator::registration::guide_descriptor(Some(registered))?,
     );
+    result.decoration_mode = crate::spec::DecorationMode::Axisless;
     result.marks = Some(crate::data::source::source_arc(
         crate::layout::interior::SelectedMarkPlan {
             payload: crate::layout::interior::MarkPayload::Waffle(WafflePayload { clip, cells }),
