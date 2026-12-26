@@ -1,6 +1,6 @@
 use super::annotation_style;
 use lichtung_plot::{
-    coordinates::{DataAreaCorner, DataCoordinate},
+    coordinates::{AxisInterval, DataAreaCorner, DataCoordinate},
     elements::{ElementQuery, ElementRole, MemberKey, PlotTextAnnotation},
     layout::{FacetSpec, PanelPath},
     output::Format,
@@ -407,22 +407,25 @@ fn waterfall_totals_and_bars_match_the_painted_bottom_axis() -> Result<()> {
 
 #[test]
 fn totals_keep_empty_names_and_exclude_unreached_fonts() -> Result<()> {
-    let outside = waterfall()?
-        .x_limits(11., 18.)
-        .total_labels(WaterfallLabels::new(missing()?, Text::runs(vec![]))?);
-    let root = outside.element_ref(ElementQuery::root())?;
-    let out = outside.render()?;
-    assert!(out.text_metrics(root.row_slot(0)).is_err());
-    assert!(out
-        .text_metrics(root.member(MemberKey::level("base")?))
-        .is_err());
-    assert_eq!(
-        out.text_metrics(&root)?,
-        out.text_metrics(root.row_slot(1))?
-    );
-    let display = svg(&out)?;
-    assert!(display.contains("aria-label=\" 14.000\""));
-    assert!(!display.contains("excluded"));
+    for outside in [
+        waterfall()?.x_limits(11., 18.),
+        waterfall()?.x_breaks([AxisInterval::open(9., 11.)?])?,
+    ] {
+        let outside = outside.total_labels(WaterfallLabels::new(missing()?, Text::runs(vec![]))?);
+        let root = outside.element_ref(ElementQuery::root())?;
+        let out = outside.render()?;
+        assert!(out.text_metrics(root.row_slot(0)).is_err());
+        assert!(out
+            .text_metrics(root.member(MemberKey::level("base")?))
+            .is_err());
+        assert_eq!(
+            out.text_metrics(&root)?,
+            out.text_metrics(root.row_slot(1))?
+        );
+        let display = svg(&out)?;
+        assert!(display.contains("aria-label=\" 14.000\""));
+        assert!(!display.contains("excluded"));
+    }
     let hidden = missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden()));
     let selected = waterfall()?.total_labels(WaterfallLabels::new(hidden, "$x_2$")?);
     let root = selected.element_ref(ElementQuery::root())?;

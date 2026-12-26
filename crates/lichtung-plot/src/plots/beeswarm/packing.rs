@@ -8,7 +8,7 @@ use crate::Error;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Point {
     pub(super) category: usize,
-    pub(super) source_row: usize,
+    pub(super) row_index: usize,
     pub(super) x: i64,
     pub(super) offset: i64,
 }
@@ -498,7 +498,7 @@ pub(super) fn pack(
     let mut input = Vec::new();
     crate::data::source::reserve_source(&mut input, rows.len())?;
     let mut previous_category = None;
-    for (category, value, source_row) in rows {
+    for (row_index, (category, value, source_row)) in rows.enumerate() {
         crate::operation::checkpoint()?;
         if previous_category.is_some_and(|previous| previous > category) {
             return Err(Error::Render(
@@ -506,8 +506,17 @@ pub(super) fn pack(
             ));
         }
         previous_category = Some(category);
-        let x = crate::layout::kernel::nearest_spatial_quanta(projection.project(value, 0.0).0)?;
-        input.push((category, source_row, x));
+        #[expect(clippy::cast_precision_loss, reason = "bounded category slot")]
+        if projection.in_open_break(value, category as f64 + 0.5)? {
+            continue;
+        }
+        let x = projection.try_project_axis(crate::layout::AxisSide::Bottom, value)?;
+        input.push((
+            category,
+            source_row,
+            crate::layout::kernel::nearest_spatial_quanta(x)?,
+            row_index,
+        ));
     }
     let mut points = Vec::new();
     crate::data::source::reserve_source(&mut points, input.len())?;
@@ -521,7 +530,7 @@ pub(super) fn pack(
         }
         let mut group = Vec::new();
         crate::data::source::reserve_source(&mut group, end - first)?;
-        for &(_, source_row, x) in &input[first..end] {
+        for &(_, source_row, x, _) in &input[first..end] {
             group.push(PackInput {
                 start: 0,
                 fixed: x,
@@ -530,7 +539,7 @@ pub(super) fn pack(
             });
         }
         let placed = pack_positions(&group)?;
-        for (placement, &(_, source_row, x)) in placed.iter().zip(&input[first..end]) {
+        for (placement, &(_, _, x, row_index)) in placed.iter().zip(&input[first..end]) {
             let occupied = i128::from(placement.offset)
                 .unsigned_abs()
                 .checked_add(radius as u128)
@@ -541,7 +550,7 @@ pub(super) fn pack(
             })?);
             points.push(Point {
                 category,
-                source_row,
+                row_index,
                 x,
                 offset: placement.offset,
             });
