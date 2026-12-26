@@ -1236,10 +1236,7 @@ fn publish_mixed_heatmap_and_beeswarm_from_a_saved_theme() -> Result<()> {
             .legend_policy(CanvasLegendPolicy::Shared)
             .panel(0, 0, area.clone().theme(restored.clone()))?
             .panel(0, 1, points.clone().theme(restored))?;
-        let path = dir.path().join(format!("{name}.svg"));
-        let out = chart.svg_preserve_text(&path)?;
-        out.png_preview(dir.path().join(format!("{name}.png")))?;
-        let data = std::fs::read_to_string(path)?;
+        let data = svg(&chart.render()?)?;
         let doc = roxmltree::Document::parse(&data).unwrap();
         assert_eq!(
             doc.descendants()

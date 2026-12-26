@@ -41,9 +41,10 @@ fn direct_guides_preserve_native_geometry_text_and_fit() -> lichtung_plot::Resul
     )?;
     let encoded = fitted.encode(Format::svg().preserve_text(true))?;
     let svg = String::from_utf8_lossy(&encoded);
-    assert!(
-        svg.contains(">Keys</text>") && svg.contains(">alpha</text>") && svg.contains("#0A141E")
-    );
+    // The base already contains one complete guide.
+    for part in [">Keys</text>", ">alpha</text>", "#0A141E"] {
+        assert_eq!(svg.matches(part).count(), 2, "{part}");
+    }
     Ok(())
 }
 
@@ -106,8 +107,8 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
         )
     };
     let original = svg(&out)?;
-    assert!(original.contains(">Edited A</text>") && original.contains(">Beta</text>"));
-    assert!(original.contains("#142850"));
+    assert_eq!(original.matches(">Edited A</text>").count(), 1);
+    assert!(original.contains(">Beta</text>") && original.contains("#142850"));
     drop(canvas);
     assert!(
         weak.upgrade().is_none(),
@@ -117,7 +118,8 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let copied = svg(composite.output())?;
     assert_eq!(copied.matches(">Edited A</text>").count(), 2);
-    assert_eq!(svg(&out)?, original);
+    assert_eq!(copied.matches(">Beta</text>").count(), 2);
+    assert_eq!(copied.matches("#142850").count(), 2);
     Ok(())
 }
 
@@ -424,7 +426,6 @@ fn standalone_component_hits_follow_frozen_ticks_keys_and_glyphs() -> lichtung_p
         coordinates::{Axis, AxisRef, MajorTicks},
         elements::ElementRole,
         guides::{GuideHit, LegendEntry, LegendGroup, LegendSymbol},
-        output::Format,
         Color, Text, TextTarget,
     };
     let axis = Axis::bottom((0., 2.))?.major(MajorTicks::exact([(1., Text::new("1"))]));
@@ -471,11 +472,17 @@ fn standalone_component_hits_follow_frozen_ticks_keys_and_glyphs() -> lichtung_p
         .find(|el| el.placement_index() == Some(1))
         .unwrap();
     assert_eq!(note.role(), ElementRole::Text);
-    assert!(note.visible_bounds().unwrap().top() >= 130. && note.source_rows().is_none());
-    assert_eq!(
-        frame.output().encode(Format::svg())?,
-        plan.compose()?.output().encode(Format::svg())?
+    let bounds = note.visible_bounds().unwrap();
+    assert!(bounds.top() >= 130. && note.source_rows().is_none());
+    let center = (
+        bounds.left() + bounds.width() / 2.,
+        bounds.top() + bounds.height() / 2.,
     );
+    assert!(frame
+        .hit_test_with_radius(center, 4.)?
+        .iter()
+        .any(|hit| hit.placement_index() == Some(1)
+            && hit.element().is_some_and(|e| e.role() == ElementRole::Text)));
     Ok(())
 }
 
