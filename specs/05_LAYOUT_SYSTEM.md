@@ -5970,10 +5970,11 @@ original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
 `outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
 their existing fields with `axis`, `is_minor`, `numeric_operand` and
 `category_key` set to `None`.
-Recipe capture (`Full`, `Style`, and `CanvasRecipeScope::Layout`) returns an
-explicit unsupported error for any `Plot` carrying attached `GridLines`
-components and any `Canvas` containing independent, borrowed, or tick-band
-axes or Plot-attached `GridLines`.
+The [ruler recipe rules](#ruler-declarations-in-recipes) also apply to
+axis and tick-band panels inside a Canvas. Full recipes retain
+Plot-attached `GridLines` in component order. A grid bound to another
+panel resolves its supplier when the enclosing Canvas is checked. Style
+matches the major or minor grid role and preserves the receiver’s source.
 
 ### Native table grids
 
@@ -6727,9 +6728,9 @@ requested axis alone; two-dimensional point projection still requires both
 scientific coordinates. Floating and
 `projection_from`-qualified standalone axis placements, flat image bases,
 unknown or covered paths, non-Plot, whole facet groups or non-Cartesian sources and
-other specialized grids are rejected with explicit errors. Portable
-independent-axis placement recipes explicitly reject pending the unified 36a
-declaration codec. `GridLines` remains a Plot component.
+other specialized grids are rejected with explicit errors.
+Portable placements use the [axis and tick-band declarations](#ruler-declarations-in-recipes).
+`GridLines` remains a Plot component.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its
