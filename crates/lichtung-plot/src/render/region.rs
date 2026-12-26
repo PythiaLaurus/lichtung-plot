@@ -202,7 +202,6 @@ pub(crate) fn union_clipped_regions(
 
 /// One mutually exclusive region extracted from an exact planar arrangement.
 #[derive(Debug, Clone)]
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
 pub(crate) struct DisjointRegion {
     /// Sorted indices into the input `components` slice that contain this region.
     pub(crate) members: Vec<usize>,
@@ -215,7 +214,6 @@ pub(crate) struct DisjointRegion {
 /// Decompose `components` into all non-empty mutually exclusive regions
 /// `(∩_{i ∈ S} C_i) \ (∪_{j ∉ S} C_j)` using the exact arrangement and winding
 /// kernel. Empty components are skipped without losing index identity.
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
 pub(crate) fn decompose_disjoint_regions(
     components: &[RegionComponent<'_>],
 ) -> Result<Vec<DisjointRegion>> {

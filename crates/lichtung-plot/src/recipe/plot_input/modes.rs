@@ -1249,7 +1249,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("endpoints", TIMELINE_ENDPOINTS),
             group("durations", TIMELINE_DURATIONS),
         ],
-        K::Upset => vec![
+        K::Euler | K::Upset => vec![
             group("indicators", UPSET_INDICATORS),
             Mode {
                 name: "indicator_matrix",

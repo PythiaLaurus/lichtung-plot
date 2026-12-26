@@ -767,6 +767,21 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Timeline(marks))
         }
+        PlotKind::Euler => {
+            let occurrence = &panel.scope.occurrence;
+            let owner = crate::elements::ElementRef::layer(
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &source.identity,
+                crate::elements::ElementMount::Scientific(crate::elements::LayerSlot::Primary),
+                &panel.scope.panel_path(),
+                &occurrence.declaring_panel,
+            );
+            let marks = crate::plots::euler::prepare(source, &owner)?;
+            panel.axes=Some(prepare_pair_axes(panel,marks.ranges.map(Some),[None,None])?);
+            Ok(PreparedFamily::Euler(Box::new(marks)))
+        }
         PlotKind::Upset => {
             let occurrence = &panel.scope.occurrence;
             let owner = crate::elements::ElementRef::layer(
@@ -1055,7 +1070,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
-            | PlotKind::Upset
+            | PlotKind::Euler | PlotKind::Upset
             | PlotKind::Stackplot
             | PlotKind::Area
             | PlotKind::Ribbon
@@ -1438,9 +1453,9 @@ pub(crate) fn prepare_registered(
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
                 }
-                PlotKind::Upset => {
+                PlotKind::Euler | PlotKind::Upset => {
                     return Err(crate::Error::Data(
-                        "UpSet does not support generic row faceting".into(),
+                        "Set membership does not support generic row faceting".into(),
                     ))
                 }
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
@@ -2509,6 +2524,7 @@ fn prepare(
                 "Matrix has no single panel axis owner".into(),
             ))
         }
+        PlotKind::Euler => marks!(reference, PreparedFamily::Euler(marks) => marks, "Euler requires prepared semantics").ranges,
         PlotKind::Upset => {
             let marks = marks!(reference, PreparedFamily::Upset(marks) => marks, "UpSet axes require prepared semantics");
             [

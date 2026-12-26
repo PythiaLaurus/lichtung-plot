@@ -69,6 +69,7 @@ pub(crate) enum DomainSlot {
     IntervalCells,
     IntervalWide,
     IntervalRecords,
+    BoundaryKeys,
     SetKeys,
     SetEntries,
     BoxSummary,

@@ -294,7 +294,7 @@ impl PlotDescription {
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Waterfall
-                | K::Upset
+                | K::Euler | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -339,7 +339,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
-                | K::Upset
+                | K::Euler | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -389,7 +389,7 @@ impl PlotDescription {
             | K::Forest
             | K::Dumbbell
             | K::Beeswarm
-            | K::Upset
+            | K::Euler | K::Upset
             | K::Drawing
             | K::Stackplot
             | K::Table => AlphaRoleOwnership::None,
@@ -480,7 +480,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
-                | K::Upset
+                | K::Euler | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -529,7 +529,7 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
-                | K::Upset
+                | K::Euler | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Table => None,

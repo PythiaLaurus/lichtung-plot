@@ -1016,6 +1016,8 @@ pub enum ScientificResult {
     Dotplot(crate::plots::DotplotResult),
     /// Actual equal-probability quantile dots and member relations.
     QuantileDots(crate::plots::QuantileDotResult),
+    /// Exclusive region measurements and actual diagram boundaries.
+    Euler(crate::plots::EulerResult),
     /// Actual UpSet set-intersection counts or masses, totals, and member relations.
     Upset(crate::plots::UpsetResult),
 }

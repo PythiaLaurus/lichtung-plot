@@ -6142,3 +6142,132 @@ impl Plot<crate::kind::Boxenplot> {
         Ok(self)
     }
 }
+
+impl Plot<crate::kind::Euler> {
+    /// Attach nonnegative observation weights to an indicator-mode Euler plot.
+    ///
+    /// Preserves the weights' physical unit and switches the plot into mass mode
+    /// (`intersection_mass`/`set_mass`/`population_mass`/`union_mass`). Rejected
+    /// for supplied counts or supplied mass.
+    pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
+        {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let PlotInput::Euler {
+                membership,
+                weights: slot,
+                ..
+            } = input
+            {
+                if membership.kind() != crate::data::SetMembershipKind::Indicators {
+                    return Err(crate::Error::Data(
+                        "euler.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
+                    ));
+                }
+                let expected = membership.observation_count().unwrap_or(0);
+                if weights.len() != expected {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "euler.weights() length {} does not match {expected} indicator observations",
+                            weights.len()
+                        )
+                        .into(),
+                    ));
+                }
+                *slot = Some(weights);
+            }
+        }
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Borrow the authored indicator weights, when present.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&NumericValues> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { weights, .. } => weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the authored [`crate::data::SetMembership`] declaration.
+    #[must_use]
+    pub fn get_set_membership(&self) -> Option<&crate::data::SetMembership> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { membership, .. } => Some(membership),
+            _ => None,
+        }
+    }
+
+    /// Configure how null boolean indicators (and null weights) are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> crate::Result<Self> {
+        if let PlotInput::Euler { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.missing = policy;
+        }
+        Ok(self)
+    }
+
+    /// Read the authored null-handling policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { spec, .. } => spec.missing,
+            _ => crate::plots::SetMissingPolicy::Reject,
+        }
+    }
+
+
+    fn euler_spec(&self)->&crate::plots::euler::EulerSpec {
+        let PlotInput::Euler {spec,..}=self.description.payload.input.as_ref() else {unreachable!()};spec
+    }
+    fn euler_spec_mut(&mut self)->&mut crate::plots::euler::EulerSpec {
+        let PlotInput::Euler {spec,..}=std::sync::Arc::make_mut(&mut self.description.payload_mut().input) else {unreachable!()};spec
+    }
+    /// Use supplied keyed polygon or analytic boundaries without fitting.
+    pub fn boundaries(mut self, geometry:crate::elements::Geometry2D)->crate::Result<Self>{
+        crate::plots::euler::validate_keys(self.get_set_membership().expect("Euler"),&geometry)?;
+        self.euler_spec_mut().boundaries=Some(geometry);
+        self.description.renew_role(DataRole::Geometry);
+        self.description.renew_domain(crate::data::DomainSlot::BoundaryKeys);
+        Ok(self)
+    }
+    /// Original supplied boundaries. Fitted shapes are in the result.
+    #[must_use]
+    pub fn get_boundaries(&self)->Option<&crate::elements::Geometry2D>{self.euler_spec().boundaries.as_ref()}
+    /// Set the family of generated boundaries.
+    pub fn shape(mut self,value:crate::plots::EulerShape)->Self{self.euler_spec_mut().shape=value;self}
+    /// Read the family of generated boundaries.
+    #[must_use]
+    pub fn get_shape(&self)->crate::plots::EulerShape{self.euler_spec().shape}
+    /// Set the area-fitting or schematic interpretation.
+    pub fn mode(mut self,value:crate::plots::EulerMode)->Self{self.euler_spec_mut().mode=value;self}
+    /// Read the area-fitting or schematic interpretation.
+    #[must_use]
+    pub fn get_mode(&self)->crate::plots::EulerMode{self.euler_spec().mode}
+    /// Set the deterministic solver seed.
+    pub fn seed(mut self,value:u64)->Self{self.euler_spec_mut().seed=value;self}
+    /// Read the deterministic solver seed.
+    #[must_use]
+    pub fn get_seed(&self)->u64{self.euler_spec().seed}
+    /// Set the region quantity label visibility.
+    pub fn region_labels(mut self,value:bool)->Self{self.euler_spec_mut().region_labels=value;self}
+    /// Read the region quantity label visibility.
+    #[must_use]
+    pub fn get_region_labels(&self)->bool{self.euler_spec().region_labels}
+    /// Set the permission to display a solution outside tolerance.
+    pub fn allow_approximate(mut self,value:bool)->Self{self.euler_spec_mut().allow_approximate=value;self}
+    /// Read the permission to display a solution outside tolerance.
+    #[must_use]
+    pub fn get_allow_approximate(&self)->bool{self.euler_spec().allow_approximate}
+    /// Set the positive iteration budget.
+    pub fn max_iterations(mut self,value:usize)->crate::Result<Self>{if value==0 {return Err(crate::Error::Data("euler requires a positive iteration budget".into()));}self.euler_spec_mut().max_iterations=value;Ok(self)}
+    /// Read the positive iteration budget.
+    #[must_use]
+    pub fn get_max_iterations(&self)->usize{self.euler_spec().max_iterations}
+    /// Set the positive finite tolerance on region share differences.
+    pub fn area_tolerance(mut self,value:f64)->crate::Result<Self>{if !value.is_finite() || value<=0. {return Err(crate::Error::Data("euler requires a positive finite tolerance on region share differences".into()));}self.euler_spec_mut().area_tolerance=value;Ok(self)}
+    /// Read the positive finite tolerance on region share differences.
+    #[must_use]
+    pub fn get_area_tolerance(&self)->f64{self.euler_spec().area_tolerance}
+}

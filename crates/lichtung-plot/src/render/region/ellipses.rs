@@ -21,6 +21,10 @@ pub(crate) struct Face {
     correction: f64,
 }
 
+impl Face {
+    pub(crate) fn polygon(area:f64,path:BezPath)->Self{Self{area,path,correction:0.}}
+}
+
 pub(crate) struct Integral {
     pub(crate) faces: BTreeMap<usize, Face>,
     pub(crate) share_error: f64,

@@ -516,6 +516,11 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
+        PlotKind::Euler=>{
+            out.push((R::Polygon,None,0));
+            out.push((R::Path,None,0));
+            if matches!(desc.payload.input.as_ref(),crate::input::PlotInput::Euler{spec,..} if spec.region_labels){out.push((R::DataLabel,None,0));}
+        }
         PlotKind::Upset => {
             out.push((R::Bar, Some(ElementSide::Upper), 0));
             out.push((R::Bar, Some(ElementSide::Left), 0));
@@ -1023,7 +1028,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
         )
-        | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
+        | (PlotKind::Euler,R::Polygon|R::Path|R::DataLabel) | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
         (
             PlotKind::Bar
             | PlotKind::HorizontalBar
@@ -1417,6 +1422,18 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(PlotInput::Euler{membership,..})=subject.map(PlotDescription::input_ref) {
+                let boundary=matches!(target,ResolvedTarget::PrimaryChild{role:ElementRole::Path,..}|ResolvedTarget::ScientificChild{role:ElementRole::Path,..});
+                let known=match gk.get_single(){
+                    Some(k) if boundary=>membership.set_keys().iter().any(|v|v==Some(k)),
+                    Some(RawKey::Tuple(parts)) if !parts.is_empty()=>{
+                        let mut ordered=membership.set_keys().iter();
+                        parts.iter().all(|part|ordered.any(|v|v==Some(part)))
+                    }
+                    _=>false,
+                };
+                if !known{return Err(unknown_key_error(format!("unknown Euler set or region {gk:?}")));}
+            }
             let known = if let Some(source) = subject.filter(|s| {
                 matches!(
                     s.input_ref(),

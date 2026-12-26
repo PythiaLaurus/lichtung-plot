@@ -1372,6 +1372,15 @@ fn push_deferred_plot_requirements(
                 )?;
             }
         }
+    } else if kind==PlotKind::Euler {
+        for registered in plots.into_iter().flatten(){
+            if let crate::orchestrator::registration::PreparedFamily::Euler(marks)=&registered.family {
+                for label in marks.labels(){
+                    push_owned(requirements,body_address.clone(),PreparedTextRole::TickLabel,body_index,label.to_owned(),&[],registered.appearance.typography.get_axes().get_tick_label(),prepared_stage.as_deref_mut())?;
+                    body_index+=1;
+                }
+            }
+        }
     } else if kind == PlotKind::Upset {
         let upset_plots = plots
             .filter(|_| plot.kind() == PlotKind::Upset)

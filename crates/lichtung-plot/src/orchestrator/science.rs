@@ -154,7 +154,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
             | PreparedFamily::Waterfall(_)
-            | PreparedFamily::Upset(_)
+            | PreparedFamily::Euler(_) | PreparedFamily::Upset(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
     ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
@@ -200,6 +200,14 @@ pub(crate) fn collect_family_results(
                 let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
             }
+        }
+        PreparedFamily::Euler(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Euler(marks.scientific_result()),
+            )?;
         }
         PreparedFamily::Upset(marks) => {
             push_result(
@@ -551,6 +559,9 @@ macro_rules! sample_result_api {
 }
 sample_result_api!(Line);
 sample_result_api!(LinePath);
+stat_result_api!(Euler, crate::plots::EulerResult, |source, _data, layer| {
+    Ok(crate::plots::euler::prepare(source, layer)?.scientific_result())
+});
 stat_result_api!(Upset, crate::plots::UpsetResult, |source, _data, layer| {
     Ok(crate::plots::upset::prepare(source, layer)?.scientific_result())
 });

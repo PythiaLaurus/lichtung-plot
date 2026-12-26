@@ -973,7 +973,7 @@ pub(crate) fn read(
                 })
             }))
         }
-        (PlotKind::Upset, "indicators") => {
+        (PlotKind::Euler | PlotKind::Upset, "indicators") => {
             let mut group = group!()?;
             let set_refs = group.required_list("sets", BindingValueType::Boolean)?;
             let weights = group.optional("weights", Numeric)?;
@@ -993,14 +993,10 @@ pub(crate) fn read(
                 let membership =
                     crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(PlotInput::Upset {
-                    membership,
-                    weights,
-                    spec: crate::plots::upset::UpsetSpec::default(),
-                })
+                Ok(set_input(kind,membership,weights))
             }))
         }
-        (PlotKind::Upset, "indicator_matrix") => {
+        (PlotKind::Euler | PlotKind::Upset, "indicator_matrix") => {
             let mut group = group!()?;
             let set_keys_raw: Vec<crate::data::RawKey> = field(group.fields, "set_keys", None)?;
             let flags_item = group
@@ -1042,14 +1038,10 @@ pub(crate) fn read(
             let weights = group.optional("weights", Numeric)?;
             Ok(Box::new(move |resolver| {
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(PlotInput::Upset {
-                    membership: membership.clone(),
-                    weights,
-                    spec: crate::plots::upset::UpsetSpec::default(),
-                })
+                Ok(set_input(kind,membership.clone(),weights))
             }))
         }
-        (PlotKind::Upset, "counts") => {
+        (PlotKind::Euler | PlotKind::Upset, "counts") => {
             let fields = table(item, &["set_keys", "count_mode", "intersections"])?;
             let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
             let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
@@ -1067,14 +1059,10 @@ pub(crate) fn read(
             let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
             let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
             Ok(Box::new(move |_| {
-                Ok(PlotInput::Upset {
-                    membership: membership.clone(),
-                    weights: None,
-                    spec: crate::plots::upset::UpsetSpec::default(),
-                })
+                Ok(set_input(kind,membership.clone(),None))
             }))
         }
-        (PlotKind::Upset, "mass") => {
+        (PlotKind::Euler | PlotKind::Upset, "mass") => {
             let fields = table(item, &["set_keys", "count_mode", "unit", "intersections"])?;
             let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
             let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
@@ -1096,11 +1084,7 @@ pub(crate) fn read(
                 membership = membership.unit(u)?;
             }
             Ok(Box::new(move |_| {
-                Ok(PlotInput::Upset {
-                    membership: membership.clone(),
-                    weights: None,
-                    spec: crate::plots::upset::UpsetSpec::default(),
-                })
+                Ok(set_input(kind,membership.clone(),None))
             }))
         }
         (
@@ -2500,7 +2484,7 @@ pub(crate) fn capture(
             }
             Ok(group_record(mode, fields))
         }
-        PlotInput::Upset {
+        PlotInput::Euler{membership,weights,..} | PlotInput::Upset {
             membership,
             weights,
             ..
@@ -4177,4 +4161,9 @@ fn capture_density_profiles(
         })?;
     }
     Ok(group_record("curves", outer))
+}
+
+fn set_input(kind:PlotKind,membership:crate::data::SetMembership, weights:Option<crate::NumericValues>)->PlotInput {
+    if kind==PlotKind::Euler { PlotInput::Euler{membership,weights,spec:Default::default()} }
+    else {PlotInput::Upset{membership,weights,spec:Default::default()}}
 }

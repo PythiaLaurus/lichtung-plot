@@ -680,6 +680,11 @@ pub(crate) enum PlotInput {
         lane_extent: Option<timeline::TimelineLaneExtent>,
         overlap: crate::plots::TimelineOverlap,
     },
+    Euler {
+        membership: crate::data::SetMembership,
+        weights: Option<NumericValues>,
+        spec: crate::plots::euler::EulerSpec,
+    },
     Upset {
         membership: crate::data::SetMembership,
         weights: Option<NumericValues>,
@@ -974,7 +979,7 @@ impl PlotInput {
             Self::Eventplot { times, .. } => times.len(),
             Self::Dotplot(input) => input.row_len(),
             Self::Timeline { start, .. } => start.len(),
-            Self::Upset { membership, .. } => membership
+            Self::Euler { membership,.. } | Self::Upset { membership, .. } => membership
                 .observation_count()
                 .or_else(|| membership.entry_count())
                 .unwrap_or(0),
@@ -1128,7 +1133,7 @@ impl PlotInput {
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Upset { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::Matrix { .. } | Self::Euler { .. } | Self::Upset { .. } | Self::Drawing | Self::Table(_) => None,
         }
     }
 
@@ -1214,7 +1219,7 @@ impl PlotInput {
             | Self::Ecdf { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
-            | Self::Upset { .. }
+            | Self::Euler { .. } | Self::Upset { .. }
             | Self::Drawing
             | Self::Table(_) => None,
         }

@@ -67,6 +67,8 @@ pub(crate) mod stem;
 pub(crate) mod table;
 pub(crate) mod ticks;
 pub(crate) mod timeline;
+pub(crate) mod euler;
+pub use euler::{EulerMode,EulerShape,EulerStatus,EulerResult};
 pub(crate) mod upset;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,

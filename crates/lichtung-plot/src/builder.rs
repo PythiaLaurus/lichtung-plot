@@ -749,6 +749,16 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an Euler set-intersection plot from an ordered [`crate::data::SetMembership`].
+    #[must_use]
+    pub fn euler(membership: crate::data::SetMembership) -> Plot<crate::kind::Euler> {
+        Self::new(PlotInput::Euler {
+            membership,
+            weights: None,
+            spec: crate::plots::euler::EulerSpec::default(),
+        })
+    }
+
     /// Construct an UpSet set-intersection plot from an ordered [`crate::data::SetMembership`].
     #[must_use]
     pub fn upset(membership: crate::data::SetMembership) -> Plot<crate::kind::Upset> {

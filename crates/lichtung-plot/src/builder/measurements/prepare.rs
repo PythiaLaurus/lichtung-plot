@@ -1623,7 +1623,7 @@ impl PlotInput {
             | Self::ViolinCurves { .. }
             | Self::Ridgeline { .. }
             | Self::RidgelineCurves { .. }
-            | Self::Upset { .. } => {}
+            | Self::Euler { .. } | Self::Upset { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(

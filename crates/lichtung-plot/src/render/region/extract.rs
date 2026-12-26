@@ -951,7 +951,6 @@ pub(super) type DisjointRegionLoops = (Vec<usize>, Vec<Vec<HalfEdgeId>>);
 /// Partition every non-empty face of the arrangement by its exact component
 /// membership set (including every component whose fill rule holds and excluding
 /// all remaining components), returning directed boundary loops per subset.
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
 pub(super) fn extract_disjoint_regions(
     arr: &Arrangement,
     fill_rules: &[FillRule],

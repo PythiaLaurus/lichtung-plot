@@ -141,6 +141,7 @@ markers! {
     Matrix => "Scatter-matrix family marker.",
     Beeswarm => "Beeswarm-plot family marker.",
     Waterfall => "Waterfall-plot family marker.",
+    Euler => "Euler and Venn diagram family marker.",
     Upset => "UpSet set-intersection family marker.",
     Drawing => "Blank authorable 2D drawing area marker (`01`).",
 }
@@ -179,7 +180,7 @@ capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Upset, Drawing, Table,
+        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Upset, Euler, Drawing, Table,
     ];
     Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Strip, Errorbar, Histogram, Density, Dotplot, Bar, HorizontalBar, Violin];
     ObservationPoints, "Observation-point plots with per-point size, color, and label channels." => [Scatter, Strip];
@@ -268,7 +269,7 @@ capabilities! {
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
         Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
         StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix,
-        Beeswarm, Waterfall, Upset, Drawing,
+        Beeswarm, Waterfall, Upset, Euler, Drawing,
     ];
     PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
         Scatter, Strip, Dotplot, Errorbar, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,

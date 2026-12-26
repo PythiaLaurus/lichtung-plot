@@ -1,0 +1,302 @@
+//! Euler and Venn semantics. The common set algebra is evaluated once;
+//! quantities, member identities and diagnostics share its region order.
+use crate::{
+    builder::PlotDescription,
+    data::{set_membership::{EvaluatedSetMembership,format_raw_key,SetQuantity},IntersectionMode,IntersectionSort,NdArray,RawKey,RawKeyValues,SetMembership,SetMissingPolicy},
+    elements::{ElementRef,Geometry2D},
+    input::PlotInput,
+    render::region::{decompose_disjoint_regions,ellipses::{Ellipse,Integral,Face},RegionComponent},
+    Error,NumericValues,Result,
+};
+use kurbo::{BezPath,Shape};
+use std::{collections::BTreeMap,sync::Arc};
+mod fit;
+mod paint;
+pub(crate) use paint::{measure,EulerPayload};
+
+/// Interpretation of the relationship between areas and quantities.
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default)]
+pub enum EulerMode {
+    /// Fit normalized exclusive quantities.
+    #[default]
+    Euler,
+    /// Require every nonempty subset as a separate schematic region.
+    Venn,
+}
+/// Boundary family used when generating a diagram.
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Default)]
+pub enum EulerShape {
+    /// Equal semi-axes.
+    #[default]
+    Circle,
+    /// Two positive semi-axes and a mathematical rotation.
+    Ellipse,
+}
+/// Why diagram construction stopped.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum EulerStatus {
+    /// Authored boundaries measured without optimization.
+    Supplied,
+    /// Fixed, complete schematic Venn layout.
+    Schematic,
+    /// Actual share residual plus geometry error met tolerance.
+    Tolerance,
+    /// Optimization reached the requested evaluation budget.
+    IterationLimit,
+    /// No decrease at the minimum pattern-search step.
+    Stalled,
+    /// Required regions exceed the arrangement's face-count bound.
+    Infeasible,
+}
+
+#[derive(Debug,Clone,PartialEq)]
+pub(crate) struct EulerSpec {
+    pub(crate) mode:EulerMode,
+    pub(crate) shape:EulerShape,
+    pub(crate) seed:u64,
+    pub(crate) max_iterations:usize,
+    pub(crate) area_tolerance:f64,
+    pub(crate) allow_approximate:bool,
+    pub(crate) region_labels:bool,
+    pub(crate) missing:SetMissingPolicy,
+    pub(crate) boundaries:Option<Geometry2D>,
+}
+
+impl Default for EulerSpec {
+    fn default()->Self{Self{mode:EulerMode::Euler,shape:EulerShape::Circle,seed:0,max_iterations:2000,area_tolerance:0.01,allow_approximate:false,region_labels:true,missing:SetMissingPolicy::Reject,boundaries:None}}
+}
+
+/// Measurements and exclusive region provenance for one diagram.
+#[derive(Debug,Clone)]
+pub struct EulerResult(Arc<Outcome>);
+#[derive(Debug)]
+struct Outcome {
+    membership:super::UpsetResult,
+    boundaries:Geometry2D,
+    mode:EulerMode,
+    status:EulerStatus,
+    iterations:usize,
+    areas:Vec<f64>,
+    region_error:Option<Vec<f64>>,
+    stress:Option<f64>,
+    diag_error:Option<f64>,
+    geometry_error:f64,
+    approximate:bool,
+}
+impl EulerResult {
+    /// Original set keys in membership order.
+    #[must_use]
+    pub fn set_keys(&self)->&RawKeyValues{self.0.membership.set_keys()}
+    /// Every nonempty subset, each in canonical set order.
+    #[must_use]
+    pub fn region_keys(&self)->&[Arc<[RawKey]>]{self.0.membership.intersection_keys()}
+    /// Exact exclusive targets for unweighted observations and counts.
+    #[must_use]
+    pub fn region_counts(&self)->Option<&crate::data::IntegerValues>{self.0.membership.intersection_counts()}
+    /// Exclusive targets for weighted observations and supplied mass.
+    #[must_use]
+    pub fn region_mass(&self)->Option<&NumericValues>{self.0.membership.intersection_mass()}
+    /// Original unit of the target mass.
+    #[must_use]
+    pub fn mass_unit(&self)->Option<&crate::units::Unit>{self.0.membership.mass_unit()}
+    /// Original members of each exclusive region.
+    #[must_use]
+    pub fn members(&self)->&[Option<crate::data::SourceMembers>]{self.0.membership.members()}
+    /// Original members of one keyed exclusive region.
+    pub fn members_for(&self,keys:&[RawKey])->Result<Option<&crate::data::SourceMembers>>{self.0.membership.members_for(keys)}
+    /// Original observation members per set.
+    #[must_use]
+    pub fn set_members(&self)->&[Option<crate::data::SourceMembers>]{self.0.membership.set_members()}
+    /// Omitted observation members, if applicable.
+    #[must_use]
+    pub fn omitted_members(&self)->Option<&crate::data::SourceMembers>{self.0.membership.omitted_members()}
+    /// Number of incomplete observations omitted by policy.
+    #[must_use]
+    pub fn omitted_count(&self)->usize{self.0.membership.omitted_count()}
+    /// Authored or generated geometry in original planar coordinates.
+    #[must_use]
+    pub fn boundaries(&self)->&Geometry2D{&self.0.boundaries}
+    /// Actual exclusive areas in squared planar units.
+    #[must_use]
+    pub fn areas(&self)->&[f64]{&self.0.areas}
+    /// Absolute area-share differences, undefined at zero total target.
+    #[must_use]
+    pub fn region_error(&self)->Option<&[f64]>{self.0.region_error.as_deref()}
+    /// Relative squared residual after least-squares scaling.
+    #[must_use]
+    pub fn stress(&self)->Option<f64>{self.0.stress}
+    /// Maximum absolute region-share residual.
+    #[must_use]
+    pub fn diag_error(&self)->Option<f64>{self.0.diag_error}
+    /// Numerical area-share uncertainty, independent of fit residual.
+    #[must_use]
+    pub fn geometry_error(&self)->f64{self.0.geometry_error}
+    /// Whether the Euler tolerance was not attained.
+    #[must_use]
+    pub fn approximate(&self)->bool{self.0.approximate}
+    /// Authored mode.
+    #[must_use]
+    pub fn mode(&self)->EulerMode{self.0.mode}
+    /// Stop reason.
+    #[must_use]
+    pub fn status(&self)->EulerStatus{self.0.status}
+    /// Number of search candidates evaluated (including initialization).
+    #[must_use]
+    pub fn iterations(&self)->usize{self.0.iterations}
+}
+
+pub(crate) fn keys(g:&Geometry2D)->Result<&RawKeyValues>{
+    g.get_keyed_ellipses().map(|e|e.keys()).or_else(||g.get_keyed_polygons().map(|p|p.keys()))
+        .ok_or_else(||Error::Data("Euler requires keyed ellipses or keyed polygons".into()))
+}
+
+pub(crate) fn validate_keys(m:&SetMembership,g:&Geometry2D)->Result<Vec<usize>>{
+    keys(g)?.iter().map(|key|m.set_keys().iter().position(|k|k==key)
+        .ok_or_else(||Error::Data(format!("unknown Euler boundary key {key:?}").into()))).collect()
+}
+
+fn geometry(m:&SetMembership,shapes:&[(usize,Ellipse)])->Result<Geometry2D>{
+    Geometry2D::keyed_ellipses(
+        RawKeyValues::new("keys",shapes.iter().map(|(i,_)|m.set_keys().get(*i).flatten().expect("key").clone()))?,
+        NdArray::new([shapes.len(),2],shapes.iter().flat_map(|(_,e)|[e.x,e.y]).collect())?,
+        NdArray::new([shapes.len(),2],shapes.iter().flat_map(|(_,e)|[e.a,e.b]).collect())?,
+        NumericValues::new("rotation_deg",shapes.iter().map(|(_,e)|e.degrees)))
+}
+
+fn polygons(g:&crate::elements::KeyedPolygons,indices:&[usize])->Result<Integral>{
+    let mut budget=4096usize;
+    for p in g.polygons().iter().flat_map(|mp|mp.polygons()){
+        for ring in std::iter::once(p.exterior()).chain(p.hole_rings().iter().map(Vec::as_slice)){
+            budget=budget.checked_sub(ring.len()).ok_or_else(|| Error::Data("Euler polygon vertex budget exceeded".into()))?;
+        }
+    }
+    let paths:Vec<_>=g.polygons().iter().map(|p|p.to_path2d().to_kurbo()).collect();
+    let comps:Vec<_>=paths.iter().zip(g.polygons()).map(|(path,p)|RegionComponent{path,fill_rule:p.get_fill_rule()}).collect();
+    let mut faces=BTreeMap::new();
+    for region in decompose_disjoint_regions(&comps)?{
+        let mask=region.members.iter().fold(0,|mask,&i|mask|(1<<indices[i]));
+        let face=Face::polygon(region.area,region.path);
+        faces.insert(mask,face);
+    }
+    Ok(Integral{faces,share_error:8.*f64::EPSILON})
+}
+
+fn supplied(g:&Geometry2D,m:&SetMembership,spec:&EulerSpec)->Result<Integral>{
+    let indices=validate_keys(m,g)?;
+    if let Some(e)=g.get_keyed_ellipses(){
+        let shapes=indices.iter().enumerate().map(|(i,&j)|{
+            let (x,y,a,b,degrees)=e.get_params(i).expect("validated ellipse");
+            (j,Ellipse{x,y,a,b,degrees})
+        }).collect();
+        fit::evaluate(&shapes,spec,true)
+    }else{polygons(g.get_keyed_polygons().expect("validated polygons"),&indices)}
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedEuler {
+    result:EulerResult,
+    paths:Vec<(usize,BezPath,String)>,
+    outlines:Vec<(usize,BezPath,String)>,
+    note:String,
+    pub(crate) ranges:[(f64,f64);2],
+}
+impl PreparedEuler {
+    pub(crate) fn scientific_result(&self)->EulerResult{self.result.clone()}
+    pub(crate) fn labels(&self)->impl Iterator<Item=&str>{
+        self.paths.iter().chain(&self.outlines).map(|p|p.2.as_str()).chain([self.note.as_str()]).filter(|s|!s.is_empty())
+    }
+}
+
+fn mask(subset:&[usize])->usize{subset.iter().fold(0,|m,&i|m|(1<<i))}
+fn targets(e:&EvaluatedSetMembership)->Result<Vec<f64>>{
+    let mut w=vec![0.;e.intersections.len()+1];
+    for item in &e.intersections {
+        let v=item.quantity.ratio_to_max(&e.algebra.union)?;
+        if v==0. && item.quantity.is_positive(){return Err(Error::Data("Euler target share underflow".into()));}
+        w[mask(&item.subset)]=v;
+    }
+    Ok(w)
+}
+
+fn diagnostics(o:&mut Outcome,w:&[f64])->Result<()> {
+    let total=o.areas.iter().sum::<f64>();
+    if !total.is_normal() {return Err(Error::Data("Euler requires a finite positive boundary union".into()));}
+    let ww=w.iter().map(|v|v*v).sum::<f64>();
+    if ww==0.{return Ok(());}
+    let a:Vec<_>=o.areas.iter().map(|v|v/total).collect();
+    let beta=a.iter().zip(w).map(|(v,t)|v*t).sum::<f64>()/ww;
+    o.stress=Some(a.iter().zip(w).map(|(v,t)|(v-beta*t).powi(2)).sum::<f64>()/a.iter().map(|v|v*v).sum::<f64>());
+    let errors:Vec<_>=a.iter().zip(w).map(|(v,t)|(v-t).abs()).collect();
+    o.diag_error=Some(errors.iter().copied().fold(0.,f64::max));
+    o.region_error=Some(errors);
+    Ok(())
+}
+
+fn outlines(g:&Geometry2D,m:&SetMembership)->Result<Vec<(usize,BezPath,String)>>{
+    let mut paths=Vec::new();
+    for (i,j) in validate_keys(m,g)?.into_iter().enumerate(){
+        let p=if let Some(e)=g.get_keyed_ellipses(){
+            let (x,y,a,b,degrees)=e.get_params(i).expect("ellipse");
+            let ellipse=kurbo::Ellipse::new((x,y),(a,b),(degrees%360.).to_radians());
+            ellipse.to_path(a.max(b)*1e-7)
+        }else{g.get_keyed_polygons().expect("polygons").polygons()[i].to_path2d().to_kurbo()};
+        if !p.elements().is_empty(){paths.push((j,p,format_raw_key(m.set_keys().get(j).flatten().expect("key"))));}
+    }
+    Ok(paths)
+}
+
+pub(crate) fn prepare(chart:&PlotDescription,owner:&ElementRef)->Result<PreparedEuler>{
+    let PlotInput::Euler{membership:m,weights,spec}=chart.payload.input.as_ref() else {return Err(Error::Render("expected Euler input".into()));};
+    let n=m.set_count();
+    if !(1..=10).contains(&n){return Err(Error::Data("Euler supports 1 to 10 sets within the exclusive region budget".into()));}
+    if chart.payload.source_rows.as_ref().is_some_and(|s|s.len()!=chart.payload.input.len()){
+        return Err(Error::Data("Euler source rows must match observations or supplied entries".into()));
+    }
+    let e=m.evaluate(weights.as_ref(),spec.missing,IntersectionMode::Exclusive,IntersectionSort::Input,None,None,false,true)?;
+    let w=targets(&e)?;
+    if spec.mode==EulerMode::Euler && !e.algebra.union.is_positive(){return Err(Error::Data("Euler proportions require positive union mass".into()));}
+    let (boundaries,mut integral,status,iterations)=if let Some(g)=&spec.boundaries{
+        (g.clone(),supplied(g,m,spec)?,EulerStatus::Supplied,0)
+    }else{
+        let sol=fit::solve(&w,n,spec)?;
+        (geometry(m,&sol.shapes)?,sol.integral,sol.status,sol.iterations)
+    };
+    if integral.share_error>=spec.area_tolerance{
+        return Err(Error::Data(format!("Euler geometry share error {} exceeds numerical tolerance {}",integral.share_error,spec.area_tolerance).into()));
+    }
+    for (i,q) in e.algebra.set_totals.iter().enumerate(){
+        if q.is_positive() && !integral.faces.keys().any(|k|k&(1<<i)!=0){
+            return Err(Error::Data(format!("missing positive-area boundary for {:?}",m.set_keys().get(i)).into()));
+        }
+    }
+    let mut o=Outcome{membership:super::UpsetResult::build(chart,owner,m,&e)?,mode:spec.mode,boundaries,status,iterations,areas:Vec::new(),region_error:None,stress:None,diag_error:None,approximate:false,geometry_error:integral.share_error};
+    let mut paths=Vec::new();
+    let mut ordered=Vec::new();
+    for (i,item) in e.intersections.iter().enumerate(){
+        let key=mask(&item.subset);
+        ordered.push(w[key]);
+        if let Some(face)=integral.faces.remove(&key){
+            o.areas.push(face.area);
+            let label=if spec.region_labels{match &item.quantity{SetQuantity::Count(c)=>c.to_string(),SetQuantity::Mass(v)=>v.to_string()}}else{String::new()};
+            paths.push((i,face.path,label));
+        }else{o.areas.push(0.);}
+    }
+    diagnostics(&mut o,&ordered)?;
+    let note=if spec.mode==EulerMode::Venn {
+        let sum=o.areas.iter().sum::<f64>();
+        if o.areas.iter().any(|a|a/sum<=o.geometry_error){return Err(Error::Data("Venn requires a distinguishable region for every nonempty subset".into()));}
+        "Venn (areas not proportional)".to_owned()
+    }else{
+        let diag=o.diag_error.expect("positive target");
+        o.approximate=diag+o.geometry_error>spec.area_tolerance;
+        if o.approximate && !spec.allow_approximate{
+            return Err(Error::Data(format!("Euler {status:?}: diag_error={diag}, geometry_error={}, tolerance={}; allow_approximate required",o.geometry_error,spec.area_tolerance).into()));
+        }
+        if o.approximate{format!("Approximate areas: diag_error = {diag:.6}")}else{String::new()}
+    };
+    let outlines=outlines(&o.boundaries,m)?;
+    let bounds=outlines.iter().map(|(_,p,_)|p.bounding_box()).reduce(kurbo::Rect::union).ok_or_else(||Error::Data("empty Euler bounds".into()))?;
+    let ranges=[(bounds.x0,bounds.x1),(bounds.y0,bounds.y1)];
+    if ranges.iter().any(|&(a,b)|!(b-a).is_normal()){return Err(Error::Data("Euler planar extent cannot be represented".into()));}
+    Ok(PreparedEuler{result:EulerResult(Arc::new(o)),paths,outlines,note,ranges})
+}

@@ -974,7 +974,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }
         | PlotInput::Matrix { .. }
-        | PlotInput::Upset { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
+        | PlotInput::Euler { .. } | PlotInput::Upset { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }

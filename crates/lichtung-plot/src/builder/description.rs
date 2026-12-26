@@ -3678,7 +3678,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
-        | PlotKind::Upset
+        | PlotKind::Euler | PlotKind::Upset
         | PlotKind::Ridgeline
         | PlotKind::Drawing
         | PlotKind::Table => None,
