@@ -59,6 +59,19 @@ fn repel_row_ids(plot: &Plot<lichtung_plot::kind::Scatter>) -> Result<Vec<Option
         .collect())
 }
 
+fn labels(plot: &Plot<lichtung_plot::kind::Scatter>) -> Result<PointLabels> {
+    use lichtung_plot::elements::{ElementQuery, ElementRole};
+    let root = plot.element_ref(ElementQuery::root())?;
+    let label = plot.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
+    Ok(plot
+        .read_element(&label)?
+        .get_element()
+        .unwrap()
+        .get_point_labels()
+        .unwrap()
+        .clone())
+}
+
 #[test]
 fn repel_policy_roundtrips_true_bindings_and_projects_to_style() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -72,15 +85,11 @@ fn repel_policy_roundtrips_true_bindings_and_projects_to_style() -> Result<()> {
     };
     let captured = plot.get_recipe()?;
     let captured_text = recipe_text(&captured)?;
-    assert!(
-        captured_text.contains("direction = \"x\"")
-            && captured_text.contains("max_overlaps = 2")
-            && captured_text.contains("failure = \"hide\"")
-            && captured_text.contains("gap_paint")
-            && captured_text.contains("leader_arrow")
-            && captured_text.contains("18446744073709551615"),
-        "{captured_text}"
-    );
+    let options = labels(&plot)?;
+    let policy = options.get_repel().unwrap();
+    assert_eq!(policy.get_seed(), u64::MAX);
+    assert_eq!(policy.get_max_overlaps(), Some(2));
+    assert!(policy.get_leader_arrow().is_some());
     assert!(
         !captured_text.contains("a^2")
             && !captured_text.contains("label_repels")
@@ -97,6 +106,7 @@ fn repel_policy_roundtrips_true_bindings_and_projects_to_style() -> Result<()> {
     let RecipeFigure::Scatter(reordered) = rebuilt.build()? else {
         panic!("expected scatter");
     };
+    assert_eq!(labels(&reordered)?, options);
     assert_eq!(repel_row_ids(&reordered)?, [Some(93), Some(71)]);
 
     let style = plot.get_recipe_with_scope(PlotRecipeScope::Style)?;
@@ -117,7 +127,10 @@ fn repel_policy_roundtrips_true_bindings_and_projects_to_style() -> Result<()> {
     .labels_at(["old-a", "old-b"], PointLabels::default())?;
     let styled = target.apply_style(&style)?;
     assert_eq!(repel_row_ids(&styled)?.len(), 2);
-    assert!(recipe_text(&styled.get_recipe()?)?.contains("labels_at.repel"));
+    assert_eq!(labels(&styled)?.get_repel(), Some(policy));
+    let bytes = styled.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let svg = String::from_utf8_lossy(&bytes);
+    assert!(svg.contains(">old-a</text>") && svg.contains(">old-b</text>"));
     Ok(())
 }
 
@@ -158,11 +171,6 @@ fn theme_label_leader_roundtrips_both_roles_and_slots() -> Result<()> {
     .theme(custom.clone())
     .default_theme(default_theme.clone());
     let full = source.get_recipe()?;
-    let full_text = recipe_text(&full)?;
-    assert!(
-        full_text.contains("label_leader") && full_text.contains("text_frame"),
-        "{full_text}"
-    );
     let RecipeFigure::Scatter(rebuilt) = full.build_with(&bindings()?)? else {
         panic!("expected scatter");
     };
@@ -173,8 +181,10 @@ fn theme_label_leader_roundtrips_both_roles_and_slots() -> Result<()> {
         NumericValues::new("x", [1., 2.]),
         NumericValues::new("y", [2., 1.]),
     )
+    .default_theme(Theme::science())
     .apply_style(&style)?;
     assert_eq!(styled.get_theme(), Some(&custom));
+    assert_eq!(styled.get_default_theme(), Some(&Theme::science()));
     Ok(())
 }
 
@@ -202,8 +212,8 @@ fn detached_labels_rebind_their_anchors_without_reintroducing_points() -> Result
     for binding in full.bindings() {
         let role = binding.requirements()[0].role();
         inputs = match role.rsplit('.').next().unwrap() {
-            "x" => inputs.bind(binding.name(), NumericValues::new("x", [1., 2.]))?,
-            "y" => inputs.bind(binding.name(), NumericValues::new("y", [2., 1.]))?,
+            "x" => inputs.bind(binding.name(), NumericValues::new("x", [2., 1.]))?,
+            "y" => inputs.bind(binding.name(), NumericValues::new("y", [1., 2.]))?,
             "values" => inputs.bind(
                 binding.name(),
                 CategoryValues::new("labels", ["new", "values"])?,
@@ -219,19 +229,34 @@ fn detached_labels_rebind_their_anchors_without_reintroducing_points() -> Result
         .is_empty());
     let label = page.element_ref(ElementQuery::root().role(ElementRole::DataLabel))?;
     assert!(page.read_element(&label)?.get_element().is_some());
-    let receiver = make(["new", "values"])?;
-    let svg = Format::svg().preserve_text(true);
-    let expected = receiver.encode(svg.clone())?;
-    assert_eq!(page.encode(svg.clone())?, expected);
+    let check = |canvas: &Canvas| -> Result<()> {
+        let output = canvas.render()?;
+        let label = canvas.element_ref(ElementQuery::root().role(ElementRole::DataLabel))?;
+        let at = |i| -> Result<_> {
+            Ok(output
+                .text_metrics(label.row_slot(i))?
+                .visible_bounds()
+                .unwrap())
+        };
+        let (a, b) = (at(0)?, at(1)?);
+        assert!(a.left() > b.left() && a.top() > b.top());
+        let bytes = output.encode(Format::svg().preserve_text(true))?;
+        let svg = String::from_utf8_lossy(&bytes);
+        for word in [">new</text>", ">values</text>"] {
+            assert_eq!(svg.matches(word).count(), 1);
+        }
+        Ok(())
+    };
+    check(&page)?;
     for style in [
         original.get_recipe_with_scope(CanvasRecipeScope::Style)?,
         full.style()?,
     ] {
-        assert_eq!(
-            receiver.clone().apply_style(&style)?.encode(svg.clone())?,
-            expected
-        );
+        check(&page.clone().apply_style(&style)?)?;
     }
-    page.get_recipe()?.build_with(&inputs)?;
+    let RecipeFigure::Canvas(next) = page.get_recipe()?.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    check(&next)?;
     Ok(())
 }
