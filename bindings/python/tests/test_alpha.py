@@ -2,7 +2,7 @@
 
 import lichtung_plot as lp
 import pytest
-from lichtung_plot.data import DataRole
+from lichtung_plot.data import DataRole, UnavailableKey
 from lichtung_plot.scales import Alpha, AlphaMapping
 
 
@@ -56,17 +56,36 @@ def test_equal_supplier_header_does_not_replace_the_main_field():
     assert type(coefficient.field_key) is float and coefficient.field_key == 17.0
 
 
-def test_independent_nan_cannot_match_a_captured_nested_key():
+def _wide_line(key):
     pd = pytest.importorskip("pandas")
-    key = ("site", float("nan"))
     source = pd.DataFrame(
         [[0.0, 1.0, 2.0]], columns=pd.Index(["x", key, "B"], dtype=object)
     )
-    plot = lp.line(source, x="x", y=lp.cols[key, "B"])
+    return lp.line(source, x="x", y=lp.cols[key, "B"])
+
+
+def test_independent_nan_cannot_match_a_captured_nested_key():
+    plot = _wide_line(("site", float("nan")))
     captured = plot.data(DataRole.GROUP)[0]
-    plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=[captured, "B"])).preflight()
+    assert isinstance(captured[1], UnavailableKey)
+
+    def supplied(key):
+        plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=[key, "B"]))
+        return plot.get_line_alpha().get_keyed()[0].columns[0].values[0]
+
+    assert supplied(captured) == captured
+    other = supplied(("site", float("nan")))
+    assert isinstance(other[1], UnavailableKey) and other != captured
+    # A captured column identity cannot serve as a discrete plotting category.
+    with pytest.raises(lp.DataError, match="unavailable category key"):
+        plot.preflight()
+
+
+def test_column_alpha_matches_typed_tuple_keys_even_when_python_equates_them():
+    plot = _wide_line(("site", 1))
     plot.line_alpha(
-        Alpha.columns([0.25, 0.75], column_key=[("site", float("nan")), "B"])
-    )
+        Alpha.columns([0.25, 0.75], column_key=[("site", 1), "B"])
+    ).preflight()
+    plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=[("site", 1.0), "B"]))
     with pytest.raises(lp.DataError, match="no value for actual raw unit"):
         plot.preflight()
