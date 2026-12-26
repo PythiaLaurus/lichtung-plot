@@ -4342,7 +4342,7 @@ class Upset(Plot):
         self._owner.upset_clear_min_intersection()
         return self
 
-    def get_min_intersection(self) -> float | None:
+    def get_min_intersection(self) -> int | float | None:
         """Read the authored `min_intersection` display filter."""
         return self._owner.get_upset_min_intersection()
 

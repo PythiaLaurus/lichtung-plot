@@ -10062,7 +10062,7 @@ owner_api! {
         };
         let mode = core::plots::IntersectionMode::parse(&raw)
             .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
-        regions::edit_upset(slf, move |plot| Ok(plot.intersection_mode(mode)))
+        regions::edit_upset(slf, move |plot| plot.intersection_mode(mode))
     }
 
     fn get_upset_intersection_mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -10086,7 +10086,7 @@ owner_api! {
         };
         let sort = core::plots::IntersectionSort::parse(&raw)
             .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
-        regions::edit_upset(slf, move |plot| Ok(plot.sort_by(sort)))
+        regions::edit_upset(slf, move |plot| plot.sort_by(sort))
     }
 
     fn get_upset_sort_by(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -10120,7 +10120,7 @@ owner_api! {
     }
 
     fn upset_clear_min_intersection(slf: &Bound<'_, Self>) -> PyResult<()> {
-        regions::edit_upset(slf, |plot| Ok(plot.clear_min_intersection()))
+        regions::edit_upset(slf, core::Plot::clear_min_intersection)
     }
 
     fn get_upset_min_intersection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
@@ -10152,7 +10152,7 @@ owner_api! {
     }
 
     fn upset_include_outside(slf: &Bound<'_, Self>, include: bool) -> PyResult<()> {
-        regions::edit_upset(slf, move |plot| Ok(plot.include_outside(include)))
+        regions::edit_upset(slf, move |plot| plot.include_outside(include))
     }
 
     fn get_upset_include_outside(&self) -> PyResult<bool> {
@@ -10164,7 +10164,7 @@ owner_api! {
     }
 
     fn upset_include_empty_subsets(slf: &Bound<'_, Self>, include: bool) -> PyResult<()> {
-        regions::edit_upset(slf, move |plot| Ok(plot.include_empty_subsets(include)))
+        regions::edit_upset(slf, move |plot| plot.include_empty_subsets(include))
     }
 
     fn get_upset_include_empty_subsets(&self) -> PyResult<bool> {
@@ -10183,7 +10183,7 @@ owner_api! {
         };
         let policy = core::plots::SetMissingPolicy::parse(&raw)
             .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
-        regions::edit_upset(slf, move |plot| Ok(plot.missing(policy)))
+        regions::edit_upset(slf, move |plot| plot.missing(policy))
     }
 
     fn get_upset_missing(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {

@@ -27,7 +27,7 @@ use num_traits::{Signed, Zero};
 use crate::builder::PlotDescription;
 use crate::data::{
     set_membership::{
-        bigint_to_exact, format_exact_integer_display, format_raw_key, EvaluatedSetMembership,
+        bigint_ratio_to_f64, bigint_to_exact, format_raw_key, EvaluatedSetMembership,
         IntersectionMode, IntersectionSort, SetMembershipKind, SetMissingPolicy, SetQuantity,
         SetThreshold,
     },
@@ -75,6 +75,7 @@ pub(crate) struct PreparedUpset {
     pub(crate) set_keys: Vec<RawKey>,
     pub(crate) set_labels: Vec<String>,
     pub(crate) displayed_indices: Vec<usize>,
+    pub(crate) tick_census: Vec<String>,
     pub(crate) result: UpsetResult,
 }
 
@@ -86,6 +87,7 @@ impl PreparedUpset {
     /// Axis titles and labels that must be admitted to the font census before sealing.
     pub(crate) fn font_census_labels(&self) -> (Vec<String>, [String; 2]) {
         let mut ticks = self.set_labels.clone();
+        ticks.extend(self.tick_census.iter().cloned());
         ticks.push("0123456789.-+eE()".to_owned());
         let set_axis_title = match (
             self.evaluated.algebra.is_mass,
@@ -179,6 +181,19 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
         .filter_map(|(i, item)| item.displayed.then_some(i))
         .collect();
 
+    let (max_inter_qty, max_set_qty) = max_quantities(&evaluated, &displayed_indices);
+    let mut tick_census = Vec::new();
+    for steps in 1..=4 {
+        for tick in compute_quantity_ticks(&max_inter_qty, steps)? {
+            tick_census.push(tick.label);
+        }
+    }
+    for steps in 1..=3 {
+        for tick in compute_quantity_ticks(&max_set_qty, steps)? {
+            tick_census.push(tick.label);
+        }
+    }
+
     let result = UpsetResult::build(chart, owner, membership, &evaluated)?;
 
     Ok(PreparedUpset {
@@ -186,6 +201,7 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
         set_keys,
         set_labels,
         displayed_indices,
+        tick_census,
         result,
     })
 }
@@ -407,72 +423,186 @@ impl UpsetPayload {
     }
 }
 
-fn format_quantity_ticks(max_qty: &SetQuantity, count: usize) -> Vec<(f64, String)> {
-    let steps = count.max(2);
+#[derive(Debug, Clone)]
+struct AxisTickItem {
+    frac: f64,
+    label: String,
+}
+
+fn max_quantities(
+    evaluated: &EvaluatedSetMembership,
+    displayed_indices: &[usize],
+) -> (SetQuantity, SetQuantity) {
+    let zero_qty = || {
+        if evaluated.algebra.is_mass {
+            SetQuantity::Mass(0.0)
+        } else {
+            SetQuantity::Count(BigInt::zero())
+        }
+    };
+    let max_inter_qty = displayed_indices
+        .iter()
+        .map(|&idx| &evaluated.intersections[idx].quantity)
+        .fold(zero_qty(), |acc, q| match (&acc, q) {
+            (SetQuantity::Count(a), SetQuantity::Count(b)) => {
+                SetQuantity::Count(if b > a { b.clone() } else { a.clone() })
+            }
+            (SetQuantity::Mass(a), SetQuantity::Mass(b)) => SetQuantity::Mass(a.max(*b)),
+            _ => acc,
+        });
+    let max_set_qty = evaluated
+        .algebra
+        .set_totals
+        .iter()
+        .fold(zero_qty(), |acc, q| match (&acc, q) {
+            (SetQuantity::Count(a), SetQuantity::Count(b)) => {
+                SetQuantity::Count(if b > a { b.clone() } else { a.clone() })
+            }
+            (SetQuantity::Mass(a), SetQuantity::Mass(b)) => SetQuantity::Mass(a.max(*b)),
+            _ => acc,
+        });
+    (max_inter_qty, max_set_qty)
+}
+
+fn choose_integer_step(max_big: &BigInt, target_steps: usize) -> BigInt {
+    let target = target_steps.max(1);
+    let max_ticks = target + 2;
+    let raw = (max_big + BigInt::from(target as u64 - 1)) / BigInt::from(target as u64);
+    let raw_digits = raw.to_string().len();
+    let p0 = raw_digits.saturating_sub(1);
+    let ten = BigInt::from(10u8);
+
+    let mut best: Option<(BigInt, usize, bool)> = None;
+    for p in p0.saturating_sub(1)..=p0 + 1 {
+        let base = ten.pow(p as u32);
+        for factor in [1u64, 2, 5] {
+            let step = &base * BigInt::from(factor);
+            if !step.is_positive() {
+                continue;
+            }
+            let n_steps = max_big / &step;
+            if !n_steps.is_positive() || n_steps > BigInt::from(max_ticks as u64) {
+                continue;
+            }
+            let count = n_steps.to_string().parse::<usize>().unwrap_or(max_ticks) + 1;
+            let dist = count.abs_diff(target + 1);
+            let exact_top = (max_big % &step).is_zero();
+            let better = match &best {
+                None => true,
+                Some((best_step, best_dist, best_exact)) => {
+                    dist < *best_dist
+                        || (dist == *best_dist && exact_top && !*best_exact)
+                        || (dist == *best_dist && exact_top == *best_exact && step < *best_step)
+                }
+            };
+            if better {
+                best = Some((step, dist, exact_top));
+            }
+        }
+    }
+    if let Some((step, _, _)) = best {
+        step
+    } else if max_big <= &BigInt::from(max_ticks as u64) {
+        BigInt::from(1u8)
+    } else {
+        max_big.clone()
+    }
+}
+
+fn format_integer_tick_group(values: &[BigInt]) -> Result<Vec<String>> {
+    use crate::numeric::{
+        decimal::{NumericNotation, ResolvedFormat, ResolvedPrecision, TrailingZeros},
+        operand::Operand,
+        power::certified::PowerFormatter,
+        set::labels_distinguish,
+    };
+    let operands: Vec<Operand> = values
+        .iter()
+        .map(|v| Ok(Operand::Integer(bigint_to_exact(v)?)))
+        .collect::<Result<_>>()?;
+    let max_digits = values
+        .iter()
+        .map(|v| v.to_string().len())
+        .max()
+        .unwrap_or(1);
+    let mut pf = PowerFormatter::default();
+    if max_digits <= 7 {
+        let fmt = ResolvedFormat {
+            precision: ResolvedPrecision::Fractional(0),
+            ..ResolvedFormat::default()
+        };
+        return operands.iter().map(|op| op.format(&fmt, &mut pf)).collect();
+    }
+    let mut order: Vec<usize> = (0..operands.len()).collect();
+    for sig in 3u8..=17 {
+        let fmt = ResolvedFormat {
+            notation: NumericNotation::Scientific,
+            precision: ResolvedPrecision::Significant(sig),
+            trailing_zeros: TrailingZeros::Trim,
+            ..ResolvedFormat::default()
+        };
+        let labels: Vec<String> = operands
+            .iter()
+            .map(|op| op.format(&fmt, &mut pf))
+            .collect::<Result<_>>()?;
+        if labels_distinguish(&operands, &labels, &mut order)? {
+            return Ok(labels);
+        }
+    }
+    let fallback = ResolvedFormat {
+        precision: ResolvedPrecision::Fractional(0),
+        ..ResolvedFormat::default()
+    };
+    operands
+        .iter()
+        .map(|op| op.format(&fallback, &mut pf))
+        .collect()
+}
+
+fn compute_quantity_ticks(max_qty: &SetQuantity, target_steps: usize) -> Result<Vec<AxisTickItem>> {
     match max_qty {
         SetQuantity::Count(max_big) => {
             if !max_big.is_positive() {
-                return vec![(0.0, "0".to_owned())];
+                return Ok(vec![AxisTickItem {
+                    frac: 0.0,
+                    label: "0".to_owned(),
+                }]);
             }
-            let mut ticks = Vec::with_capacity(steps + 1);
-            let mut prev_label = String::new();
-            for i in 0..=steps {
-                let frac = (i as f64) / (steps as f64);
-                let val_big = if i == steps {
-                    max_big.clone()
-                } else {
-                    (max_big * BigInt::from(i as u64)) / BigInt::from(steps as u64)
-                };
-                let label = format_bigint_tick(&val_big);
-                if label != prev_label || i == 0 || i == steps {
-                    ticks.push((frac, label.clone()));
-                    prev_label = label;
-                }
+            let step = choose_integer_step(max_big, target_steps);
+            let mut vals = Vec::new();
+            let mut cur = BigInt::zero();
+            while &cur <= max_big {
+                vals.push(cur.clone());
+                cur += &step;
             }
-            ticks
+            let labels = format_integer_tick_group(&vals)?;
+            let mut out = Vec::with_capacity(vals.len());
+            for (val, label) in vals.iter().zip(labels) {
+                let frac = bigint_ratio_to_f64(val, max_big)?;
+                out.push(AxisTickItem { frac, label });
+            }
+            Ok(out)
         }
         SetQuantity::Mass(max_f) => {
             if *max_f <= 0.0 || !max_f.is_finite() {
-                return vec![(0.0, "0".to_owned())];
+                return Ok(vec![AxisTickItem {
+                    frac: 0.0,
+                    label: "0".to_owned(),
+                }]);
             }
-            let mut ticks = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let frac = (i as f64) / (steps as f64);
-                let val = max_f * frac;
-                ticks.push((frac, format_clean_f64(val)));
+            let steps = target_steps.max(1);
+            let vals =
+                crate::layout::panel::adaptive_positions((0.0, *max_f), steps, steps + 4, true)?
+                    .unwrap_or_else(|| vec![0.0, *max_f]);
+            let labels = crate::numeric::profiles::format_automatic_values(&vals)?;
+            let mut out = Vec::with_capacity(vals.len());
+            for (val, label) in vals.into_iter().zip(labels) {
+                let frac = crate::numeric::mapping::normalized_fraction((0.0, *max_f), val)?;
+                out.push(AxisTickItem { frac, label });
             }
-            ticks
+            Ok(out)
         }
     }
-}
-
-fn format_clean_f64(val: f64) -> String {
-    if val == 0.0 {
-        return "0".to_owned();
-    }
-    if val.abs() >= 1e5 || (val.abs() > 0.0 && val.abs() < 1e-3) {
-        return format!("{val:.2e}");
-    }
-    if (val - val.round()).abs() < 1e-9 {
-        return format!("{}", val.round() as i64);
-    }
-    let s = format!("{val:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn format_bigint_tick(val: &BigInt) -> String {
-    let s = val.to_string();
-    let (neg, digits) = match s.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", s.as_str()),
-    };
-    if digits.len() <= 7 {
-        return bigint_to_exact(val).map_or(s, |e| format_exact_integer_display(&e));
-    }
-    let exp = digits.len() - 1;
-    let first = &digits[0..1];
-    let frac = &digits[1..digits.len().min(3)];
-    format!("{neg}{first}.{frac}e{exp}")
 }
 
 #[expect(
@@ -552,46 +682,17 @@ pub(crate) fn measure(
     let label_gutter_w = (max_set_label_w + 14.0).min(outer.width() * 0.28);
 
     // Compute maximum displayed intersection quantity & maximum full marginal set quantity.
-    let max_inter_qty = prepared
-        .displayed_indices
-        .iter()
-        .map(|&idx| &prepared.evaluated.intersections[idx].quantity)
-        .fold(
-            if prepared.evaluated.algebra.is_mass {
-                SetQuantity::Mass(0.0)
-            } else {
-                SetQuantity::Count(BigInt::zero())
-            },
-            |acc, q| match (&acc, q) {
-                (SetQuantity::Count(a), SetQuantity::Count(b)) => {
-                    SetQuantity::Count(if b > a { b.clone() } else { a.clone() })
-                }
-                (SetQuantity::Mass(a), SetQuantity::Mass(b)) => SetQuantity::Mass(a.max(*b)),
-                _ => acc,
-            },
-        );
-    let max_set_qty = prepared.evaluated.algebra.set_totals.iter().fold(
-        if prepared.evaluated.algebra.is_mass {
-            SetQuantity::Mass(0.0)
-        } else {
-            SetQuantity::Count(BigInt::zero())
-        },
-        |acc, q| match (&acc, q) {
-            (SetQuantity::Count(a), SetQuantity::Count(b)) => {
-                SetQuantity::Count(if b > a { b.clone() } else { a.clone() })
-            }
-            (SetQuantity::Mass(a), SetQuantity::Mass(b)) => SetQuantity::Mass(a.max(*b)),
-            _ => acc,
-        },
-    );
+    let (max_inter_qty, max_set_qty) =
+        max_quantities(&prepared.evaluated, &prepared.displayed_indices);
 
-    let inter_ticks = format_quantity_ticks(&max_inter_qty, 4);
-    let set_ticks = format_quantity_ticks(&max_set_qty, 2);
+    // Measure initial tick candidates to size gutters cleanly before thinning for overlap.
+    let mut inter_ticks = compute_quantity_ticks(&max_inter_qty, 4)?;
+    let mut set_ticks = compute_quantity_ticks(&max_set_qty, 2)?;
 
     let mut max_inter_tick_w = 18.0_f64;
-    for (_, label) in &inter_ticks {
+    for tick in &inter_ticks {
         let plan = theme.plan_text_quanta_scoped(
-            label,
+            &tick.label,
             TextAppearance::from(tick_role),
             i64::MAX,
             PhysicalTextAlignment::End,
@@ -602,9 +703,9 @@ pub(crate) fn measure(
         max_inter_tick_w = max_inter_tick_w.max(plan.occupied_size().0);
     }
     let mut max_set_tick_w = 16.0_f64;
-    for (_, label) in &set_ticks {
+    for tick in &set_ticks {
         let plan = theme.plan_text_quanta_scoped(
-            label,
+            &tick.label,
             TextAppearance::from(tick_role),
             i64::MAX,
             PhysicalTextAlignment::Center,
@@ -671,6 +772,56 @@ pub(crate) fn measure(
     let matrix_rect = PixelRect::new(inter_x0, inter_x1, matrix_y0, matrix_y1);
     let set_bar_rect = PixelRect::new(set_bar_x0, set_bar_x1, matrix_y0, matrix_y1);
 
+    // Select highest non-overlapping tick density against actual measured pixel spans.
+    for steps in [4usize, 3, 2, 1] {
+        let candidate = compute_quantity_ticks(&max_inter_qty, steps)?;
+        let mut heights = Vec::with_capacity(candidate.len());
+        for tick in &candidate {
+            let plan = theme.plan_text_quanta_scoped(
+                &tick.label,
+                TextAppearance::from(tick_role),
+                i64::MAX,
+                PhysicalTextAlignment::End,
+                "upset inter tick",
+                TextDirection::LeftToRight,
+                scope,
+            )?;
+            heights.push(plan.occupied_size().1);
+        }
+        let fits = candidate.windows(2).enumerate().all(|(i, w)| {
+            let dy = (w[1].frac - w[0].frac) * inter_rect.height();
+            dy >= (heights[i] + heights[i + 1]) * 0.5 + 2.0
+        });
+        inter_ticks = candidate;
+        if fits || steps == 1 {
+            break;
+        }
+    }
+    for steps in [3usize, 2, 1] {
+        let candidate = compute_quantity_ticks(&max_set_qty, steps)?;
+        let mut widths = Vec::with_capacity(candidate.len());
+        for tick in &candidate {
+            let plan = theme.plan_text_quanta_scoped(
+                &tick.label,
+                TextAppearance::from(tick_role),
+                i64::MAX,
+                PhysicalTextAlignment::Center,
+                "upset set tick",
+                TextDirection::LeftToRight,
+                scope,
+            )?;
+            widths.push(plan.occupied_size().0);
+        }
+        let fits = candidate.windows(2).enumerate().all(|(i, w)| {
+            let dx = (w[1].frac - w[0].frac) * set_bar_rect.width();
+            dx >= (widths[i] + widths[i + 1]) * 0.5 + 4.0
+        });
+        set_ticks = candidate;
+        if fits || steps == 1 {
+            break;
+        }
+    }
+
     let mut chrome_boxes = Vec::new();
     let mut chrome_lines = Vec::new();
     let mut chrome_texts = Vec::new();
@@ -723,44 +874,62 @@ pub(crate) fn measure(
     }
 
     // Set size bars (horizontal, growing leftward from set_bar_rect.x1) and set labels.
+    let min_bar_ink_px: f64 = 1.0 / 1024.0;
     let set_bar_thickness = (row_step * 0.62).clamp(4.0, 18.0);
     for row in 0..k {
         let cy = row_cy(row);
-        let frac = prepared.evaluated.algebra.set_totals[row].ratio_to_max(&max_set_qty);
-        let bar_len = (frac * set_bar_rect.width()).max(0.0);
-        let x0 = set_bar_rect.x1 - bar_len;
-        let x1 = set_bar_rect.x1;
-        let y0 = cy - set_bar_thickness * 0.5;
-        let y1 = cy + set_bar_thickness * 0.5;
+        let qty = &prepared.evaluated.algebra.set_totals[row];
+        if qty.is_positive() {
+            let frac = qty.ratio_to_max(&max_set_qty)?;
+            let bar_len = (frac * set_bar_rect.width()).max(0.0);
+            let rect = PixelRect::new(
+                set_bar_rect.x1 - bar_len,
+                set_bar_rect.x1,
+                cy - set_bar_thickness * 0.5,
+                cy + set_bar_thickness * 0.5,
+            );
+            let poly = rect_polygon(rect);
+            let poly_arr: [[f64; 2]; 4] = poly.map(|p| [p.x, p.y]);
+            if bar_len < min_bar_ink_px || !crate::numeric::binary::has_nonzero_area(&poly_arr)? {
+                return Err(Error::Render(
+                    format!(
+                        "upset: strictly positive set bar for {:?} collapses below spatial quantization",
+                        prepared.set_keys[row]
+                    )
+                    .into(),
+                )
+                .into());
+            }
 
-        let set_key = prepared.set_keys[row].clone();
-        let group_key = GroupKey::single(set_key);
-        let member_key = MemberKey::aggregate(group_key.clone())?;
-        let sm = prepared
-            .result
-            .set_members()
-            .get(row)
-            .and_then(Clone::clone)
-            .map(Arc::new);
-        let member_rows = prepared
-            .evaluated
-            .algebra
-            .set_member_rows
-            .as_ref()
-            .and_then(|rows| {
-                let ids = chart.payload.source_rows.as_ref()?;
-                ids.select(&rows[row]).ok().map(Arc::new)
+            let set_key = prepared.set_keys[row].clone();
+            let group_key = GroupKey::single(set_key);
+            let member_key = MemberKey::aggregate(group_key.clone())?;
+            let sm = prepared
+                .result
+                .set_members()
+                .get(row)
+                .and_then(Clone::clone)
+                .map(Arc::new);
+            let member_rows = prepared
+                .evaluated
+                .algebra
+                .set_member_rows
+                .as_ref()
+                .and_then(|rows| {
+                    let ids = chart.payload.source_rows.as_ref()?;
+                    ids.select(&rows[row]).ok().map(Arc::new)
+                });
+
+            bars.push(BarRectItem {
+                rect,
+                fill: accent_color,
+                side: ElementSide::Left,
+                member_key,
+                group_key,
+                source_members: sm,
+                member_rows,
             });
-
-        bars.push(BarRectItem {
-            rect: PixelRect::new(x0, x1, y0, y1),
-            fill: accent_color,
-            side: ElementSide::Left,
-            member_key,
-            group_key,
-            source_members: sm,
-            member_rows,
-        });
+        }
 
         let label_x = (set_bar_rect.x1 + matrix_rect.x0) * 0.5;
         chrome_texts.push(make_placed_text(
@@ -783,8 +952,8 @@ pub(crate) fn measure(
         ],
         style: spine_style.clone(),
     });
-    for (frac, label) in &set_ticks {
-        let tx = set_bar_rect.x1 - frac * set_bar_rect.width();
+    for tick in &set_ticks {
+        let tx = set_bar_rect.x1 - tick.frac * set_bar_rect.width();
         chrome_lines.push(ChromeLine {
             points: [
                 Point2D::new(tx, set_bar_rect.y0),
@@ -794,7 +963,7 @@ pub(crate) fn measure(
         });
         chrome_texts.push(make_placed_text(
             theme,
-            label,
+            &tick.label,
             tx,
             set_bar_rect.y0 - tick_font * 0.65 - 5.0,
             tick_role,
@@ -837,9 +1006,9 @@ pub(crate) fn measure(
         ],
         style: spine_style.clone(),
     });
-    for (frac, label) in &inter_ticks {
-        let ty = inter_rect.y0 + frac * inter_rect.height();
-        if *frac > 0.0 {
+    for tick in &inter_ticks {
+        let ty = inter_rect.y0 + tick.frac * inter_rect.height();
+        if tick.frac > 0.0 {
             chrome_lines.push(ChromeLine {
                 points: [
                     Point2D::new(inter_rect.x0, ty),
@@ -857,7 +1026,7 @@ pub(crate) fn measure(
         });
         chrome_texts.push(make_placed_text(
             theme,
-            label,
+            &tick.label,
             inter_rect.x0 - 6.0,
             ty,
             tick_role,
@@ -920,23 +1089,35 @@ pub(crate) fn measure(
                 ids.select(rows).ok().map(Arc::new)
             });
 
-            // 1. Intersection size bar
-            let frac = item.quantity.ratio_to_max(&max_inter_qty);
-            let bar_h = (frac * inter_rect.height()).max(0.0);
-            bars.push(BarRectItem {
-                rect: PixelRect::new(
+            // 1. Intersection size bar (skip degenerate zero-area bars; diagnose sub-pixel positive ink)
+            if item.quantity.is_positive() {
+                let frac = item.quantity.ratio_to_max(&max_inter_qty)?;
+                let bar_h = (frac * inter_rect.height()).max(0.0);
+                let rect = PixelRect::new(
                     cx - bar_w * 0.5,
                     cx + bar_w * 0.5,
                     inter_rect.y0,
                     inter_rect.y0 + bar_h,
-                ),
-                fill: accent_color,
-                side: ElementSide::Upper,
-                member_key: agg_member.clone(),
-                group_key: group_key.clone(),
-                source_members: sm.clone(),
-                member_rows: member_rows.clone(),
-            });
+                );
+                let poly = rect_polygon(rect);
+                let poly_arr: [[f64; 2]; 4] = poly.map(|p| [p.x, p.y]);
+                if bar_h < min_bar_ink_px || !crate::numeric::binary::has_nonzero_area(&poly_arr)? {
+                    return Err(Error::Render(
+                        "upset: strictly positive intersection bar collapses below spatial quantization"
+                            .into(),
+                    )
+                    .into());
+                }
+                bars.push(BarRectItem {
+                    rect,
+                    fill: accent_color,
+                    side: ElementSide::Upper,
+                    member_key: agg_member.clone(),
+                    group_key: group_key.clone(),
+                    source_members: sm.clone(),
+                    member_rows: member_rows.clone(),
+                });
+            }
 
             // 2. Vertical connector linking active sets when degree >= 2
             if item.subset.len() >= 2 {

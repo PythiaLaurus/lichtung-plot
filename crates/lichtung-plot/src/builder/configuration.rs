@@ -4958,15 +4958,17 @@ impl Plot<crate::kind::Upset> {
     }
 
     /// Select exclusive (default) or inclusive intersection display semantics.
-    #[must_use]
-    pub fn intersection_mode(mut self, mode: crate::plots::IntersectionMode) -> Self {
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.intersection_mode = mode;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read the authored intersection display mode.
@@ -4979,15 +4981,14 @@ impl Plot<crate::kind::Upset> {
     }
 
     /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
-    #[must_use]
-    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> Self {
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.sort_by = sort;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read the authored intersection sort rule.
@@ -5017,15 +5018,14 @@ impl Plot<crate::kind::Upset> {
     }
 
     /// Clear any `min_intersection` display filter.
-    #[must_use]
-    pub fn clear_min_intersection(mut self) -> Self {
+    pub fn clear_min_intersection(mut self) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.min_intersection = None;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read the authored `min_intersection` display filter, when set.
@@ -5067,15 +5067,14 @@ impl Plot<crate::kind::Upset> {
     ///
     /// Rejected during preparation when the outside total is unknown (inclusive
     /// supplied counts/mass without an explicit `()` population entry).
-    #[must_use]
-    pub fn include_outside(mut self, include: bool) -> Self {
+    pub fn include_outside(mut self, include: bool) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.include_outside = include;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read whether the outside (`()`) combination is included.
@@ -5088,15 +5087,14 @@ impl Plot<crate::kind::Upset> {
     }
 
     /// Show or hide zero-valued non-empty set combinations (default `false`).
-    #[must_use]
-    pub fn include_empty_subsets(mut self, include: bool) -> Self {
+    pub fn include_empty_subsets(mut self, include: bool) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.include_empty_subsets = include;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read whether zero-valued non-empty subsets are materialized for display.
@@ -5109,15 +5107,14 @@ impl Plot<crate::kind::Upset> {
     }
 
     /// Configure how null boolean indicators (and null weights) are handled.
-    #[must_use]
-    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> Self {
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> crate::Result<Self> {
         if let PlotInput::Upset { spec, .. } =
             std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
         {
             spec.missing = policy;
         }
-        let _ = self.description.refresh_upset_attributes();
-        self
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
     }
 
     /// Read the authored null-handling policy.

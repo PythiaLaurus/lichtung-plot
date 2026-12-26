@@ -1214,17 +1214,17 @@ impl SetQuantity {
         }
     }
 
-    pub(crate) fn ratio_to_max(&self, max: &Self) -> f64 {
+    pub(crate) fn ratio_to_max(&self, max: &Self) -> Result<f64> {
         match (self, max) {
             (Self::Count(v), Self::Count(m)) => bigint_ratio_to_f64(v, m),
             (Self::Mass(v), Self::Mass(m)) => {
-                if *m <= 0.0 || !m.is_finite() {
-                    0.0
+                if *m <= 0.0 || !m.is_finite() || *v <= 0.0 {
+                    Ok(0.0)
                 } else {
-                    (v / m).clamp(0.0, 1.0)
+                    crate::numeric::mapping::normalized_fraction((0.0, *m), *v)
                 }
             }
-            _ => 0.0,
+            _ => Ok(0.0),
         }
     }
 }
@@ -1235,35 +1235,20 @@ pub(crate) fn bigint_to_exact(value: &BigInt) -> Result<ExactInteger> {
     ExactInteger::from_parts(sign == num_bigint::Sign::Minus, &bytes)
 }
 
-/// Compute `value / max` as an `f64` in `[0.0, 1.0]` using exact integer scaling,
-/// avoiding `f64` overflow even when counts exceed `f64::MAX` (`~1.8e308`).
-pub(crate) fn bigint_ratio_to_f64(value: &BigInt, max: &BigInt) -> f64 {
-    const SCALE: u64 = 1_000_000_000_000_000;
-    const SCALE_F64: f64 = 1e15;
+/// Compute `value / max` as a correctly rounded `f64` in `[0.0, 1.0]` using
+/// `crate::numeric::binary::signed_ratio`, without precision truncation or `f64` overflow.
+pub(crate) fn bigint_ratio_to_f64(value: &BigInt, max: &BigInt) -> Result<f64> {
     if !max.is_positive() || !value.is_positive() {
-        return 0.0;
+        return Ok(0.0);
     }
     if value >= max {
-        return 1.0;
+        return Ok(1.0);
     }
-    let scaled: BigInt = (value * BigInt::from(SCALE)) / max;
-    scaled.to_f64().unwrap_or(0.0) / SCALE_F64
-}
-
-/// Format an `ExactInteger` in exact base-10 (or compact scientific notation for huge integers)
-/// for axis tick/value presentation.
-pub(crate) fn format_exact_integer_display(value: &ExactInteger) -> String {
-    let text = value.to_bigint().to_string();
-    let digits = text.strip_prefix('-').unwrap_or(&text);
-    if digits.len() <= 12 {
-        text
-    } else {
-        let sign = if value.is_negative() { "-" } else { "" };
-        let exp = digits.len() - 1;
-        let head = &digits[..1];
-        let tail = &digits[1..4];
-        format!("{sign}{head}.{tail}e{exp}")
-    }
+    let denom = max.to_biguint().ok_or_else(|| {
+        Error::Render("positive integer maximum has no unsigned magnitude".into())
+    })?;
+    let ratio = crate::numeric::binary::signed_ratio(value.clone(), denom)?;
+    Ok(ratio.clamp(0.0, 1.0))
 }
 
 /// Format a `RawKey` cleanly for diagnostic messages and default display labels.
@@ -1353,8 +1338,6 @@ pub(crate) struct ExclusiveSetAlgebra {
     pub(crate) population: Option<SetQuantity>,
     /// Original observation rows omitted under `SetMissingPolicy::OmitNull`.
     pub(crate) omitted_rows: Vec<usize>,
-    /// All included observation rows (only for `Indicators`).
-    pub(crate) included_rows: Option<Vec<usize>>,
 }
 
 /// One evaluated intersection candidate in the active `IntersectionMode` and `IntersectionSort`.
@@ -1418,7 +1401,6 @@ impl SetMembership {
                 let mut set_masses = vec![0.0_f64; k];
                 let mut set_member_rows: Vec<Vec<usize>> = vec![Vec::new(); k];
                 let mut omitted_rows = Vec::new();
-                let mut included_rows = Vec::new();
 
                 for row in 0..n {
                     crate::operation::check()?;
@@ -1484,7 +1466,6 @@ impl SetMembership {
                     }
 
                     let w_val = row_weight.expect("checked non-null weight");
-                    included_rows.push(row);
 
                     for &col in &subset {
                         if is_mass {
@@ -1597,7 +1578,6 @@ impl SetMembership {
                     union,
                     population,
                     omitted_rows,
-                    included_rows: Some(included_rows),
                 })
             }
             SetMembershipPayload::Counts {
@@ -1657,7 +1637,6 @@ impl SetMembership {
                             union: SetQuantity::Count(union),
                             population: Some(SetQuantity::Count(pop)),
                             omitted_rows: Vec::new(),
-                            included_rows: None,
                         })
                     }
                     CountMode::Inclusive => {
@@ -1696,7 +1675,6 @@ impl SetMembership {
                             union: SetQuantity::Count(inv.union),
                             population: inv.population.map(SetQuantity::Count),
                             omitted_rows: Vec::new(),
-                            included_rows: None,
                         })
                     }
                 }
@@ -1770,7 +1748,6 @@ impl SetMembership {
                             union: SetQuantity::Mass(union),
                             population: Some(SetQuantity::Mass(pop)),
                             omitted_rows: Vec::new(),
-                            included_rows: None,
                         })
                     }
                     CountMode::Inclusive => {
@@ -1804,7 +1781,6 @@ impl SetMembership {
                             union: SetQuantity::Mass(inv.union),
                             population: inv.population.map(SetQuantity::Mass),
                             omitted_rows: Vec::new(),
-                            included_rows: None,
                         })
                     }
                 }
@@ -2103,15 +2079,12 @@ impl SetMembership {
                     }
                 }
                 if include_outside {
-                    let pop_qty = algebra
-                        .population
-                        .clone()
-                        .expect("verified known population");
+                    let outside_qty = algebra.outside.clone().expect("verified known outside");
                     candidates.push(EvaluatedIntersection {
                         subset: Vec::new(),
                         keys: Arc::from([]),
-                        quantity: pop_qty,
-                        member_rows: algebra.included_rows.clone(),
+                        quantity: outside_qty,
+                        member_rows: algebra.outside_rows.clone(),
                         supplied_entry: algebra.outside_entry,
                         displayed: false,
                     });

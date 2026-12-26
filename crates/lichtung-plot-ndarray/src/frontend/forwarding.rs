@@ -4081,12 +4081,40 @@ impl PlotAdapter<'_, kind::Stackplot> {
 }
 
 stat_result!(Upset, crate::plots::UpsetResult);
-family_forward!(Upset, intersection_mode(mode: crate::plots::IntersectionMode));
-family_forward!(Upset, sort_by(sort: crate::plots::IntersectionSort));
-family_forward!(Upset, include_outside(include: bool));
-family_forward!(Upset, include_empty_subsets(include: bool));
-family_forward!(Upset, missing(policy: crate::plots::SetMissingPolicy));
 impl PlotAdapter<'_, kind::Upset> {
+    /// Select exclusive or inclusive intersection display semantics.
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.intersection_mode(mode)?;
+        Ok(self)
+    }
+
+    /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> BindingResult<Self> {
+        self.plot = self.plot.sort_by(sort)?;
+        Ok(self)
+    }
+
+    /// Show or hide the empty/outside (`()`) combination.
+    pub fn include_outside(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_outside(include)?;
+        Ok(self)
+    }
+
+    /// Show or hide zero-valued non-empty set combinations.
+    pub fn include_empty_subsets(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_empty_subsets(include)?;
+        Ok(self)
+    }
+
+    /// Configure how null boolean indicators and weights are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> BindingResult<Self> {
+        self.plot = self.plot.missing(policy)?;
+        Ok(self)
+    }
+
     /// Attach nonnegative observation weights from the bound source or a direct array/vector.
     pub fn weights(mut self, values: impl crate::binding::NumericInput) -> BindingResult<Self> {
         let capture = self.capture();
@@ -4105,10 +4133,9 @@ impl PlotAdapter<'_, kind::Upset> {
     }
 
     /// Clear any `min_intersection` display filter.
-    #[must_use]
-    pub fn clear_min_intersection(mut self) -> Self {
-        self.plot = self.plot.clear_min_intersection();
-        self
+    pub fn clear_min_intersection(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.clear_min_intersection()?;
+        Ok(self)
     }
 
     /// Limit the number of displayed intersections (positive or `None`).
