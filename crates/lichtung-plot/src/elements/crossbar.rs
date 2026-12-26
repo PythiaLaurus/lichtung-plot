@@ -279,4 +279,32 @@ impl Element {
         self.crossbar_mut()?.position = Some(position.into());
         Ok(self)
     }
+
+    /// Bind resolved per-element columns onto a crossbar template while preserving
+    /// its configured orientation, notches, width, stroke, and position options.
+    #[doc(hidden)]
+    pub fn bind_crossbar_data(
+        mut self,
+        x: AxisValues,
+        lower: NumericValues,
+        middle: NumericValues,
+        upper: NumericValues,
+        notches: Option<(NumericValues, NumericValues)>,
+        body_width: Option<MarkWidth>,
+    ) -> Result<Self> {
+        let spec = self.crossbar_mut()?;
+        spec.x = Some(x);
+        spec.lower = Some(lower);
+        spec.middle = Some(middle);
+        spec.upper = Some(upper);
+        if let Some((nlo, nhi)) = notches {
+            spec.notch_lower = Some(nlo);
+            spec.notch_upper = Some(nhi);
+        }
+        if let Some(bw) = body_width {
+            spec.body_width = Some(bw);
+        }
+        spec.validate_inline_lengths()?;
+        Ok(self)
+    }
 }
