@@ -1,5 +1,8 @@
 //! Standalone Gregorian calendar heatmap family (`PlotKind::CalendarHeatmap`).
 
+mod labels;
+
+pub(crate) use labels::styles as label_styles;
 use std::sync::Arc;
 
 use icu_calendar::{Date as IcuDate, Gregorian};
@@ -21,7 +24,7 @@ use crate::input::PlotInput;
 use crate::layout::fit::PlanError;
 use crate::layout::{Layout, PixelRect, Projection};
 use crate::render::backend::{
-    with_clip, with_paint, Backend, FillStyle, LineStyle, Point2D, TextAnchor, TextStyle,
+    with_clip, with_paint, Backend, FillStyle, LineStyle, PlacedText, Point2D, TextAnchor,
 };
 use crate::spec::{CalendarAggregate, PlotMeasureContext, PlotRenderResult, WeekStart};
 use crate::theme::{ColorbarPaint, ContinuousColorScale, ContinuousColors, ResolvedTheme};
@@ -30,12 +33,6 @@ use crate::{Color, Error, Result, Text};
 
 /// Maximum spanned Gregorian years in a single calendar heatmap (protects against OOM).
 const MAX_CALENDAR_YEARS: i32 = 100;
-/// Subtle neutral fill for unobserved calendar days (distinct from missing-observation fill and true zero).
-const UNOBSERVED_CELL_FILL: Color = Color::rgb(242, 244, 247);
-/// Subtle outline for calendar day cells.
-const CELL_OUTLINE_COLOR: Color = Color::rgb(226, 230, 236);
-/// Stroke color for stepped Gregorian month borders.
-const MONTH_BORDER_COLOR: Color = Color::rgb(68, 76, 86);
 /// Default English short Gregorian month labels (Jan..Dec).
 const DEFAULT_MONTH_LABELS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -154,6 +151,7 @@ pub struct CalendarResult {
     week: Arc<[u8]>,
     weekday: Arc<[u8]>,
     values: Arc<[Option<f64>]>,
+    valid_counts: Arc<[usize]>,
     states: Arc<[CalendarCellState]>,
     members: Arc<[Option<SourceMembers>]>,
     years: Arc<[i32]>,
@@ -195,6 +193,13 @@ impl CalendarResult {
     #[must_use]
     pub fn values(&self) -> &[Option<f64>] {
         &self.values
+    }
+
+    /// Number of present finite measurements on each date before reduction.
+    /// Use [`Self::states`] to distinguish a missing day from a day without rows.
+    #[must_use]
+    pub fn valid_counts(&self) -> &[usize] {
+        &self.valid_counts
     }
 
     /// Cell state (`Observed`, `Missing`, or `Unobserved`) for each active cell.
@@ -278,7 +283,8 @@ pub(crate) fn localized_calendar_labels(
     };
     let Some(raw_locale) = locale else {
         let months = DEFAULT_MONTH_LABELS.map(str::to_owned);
-        let weekdays = std::array::from_fn(|i| DEFAULT_WEEKDAY_LABELS_MONDAY[(i + shift) % 7].to_owned());
+        let weekdays =
+            std::array::from_fn(|i| DEFAULT_WEEKDAY_LABELS_MONDAY[(i + shift) % 7].to_owned());
         return Ok((months, weekdays));
     };
     let normalized = crate::coordinates::time::concise::validate_bcp47_locale(raw_locale)?;
@@ -289,14 +295,14 @@ pub(crate) fn localized_calendar_labels(
         .map_err(|_| Error::Data(format!("unsupported calendar locale {raw_locale:?}").into()))?;
 
     let month_fmt =
-        FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new(prefs, fieldsets::M::short())
+        FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new(prefs, fieldsets::M::medium())
             .map_err(|_| {
                 Error::Data(
                     format!("Gregorian month names unavailable for locale {raw_locale:?}").into(),
                 )
             })?;
     let weekday_fmt =
-        FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new(prefs, fieldsets::E::short())
+        FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new(prefs, fieldsets::E::medium())
             .map_err(|_| {
                 Error::Data(
                     format!("Gregorian weekday names unavailable for locale {raw_locale:?}").into(),
@@ -354,15 +360,47 @@ pub(crate) struct PreparedCalendarHeatmap {
     color_selection: ContinuousColorScale,
     color_scale: ContinuousColors,
     colorbar_paint: ColorbarPaint,
-    colorbar_values:
-        Option<Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
-    pending_colorbar:
-        Option<Arc<crate::decorations::legend::descriptor::PendingContinuous>>,
+    colorbar_values: Option<Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
+    pending_colorbar: Option<Arc<crate::decorations::legend::descriptor::PendingContinuous>>,
     color_format: Option<Arc<crate::numeric::format::NumericFormat>>,
     pub(crate) color_label: Text,
 }
 
+pub(crate) fn missing_key(
+    fill: Color,
+    theme: &ResolvedTheme,
+) -> Result<crate::decorations::legend::descriptor::MissingKey> {
+    Ok(crate::decorations::legend::descriptor::MissingKey {
+        fill,
+        outline: theme.marks.get_cells().get_cell_outline().cloned(),
+        label: crate::data::source::copy_source_string("Missing")?,
+    })
+}
+
 impl PreparedCalendarHeatmap {
+    pub(crate) fn text_sources<'a>(
+        &'a self,
+        tick: &'a crate::theme::TextTheme,
+        year: &'a crate::theme::TextTheme,
+        value: &'a crate::theme::TextTheme,
+    ) -> impl Iterator<Item = (String, &'a crate::theme::TextTheme)> + 'a {
+        self.month_labels
+            .iter()
+            .chain(&self.weekday_labels)
+            .map(move |s| (s.clone(), tick))
+            .chain(
+                self.result
+                    .years()
+                    .iter()
+                    .map(move |y| (y.to_string(), year)),
+            )
+            .chain(
+                self.cells
+                    .iter()
+                    .filter_map(move |cell| cell.value_label.as_ref().map(|v| (v.clone(), value))),
+            )
+    }
+
     /// Borrow the prepared scientific [`CalendarResult`].
     pub(crate) const fn result(&self) -> &CalendarResult {
         &self.result
@@ -384,13 +422,7 @@ impl PreparedCalendarHeatmap {
         };
         let missing = self
             .has_missing
-            .then(|| -> Result<_> {
-                Ok(crate::decorations::legend::descriptor::MissingKey {
-                    fill: self.missing_cell_fill(theme),
-                    outline: theme.marks.get_cells().get_cell_outline().cloned(),
-                    label: crate::data::source::copy_source_string("Missing")?,
-                })
-            })
+            .then(|| missing_key(self.missing_cell_fill(theme), theme))
             .transpose()?;
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
@@ -442,16 +474,14 @@ impl PreparedCalendarHeatmap {
     }
 }
 
-fn format_cell_value(v: f64) -> String {
-    if (v - v.round()).abs() <= 1e-9 && v.abs() < 1e9 {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "checked finite integer-valued f64 within (-1e9, 1e9)"
-        )]
-        let rounded = v.round() as i64;
-        format!("{rounded}")
-    } else {
-        format!("{v:.2}")
+impl PreparedCalendarCell {
+    fn observed_color(&self, role_alpha: f64) -> Option<Color> {
+        let base = self.fill?;
+        let alpha = self
+            .fill_alpha
+            .and_then(|a| a.value)
+            .map_or(role_alpha, |v| v.alpha);
+        Some(base.with_alpha((alpha * base.get_alpha()).clamp(0., 1.)))
     }
 }
 
@@ -462,10 +492,11 @@ struct ObsRow {
     slot: usize,
     row_id: Option<usize>,
     source_row: usize,
-    alpha: ObservationAlpha,
+    row: usize,
 }
 
 struct DayAggregate {
+    valid_count: usize,
     days: i64,
     value: Option<f64>,
     state: CalendarCellState,
@@ -476,10 +507,7 @@ struct DayAggregate {
     alpha: Option<ObservationAlpha>,
 }
 
-fn compute_month_borders_for_year(
-    year: i32,
-    zero_days: i64,
-) -> Result<Vec<CalendarMonthBorder>> {
+fn compute_month_borders_for_year(year: i32, zero_days: i64) -> Result<Vec<CalendarMonthBorder>> {
     let mut borders = Vec::new();
     reserve_source(&mut borders, 11)?;
     for month in 1_u8..=11 {
@@ -509,42 +537,18 @@ fn compute_month_borders_for_year(
     Ok(borders)
 }
 
-pub(crate) fn prepare(
-    chart: &PlotDescription,
-    data: PlotData<'_, '_>,
-    selection: ContinuousColorScale,
-    numeric: crate::numeric::source::NumericBinding<'_>,
-    materialization: crate::orchestrator::registration::ContinuousMaterialization,
-) -> Result<PreparedCalendarHeatmap> {
-    prepare_internal(chart, data, selection, Some(numeric), materialization)
+struct DailySeries {
+    observations: Vec<ObsRow>,
+    timezone: Option<TimeZone>,
+    unit: Option<Unit>,
 }
 
-fn prepare_result(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result<CalendarResult> {
-    let selection = match chart.continuous_color_scale_spec() {
-        Some(scale) => scale.clone(),
-        None => ContinuousColorScale::sequential(None, None)?,
-    };
-    let prepared = prepare_internal(
-        chart,
-        data,
-        selection,
-        None,
-        crate::orchestrator::registration::ContinuousMaterialization::Suppressed,
-    )?;
-    Ok(prepared.result)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "single audited Gregorian calendar preparation validating timezone, aggregation, units, year bounds, month borders, and shared color scale"
-)]
-fn prepare_internal(
+// One definition of local date and input selection for statistics, drawing
+// and color training. A source row ID is never a slot into the value column.
+fn daily_series(
     chart: &PlotDescription,
-    data: PlotData<'_, '_>,
-    selection: ContinuousColorScale,
-    numeric: Option<crate::numeric::source::NumericBinding<'_>>,
-    materialization: crate::orchestrator::registration::ContinuousMaterialization,
-) -> Result<PreparedCalendarHeatmap> {
+    slots: impl ExactSizeIterator<Item = usize>,
+) -> Result<DailySeries> {
     let PlotInput::CalendarHeatmap {
         dates: input_dates,
         values: input_values,
@@ -555,15 +559,7 @@ fn prepare_internal(
         ));
     };
 
-    data.validate_row_source()?;
     validate_calendar_heatmap_input(input_dates, input_values)?;
-
-    let week_start = chart.calendar_week_start_spec();
-    let aggregate = chart.calendar_aggregate_spec();
-    let month_borders_enabled = chart.calendar_month_borders_spec();
-    let show_values = chart.calendar_show_values_spec();
-    let (month_labels, weekday_labels) =
-        localized_calendar_labels(chart.calendar_locale_spec(), week_start)?;
 
     let effective_timezone = match input_dates {
         AxisValues::Date(_) => {
@@ -584,35 +580,28 @@ fn prepare_internal(
         _ => unreachable!("validated by validate_calendar_heatmap_input"),
     };
 
-    let output_unit = match aggregate {
+    let output_unit = match chart.calendar_aggregate_spec() {
         Some(CalendarAggregate::Count) => None,
+        Some(CalendarAggregate::Sum)
+            if input_values.get_unit().is_some_and(|u| !u.is_additive()) =>
+        {
+            return Err(Error::Data("calendar_heatmap: a daily sum requires additive units; use temperature differences or linear measurements".into()));
+        }
         _ => input_values.get_unit().cloned(),
     };
 
-    let count = data.height();
+    if slots.len() == 0 {
+        return Err(Error::Data(
+            "calendar_heatmap has no observations in this panel".into(),
+        ));
+    }
     let source_rows = chart.source_row_map();
-    let root_panel = crate::layout::PanelPath::root();
-    let root_owner = crate::elements::ElementRef::layer(
-        &chart.identity,
-        &crate::elements::AncestorChain::EMPTY,
-        &chart.identity,
-        &chart.identity,
-        crate::elements::LayerSlot::Primary,
-        &root_panel,
-        &root_panel,
-    );
-    let originals = chart.primary_layer_data(&root_owner.declaration());
-    let sample_sources = SampleSources::new(&originals, &[DataRole::Time, DataRole::Value])?;
-    let fill_alpha_spec =
-        chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
-
-    let mut obs: Vec<ObsRow> = Vec::new();
-    reserve_source(&mut obs, count)?;
-    for row in 0..count {
+    let mut obs = Vec::new();
+    reserve_source(&mut obs, slots.len())?;
+    for (row, slot) in slots.enumerate() {
         crate::operation::check()?;
-        let slot = data.row_index(row);
         let row_id = source_rows.and_then(|sr| sr.get(slot));
-        let source_row = data.source_row(row);
+        let source_row = row_id.unwrap_or(slot);
         let obs_date = match input_dates {
             AxisValues::Date(dv) => dv.get(slot).flatten().ok_or_else(|| {
                 Error::Data(
@@ -645,105 +634,192 @@ fn prepare_internal(
             }
             other => other,
         };
-        let alpha = ObservationAlpha::resolve(data, &fill_alpha_spec, row)?;
-        push_source(
-            &mut obs,
-            ObsRow {
-                days: obs_date.days_since_epoch(),
-                date: obs_date,
-                value: val,
-                slot,
-                row_id,
-                source_row,
-                alpha,
-            },
-        )?;
+        obs.push(ObsRow {
+            days: obs_date.days_since_epoch(),
+            date: obs_date,
+            value: val,
+            slot,
+            row_id,
+            source_row,
+            row,
+        });
     }
-
     // Sort by (days, slot) using cancellable sort to group identical calendar dates deterministically.
     sort_source_by(&mut obs, |a, b| {
         a.days.cmp(&b.days).then_with(|| a.slot.cmp(&b.slot))
     })?;
 
-    let mut day_entries: Vec<DayAggregate> = Vec::new();
-    reserve_source(&mut day_entries, obs.len())?;
+    Ok(DailySeries {
+        observations: obs,
+        timezone: effective_timezone,
+        unit: output_unit,
+    })
+}
 
-    let mut run_start = 0;
-    while run_start < obs.len() {
-        crate::operation::check()?;
-        let run_days = obs[run_start].days;
-        let run_date = obs[run_start].date;
-        let mut run_end = run_start + 1;
-        while run_end < obs.len() && obs[run_end].days == run_days {
-            crate::operation::check()?;
-            run_end += 1;
-        }
-        let group = &obs[run_start..run_end];
-        if group.len() > 1 && aggregate.is_none() {
-            return Err(Error::Data(
+// Count valid measurements in the same pass as the selected reduction.
+// All input slots, including missing readings, remain in the provenance.
+fn reduce_day(
+    group: &[ObsRow],
+    aggregate: Option<CalendarAggregate>,
+) -> Result<(Option<f64>, usize)> {
+    let run_date = group[0].date;
+    if group.len() > 1 && aggregate.is_none() {
+        return Err(Error::Data(
                 format!(
                     "calendar_heatmap contains duplicate observations on date {run_date} (source rows {} and {}); specify aggregate (sum, mean, min, max, or count) to reduce duplicate dates",
                     group[0].source_row, group[1].source_row
                 )
                 .into(),
             ));
+    }
+
+    let Some(op) = aggregate else {
+        return Ok((group[0].value, usize::from(group[0].value.is_some())));
+    };
+    let mut n = 0_usize;
+    let mut sum = crate::numeric::binary::BinarySum::new();
+    let mut extreme: Option<f64> = None;
+    for row in group {
+        crate::operation::check()?;
+        let Some(v) = row.value else { continue };
+        n += 1;
+        match op {
+            CalendarAggregate::Sum | CalendarAggregate::Mean => sum.add_value(v),
+            CalendarAggregate::Min => extreme = Some(extreme.map_or(v, |x| x.min(v))),
+            CalendarAggregate::Max => extreme = Some(extreme.map_or(v, |x| x.max(v))),
+            CalendarAggregate::Count => {}
         }
+    }
+    if op == CalendarAggregate::Count {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "count of the present values in one in-memory day"
+        )]
+        return Ok((Some(n as f64), n));
+    }
+    if n == 0 || matches!(op, CalendarAggregate::Min | CalendarAggregate::Max) {
+        return Ok((extreme, n));
+    }
+    let divisor = if op == CalendarAggregate::Mean { n } else { 1 };
+    crate::numeric::binary::signed_ratio(sum.finish(), num_bigint::BigUint::from(divisor) << 1074)
+        .map(|v| (Some(v), n))
+        .map_err(|_| {
+            Error::Data(
+                format!(
+                    "calendar_heatmap {} exceeds finite range on date {run_date}",
+                    op.as_str()
+                )
+                .into(),
+            )
+        })
+}
 
-        let (reduced_value, state) = match aggregate {
-            None => match group[0].value {
-                Some(v) => (Some(v), CalendarCellState::Observed),
-                None => (None, CalendarCellState::Missing),
-            },
-            Some(CalendarAggregate::Count) => {
-                let valid_count = group.iter().filter(|r| r.value.is_some()).count();
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "daily observation count fits within exact f64 integer range for bounded inputs"
-                )]
-                let c = valid_count as f64;
-                (Some(c), CalendarCellState::Observed)
-            }
-            Some(agg) => {
-                let mut valid_n = 0_usize;
-                let mut sum = 0.0_f64;
-                let mut min_v = f64::INFINITY;
-                let mut max_v = f64::NEG_INFINITY;
-                for r in group {
-                    if let Some(v) = r.value {
-                        valid_n += 1;
-                        sum += v;
-                        min_v = min_v.min(v);
-                        max_v = max_v.max(v);
-                    }
-                }
-                if valid_n == 0 {
-                    (None, CalendarCellState::Missing)
-                } else {
-                    let out = match agg {
-                        CalendarAggregate::Sum => sum,
-                        #[expect(
-                            clippy::cast_precision_loss,
-                            reason = "daily observation count fits within exact f64 integer range"
-                        )]
-                        CalendarAggregate::Mean => sum / (valid_n as f64),
-                        CalendarAggregate::Min => min_v,
-                        CalendarAggregate::Max => max_v,
-                        CalendarAggregate::Count => unreachable!("handled above"),
-                    };
-                    if !out.is_finite() {
-                        return Err(Error::Data(
-                            format!(
-                                "calendar_heatmap {} aggregation overflowed finite numeric range on date {run_date}",
-                                agg.as_str()
-                            )
-                            .into(),
-                        ));
-                    }
-                    (Some(out), CalendarCellState::Observed)
-                }
-            }
+/// Shared scales train on one reduced quantity per observed date.
+pub(crate) fn color_samples(
+    chart: &PlotDescription,
+    rows: Option<&[usize]>,
+) -> Result<crate::NumericValues> {
+    let PlotInput::CalendarHeatmap { values, .. } = chart.input_ref() else {
+        return Err(Error::Render(
+            "calendar color training requires calendar input".into(),
+        ));
+    };
+    let mut samples = Vec::new();
+    let map = chart.payload.calendar_color_map.as_ref();
+    let unit = if chart.calendar_aggregate_spec() == Some(CalendarAggregate::Count) {
+        None
+    } else {
+        map.map(crate::units::Converter::target)
+            .or_else(|| values.get_unit())
+    };
+    let mut train = |slots: Option<&[usize]>| -> Result<()> {
+        let n = slots.map_or(values.len(), <[usize]>::len);
+        if n == 0 {
+            return Ok(());
+        }
+        let daily = daily_series(chart, (0..n).map(|i| slots.map_or(i, |rows| rows[i])))?;
+        reserve_source(&mut samples, n)?;
+        for group in daily.observations.chunk_by(|a, b| a.days == b.days) {
+            let (v, _) = reduce_day(group, chart.calendar_aggregate_spec())?;
+            samples.push(display_value(map, v)?);
+        }
+        Ok(())
+    };
+    // Equal dates in distinct facets are independent populations.
+    if rows.is_none() && chart.has_facets() {
+        crate::orchestrator::facets::visit_frame_rows(chart, |frame, _| {
+            train(frame.selected().map(|(slots, _)| slots))
+        })?;
+    } else {
+        train(rows)?;
+    }
+    let values = crate::NumericValues::nullable(values.name(), samples);
+    match unit {
+        Some(unit) => values.unit(unit.clone()),
+        None => Ok(values),
+    }
+}
+
+fn display_value(map: Option<&crate::units::Converter>, value: Option<f64>) -> Result<Option<f64>> {
+    match (map, value) {
+        (Some(map), Some(v)) => map.convert(v).map(Some),
+        _ => Ok(value),
+    }
+}
+
+fn prepare_result(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result<CalendarResult> {
+    Ok(prepare_grid(chart, data, false)?.0)
+}
+
+fn calendar_entries(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    obs: &[ObsRow],
+    draw: bool,
+) -> Result<Vec<DayAggregate>> {
+    let root_panel = crate::layout::PanelPath::root();
+    let root_owner = crate::elements::ElementRef::layer(
+        &chart.identity,
+        &crate::elements::AncestorChain::EMPTY,
+        &chart.identity,
+        &chart.identity,
+        crate::elements::LayerSlot::Primary,
+        &root_panel,
+        &root_panel,
+    );
+    let originals = chart.primary_layer_data(&root_owner.declaration());
+    let sample_sources = SampleSources::new(&originals, &[DataRole::Time, DataRole::Value])?;
+    let fill_alpha_spec = draw
+        .then(|| chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[]))
+        .transpose()?;
+
+    let mut day_entries = Vec::new();
+    reserve_source(&mut day_entries, obs.len())?;
+    for group in obs.chunk_by(|a, b| a.days == b.days) {
+        let (reduced_value, valid_count) = reduce_day(group, chart.calendar_aggregate_spec())?;
+        let state = if reduced_value.is_some() {
+            CalendarCellState::Observed
+        } else {
+            CalendarCellState::Missing
         };
-
+        let mut alpha: Option<ObservationAlpha> = None;
+        if let Some(spec) = &fill_alpha_spec {
+            for entry in group {
+                let next = ObservationAlpha::resolve(data, spec, entry.row)?;
+                if alpha
+                    .is_some_and(|old| old.value.map(|v| v.alpha) != next.value.map(|v| v.alpha))
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "calendar_heatmap: conflicting fill alpha on date {}",
+                            entry.date
+                        )
+                        .into(),
+                    ));
+                }
+                alpha.get_or_insert(next);
+            }
+        }
         let members = sample_sources.members(group.iter().map(|r| r.slot))?;
         let source_members = Some(crate::data::source::source_arc(members)?);
         let (row_slot, row_id, member_rows) = if group.len() == 1 {
@@ -760,19 +836,38 @@ fn prepare_internal(
         push_source(
             &mut day_entries,
             DayAggregate {
-                days: run_days,
+                days: group[0].days,
+                valid_count,
                 value: reduced_value,
                 state,
                 row_slot,
                 row_id,
                 member_rows,
                 source_members,
-                alpha: Some(group[0].alpha),
+                alpha,
             },
         )?;
-        run_start = run_end;
     }
+    Ok(day_entries)
+}
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "civil day order is shared by result fields, source members, and optional drawing cells"
+)]
+fn prepare_grid(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    draw: bool,
+) -> Result<(CalendarResult, Vec<PreparedCalendarCell>)> {
+    data.validate_row_source()?;
+    let week_start = chart.calendar_week_start_spec();
+    let aggregate = chart.calendar_aggregate_spec();
+    let DailySeries {
+        observations: obs,
+        timezone: effective_timezone,
+        unit: output_unit,
+    } = daily_series(chart, (0..data.height()).map(|row| data.row_index(row)))?;
     let min_year = obs.first().expect("non-empty").date.year();
     let max_year = obs.last().expect("non-empty").date.year();
     let span_years = max_year
@@ -788,59 +883,7 @@ fn prepare_internal(
         ));
     }
 
-    // Collect finite values across all years for the shared global color domain.
-    let mut finite_vals: Vec<f64> = Vec::new();
-    reserve_source(&mut finite_vals, day_entries.len())?;
-    for entry in &day_entries {
-        if let Some(v) = entry.value {
-            selection
-                .get_normalization()
-                .validate_input(v)
-                .map_err(|err| err.with_prefix("calendar_heatmap"))?;
-            push_source(&mut finite_vals, v)?;
-        }
-    }
-    let shared_domain = data
-        .scales()
-        .numeric_domain(
-            crate::elements::LayerSlot::Primary,
-            crate::scales::ScaleChannel::FillColor,
-            None,
-        )
-        .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor));
-    let (dom_lo, dom_hi) = if let Some((lo, hi)) = shared_domain {
-        (lo, hi)
-    } else if let Some(domain) = selection.get_domain() {
-        domain.as_pair()
-    } else if !finite_vals.is_empty() {
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for &v in &finite_vals {
-            lo = lo.min(v);
-            hi = hi.max(v);
-        }
-        if (hi - lo).abs() == 0.0 {
-            (lo - 0.5, hi + 0.5)
-        } else {
-            (lo, hi)
-        }
-    } else {
-        (0.0, 1.0)
-    };
-    let resolved_scale = ContinuousColors::selected((dom_lo, dom_hi), &selection)
-        .map_err(|err| err.with_prefix("calendar_heatmap"))?;
-    let local_colorbar =
-        materialization == crate::orchestrator::registration::ContinuousMaterialization::Local;
-    let content = chart.legend_content_spec();
-    let suppress_colorbar = local_colorbar && content.is_replace() && !content.has_native_refs();
-    let defer_colorbar = local_colorbar
-        && (content.has_edits() || (content.is_replace() && content.has_native_refs()));
-    let colorbar_paint = if local_colorbar && !suppress_colorbar {
-        resolved_scale.guide_paint(finite_vals.iter().copied())?
-    } else {
-        ColorbarPaint::Gradient(Arc::default())
-    };
-
+    let day_entries = calendar_entries(chart, data, &obs, draw)?;
     // Build exact Gregorian year grids, CalendarResult arrays, cells, and month borders.
     let est_days = usize::try_from(span_years)
         .ok()
@@ -851,6 +894,7 @@ fn prepare_internal(
     let mut res_week = Vec::new();
     let mut res_weekday = Vec::new();
     let mut res_values = Vec::new();
+    let mut valid_counts = Vec::new();
     let mut res_states = Vec::new();
     let mut res_members = Vec::new();
     let mut cells = Vec::new();
@@ -863,16 +907,18 @@ fn prepare_internal(
     reserve_source(&mut res_week, est_days)?;
     reserve_source(&mut res_weekday, est_days)?;
     reserve_source(&mut res_values, est_days)?;
+    reserve_source(&mut valid_counts, est_days)?;
     reserve_source(&mut res_states, est_days)?;
     reserve_source(&mut res_members, est_days)?;
-    reserve_source(&mut cells, est_days)?;
+    if draw {
+        reserve_source(&mut cells, est_days)?;
+    }
     let years_usize = usize::try_from(span_years)
         .map_err(|_| Error::Data("calendar_heatmap year count overflowed".into()))?;
     reserve_source(&mut spanned_years, years_usize)?;
     reserve_source(&mut year_bounds, years_usize)?;
 
     let offset = week_start.offset_from_monday();
-    let mut has_missing = false;
 
     for year in min_year..=max_year {
         crate::operation::check()?;
@@ -908,25 +954,19 @@ fn prepare_internal(
                 .ok()
                 .map(|idx| &day_entries[idx]);
 
-            let (val, state, fill, row_slot, row_id, member_rows, source_members, fill_alpha) =
+            let (val, state, row_slot, row_id, member_rows, source_members, fill_alpha) =
                 match found {
                     Some(entry) => {
                         match entry.state {
                             CalendarCellState::Observed => observed_days += 1,
                             CalendarCellState::Missing => {
                                 missing_days += 1;
-                                has_missing = true;
                             }
                             CalendarCellState::Unobserved => {}
                         }
-                        let fill = entry
-                            .value
-                            .map(|v| resolved_scale.color_rgba(Some(v)))
-                            .transpose()?;
                         (
                             entry.value,
                             entry.state,
-                            fill,
                             entry.row_slot,
                             entry.row_id,
                             entry.member_rows.clone(),
@@ -942,41 +982,37 @@ fn prepare_internal(
                         None,
                         None,
                         None,
-                        None,
                     ),
                 };
-
-            let value_label = if show_values {
-                val.map(format_cell_value)
-            } else {
-                None
-            };
 
             push_source(&mut res_dates, cell_date)?;
             push_source(&mut res_year, year)?;
             push_source(&mut res_week, week)?;
             push_source(&mut res_weekday, weekday)?;
             push_source(&mut res_values, val)?;
+            push_source(&mut valid_counts, found.map_or(0, |e| e.valid_count))?;
             push_source(&mut res_states, state)?;
             push_source(&mut res_members, source_members.as_deref().cloned())?;
-            push_source(
-                &mut cells,
-                PreparedCalendarCell {
-                    date: cell_date,
-                    year,
-                    week,
-                    weekday,
-                    value: val,
-                    state,
-                    fill,
-                    row_slot,
-                    row_id,
-                    member_rows,
-                    source_members,
-                    fill_alpha,
-                    value_label,
-                },
-            )?;
+            if draw {
+                push_source(
+                    &mut cells,
+                    PreparedCalendarCell {
+                        date: cell_date,
+                        year,
+                        week,
+                        weekday,
+                        value: val,
+                        state,
+                        fill: None,
+                        row_slot,
+                        row_id,
+                        member_rows,
+                        source_members,
+                        fill_alpha,
+                        value_label: None,
+                    },
+                )?;
+            }
         }
 
         push_source(&mut spanned_years, year)?;
@@ -999,6 +1035,104 @@ fn prepare_internal(
         }
     }
 
+    let result = CalendarResult {
+        dates: Arc::from(res_dates),
+        year: Arc::from(res_year),
+        week: Arc::from(res_week),
+        weekday: Arc::from(res_weekday),
+        values: Arc::from(res_values),
+        valid_counts: Arc::from(valid_counts),
+        states: Arc::from(res_states),
+        members: Arc::from(res_members),
+        years: Arc::from(spanned_years),
+        empty_years: Arc::from(empty_years),
+        year_bounds: Arc::from(year_bounds),
+        month_borders: Arc::from(all_borders),
+        week_start,
+        aggregate,
+        timezone: effective_timezone,
+        unit: output_unit,
+    };
+
+    Ok((result, cells))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one mounted color scale supplies day cells, guide and formatting"
+)]
+pub(crate) fn prepare(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    selection: ContinuousColorScale,
+    numeric: crate::numeric::source::NumericBinding<'_>,
+    materialization: crate::orchestrator::registration::ContinuousMaterialization,
+) -> Result<PreparedCalendarHeatmap> {
+    let (result, mut cells) = prepare_grid(chart, data, true)?;
+    let (month_labels, weekday_labels) =
+        localized_calendar_labels(chart.calendar_locale_spec(), result.week_start())?;
+    let month_borders_enabled = chart.calendar_month_borders_spec();
+    let has_missing = result.states().contains(&CalendarCellState::Missing);
+    // Collect finite values across all years for the shared global color domain.
+    let mut finite_vals: Vec<f64> = Vec::new();
+    reserve_source(&mut finite_vals, result.dates().len())?;
+    for &raw in result.values().iter().flatten() {
+        crate::operation::check()?;
+        let v = chart
+            .payload
+            .calendar_color_map
+            .as_ref()
+            .map_or(Ok(raw), |map| map.convert(raw))?;
+        selection
+            .get_normalization()
+            .validate_input(v)
+            .map_err(|err| err.with_prefix("calendar_heatmap"))?;
+        push_source(&mut finite_vals, v)?;
+    }
+    let shared_domain = data
+        .scales()
+        .numeric_domain(
+            crate::elements::LayerSlot::Primary,
+            crate::scales::ScaleChannel::FillColor,
+            None,
+        )
+        .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor));
+    let (dom_lo, dom_hi) = match shared_domain {
+        Some(pair) => pair,
+        None => selection
+            .prepared_domain(&finite_vals, "calendar_heatmap")?
+            .as_pair(),
+    };
+    let resolved_scale = ContinuousColors::selected((dom_lo, dom_hi), &selection)
+        .map_err(|err| err.with_prefix("calendar_heatmap"))?;
+    let local_colorbar =
+        materialization == crate::orchestrator::registration::ContinuousMaterialization::Local;
+    let content = chart.legend_content_spec();
+    let suppress_colorbar = local_colorbar && content.is_replace() && !content.has_native_refs();
+    let defer_colorbar = local_colorbar
+        && (content.has_edits() || (content.is_replace() && content.has_native_refs()));
+    let colorbar_paint = if local_colorbar && !suppress_colorbar {
+        resolved_scale.guide_paint(finite_vals.iter().copied())?
+    } else {
+        ColorbarPaint::Gradient(Arc::default())
+    };
+
+    // The scale and optional value labels share the same converted daily
+    // quantities, in calendar order, including zero and excluding missing days.
+    let mut labels = if chart.calendar_show_values_spec() {
+        crate::numeric::profiles::format_automatic_values(&finite_vals)?.into_iter()
+    } else {
+        Vec::new().into_iter()
+    };
+    for (cell, &value) in cells
+        .iter_mut()
+        .filter(|cell| cell.value.is_some())
+        .zip(&finite_vals)
+    {
+        crate::operation::check()?;
+        cell.fill = Some(resolved_scale.color_rgba(Some(value))?);
+        cell.value_label = labels.next();
+    }
     // Prepare continuous colorbar ticks matching Heatmap's native guide pipeline.
     let color_format = data
         .scales()
@@ -1009,21 +1143,16 @@ fn prepare_internal(
         )
         .cloned()
         .or_else(|| chart.color_label_format_spec().cloned());
-    if let Some(numeric) = numeric {
-        numeric.check_data(data)?;
-    }
+    numeric.check_data(data)?;
     let origin = if selection.get_domain().is_some() {
         crate::formatting::NumericRangeOrigin::Explicit
     } else {
         crate::formatting::NumericRangeOrigin::Automatic
     };
     let pending_colorbar = if defer_colorbar {
-        numeric
-            .map(|numeric| {
-                crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)
-                    .map(Arc::new)
-            })
-            .transpose()?
+        Some(Arc::new(
+            crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)?,
+        ))
     } else {
         None
     };
@@ -1040,39 +1169,14 @@ fn prepare_internal(
                     Some(&selection),
                     color_format
                         .as_deref()
-                        .zip(numeric)
-                        .map(|(format, numeric)| (format, numeric, origin)),
+                        .map(|format| (format, numeric, origin)),
                 )?,
             )
         }
     } else {
         None
     };
-    let color_label =
-        if aggregate == Some(CalendarAggregate::Count) && chart.color_label_spec().as_str().is_empty() {
-            Text::from("Count")
-        } else {
-            chart.prepare_color_label(None)?
-        };
-
-    let result = CalendarResult {
-        dates: Arc::from(res_dates),
-        year: Arc::from(res_year),
-        week: Arc::from(res_week),
-        weekday: Arc::from(res_weekday),
-        values: Arc::from(res_values),
-        states: Arc::from(res_states),
-        members: Arc::from(res_members),
-        years: Arc::from(spanned_years),
-        empty_years: Arc::from(empty_years),
-        year_bounds: Arc::from(year_bounds),
-        month_borders: Arc::from(all_borders),
-        week_start,
-        aggregate,
-        timezone: effective_timezone,
-        unit: output_unit,
-    };
-
+    let color_label = chart.prepare_color_label(None)?;
     Ok(PreparedCalendarHeatmap {
         result,
         cells,
@@ -1091,13 +1195,6 @@ fn prepare_internal(
     })
 }
 
-#[derive(Debug, Clone)]
-struct CalendarText {
-    position: Point2D,
-    text: String,
-    style: TextStyle,
-}
-
 /// Measured calendar heatmap mark payload committed to the winning layout.
 #[derive(Debug)]
 pub(crate) struct CalendarHeatmapPayload {
@@ -1105,7 +1202,7 @@ pub(crate) struct CalendarHeatmapPayload {
     cells: Vec<DrawnCalendarCell>,
     month_borders: Vec<Vec<Point2D>>,
     month_border_style: LineStyle,
-    chrome_labels: Vec<CalendarText>,
+    chrome_labels: Vec<PlacedText>,
     colorbar: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
@@ -1118,8 +1215,8 @@ struct DrawnCalendarCell {
     row_id: Option<usize>,
     member_rows: Option<Arc<SourceRows>>,
     source_members: Option<Arc<SourceMembers>>,
-    data_position: DataPosition,
-    value_text: Option<CalendarText>,
+    data_position: Option<DataPosition>,
+    value_text: Option<PlacedText>,
 }
 
 impl CalendarHeatmapPayload {
@@ -1138,7 +1235,7 @@ impl CalendarHeatmapPayload {
         with_mark_tag(backend, &PrimaryMarkTag::chrome(), |backend| {
             with_paint(backend, owner, PaintRole::Axes, None, |backend| {
                 for label in &self.chrome_labels {
-                    backend.draw_text(label.position, &label.text, &label.style)?;
+                    label.draw(backend)?;
                 }
                 Ok(())
             })
@@ -1161,7 +1258,9 @@ impl CalendarHeatmapPayload {
                             cell.source_members.clone(),
                             cell.data_position.clone(),
                         );
-                        with_mark_tag(backend, &tag, |b| b.draw_polygon(&cell.corners, &cell.fill))?;
+                        with_mark_tag(backend, &tag, |b| {
+                            b.draw_polygon(&cell.corners, &cell.fill)
+                        })?;
                         if let Some(text) = &cell.value_text {
                             let label_tag = PrimaryMarkTag::calendar_cell(
                                 ElementRole::DataLabel,
@@ -1172,9 +1271,7 @@ impl CalendarHeatmapPayload {
                                 cell.source_members.clone(),
                                 cell.data_position.clone(),
                             );
-                            with_mark_tag(backend, &label_tag, |b| {
-                                b.draw_text(text.position, &text.text, &text.style)
-                            })?;
+                            label_tag.draw_label(backend, text)?;
                         }
                     }
                     if !self.month_borders.is_empty() {
@@ -1202,41 +1299,22 @@ impl CalendarHeatmapPayload {
     }
 }
 
-/// Intrinsic body minimum for multi-year Gregorian calendar heatmaps.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
-)]
+/// Reserve the actual year and weekday gutter, heading and square day grid.
 pub(crate) fn intrinsic_body_minimum(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
-    _theme: &crate::text::TextRequestContext<'_, '_>,
-) -> (f64, f64) {
-    let Some(reg) = registered else {
-        return (320.0, 120.0);
-    };
-    let crate::orchestrator::registration::FamilyRef::CalendarHeatmap(prepared) =
-        reg.family.as_ref()
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<(f64, f64)> {
+    let Some(crate::orchestrator::registration::FamilyRef::CalendarHeatmap(prepared)) =
+        registered.map(|reg| reg.family.as_ref())
     else {
-        return (320.0, 120.0);
+        return Ok((320., 120.));
     };
-    let years = prepared.result.years().len().max(1);
-    let max_weeks = prepared
-        .result
-        .year_bounds()
-        .iter()
-        .map(CalendarYearBounds::weeks)
-        .max()
-        .unwrap_or(53);
-    // Minimum legible square cell >= 4px + left year/weekday gutter + per-year month header.
-    let min_w = 72.0 + f64::from(max_weeks) * 4.5;
-    let min_h = (years as f64) * (20.0 + 7.0 * 4.5) + ((years.saturating_sub(1)) as f64) * 10.0;
-    (min_w, min_h)
+    Ok(labels::Labels::new(prepared, theme)?.minimum())
 }
 
 #[expect(
     clippy::too_many_lines,
-    clippy::cast_precision_loss,
-    reason = "computes multi-year Gregorian layout, localized labels, cells, stepped month borders, and right colorbar guide"
+    reason = "freeze a calendar's measured day marks, boundaries and local colorbar together"
 )]
 pub(crate) fn measure(
     chart: &PlotDescription,
@@ -1247,18 +1325,20 @@ pub(crate) fn measure(
     let crate::orchestrator::registration::FamilyRef::CalendarHeatmap(prepared) =
         reg.family.as_ref()
     else {
-        return Err(
-            Error::Render("CalendarHeatmap measurement requires root-prepared marks".into()).into(),
-        );
+        return Err(Error::Render(
+            "CalendarHeatmap measurement requires root-prepared marks".into(),
+        )
+        .into());
     };
 
     let scope = context.fit_scope();
+    let labels = labels::Labels::new(prepared, theme)?;
+    let (min_w, min_h) = labels.minimum();
     let panel = context.assignment.local.body;
     let (body, colorbar_plan) = if reg.policy.discrete_guide_use
         == crate::decorations::legend::discrete::scoped::GuideUse::Local
         && crate::orchestrator::registration::guide_descriptor(Some(reg))?.is_some()
     {
-        let (min_w, _) = intrinsic_body_minimum(Some(reg), theme);
         let (shrunk, guide) = crate::plots::heatmap::guide::measure(
             Some(reg),
             panel,
@@ -1274,71 +1354,34 @@ pub(crate) fn measure(
     };
 
     let year_bounds = prepared.result.year_bounds();
-    let num_years = year_bounds.len().max(1);
+    let num_years = u32::try_from(year_bounds.len().max(1)).expect("bounded calendar year count");
     let max_weeks = year_bounds
         .iter()
         .map(CalendarYearBounds::weeks)
         .max()
         .unwrap_or(53);
 
-    // Measure text budgets for left gutter (year + weekday labels) and top month headers.
-    let tick_theme = &theme.typography.axes.tick_label;
-    let label_font = (tick_theme.get_font_size() * 0.85).clamp(7.0, 11.0);
-    let year_font = (tick_theme.get_font_size() * 0.95).clamp(8.0, 13.0);
-    let tick_color = tick_theme.get_color();
-    let family = tick_theme.get_stack().clone();
-    let tick_weight = tick_theme.get_weight();
-
-    let end_label_style = TextStyle {
-        font_family: family.clone(),
-        font_size: label_font,
-        weight: tick_weight,
-        color: tick_color,
-        anchor: TextAnchor::End,
-        rotation: 0.0,
-    };
-    let start_label_style = TextStyle {
-        font_family: family.clone(),
-        font_size: label_font,
-        weight: tick_weight,
-        color: tick_color,
-        anchor: TextAnchor::Start,
-        rotation: 0.0,
-    };
-    let year_style = TextStyle {
-        font_family: family.clone(),
-        font_size: year_font,
-        weight: crate::spec::TextWeight::Bold,
-        color: tick_color,
-        anchor: TextAnchor::End,
-        rotation: 0.0,
-    };
-
-    let left_gutter = (year_font * 3.4 + label_font * 3.0).clamp(58.0, 110.0);
-    let month_header_h = (label_font * 1.45).clamp(12.0, 20.0);
-    let year_gap = if num_years > 1 { 12.0 } else { 0.0 };
-
-    let avail_w = (body.width() - left_gutter - 6.0).max(1.0);
-    let total_headers = (num_years as f64) * month_header_h + ((num_years - 1) as f64) * year_gap;
-    let avail_h = (body.height() - total_headers - 4.0).max(1.0);
-
-    let cell_w = avail_w / f64::from(max_weeks);
-    let cell_h = avail_h / ((num_years as f64) * 7.0);
-    let cell_size = cell_w.min(cell_h).max(2.0);
-    let grid_w = cell_size * f64::from(max_weeks);
-    let block_h = month_header_h + cell_size * 7.0;
-    let total_stack_h = (num_years as f64) * block_h + ((num_years - 1) as f64) * year_gap;
-
-    let grid_x0 = body.x0 + left_gutter + ((avail_w - grid_w) * 0.5).max(0.0);
-    // Top-down layout inside canvas coordinates (y0 is bottom, y1 is top in math coordinates?
-    // Wait: check PixelRect convention in lichtung-plot!).
-    let stack_top = body.y1 - ((body.height() - total_stack_h) * 0.5).max(0.0);
-
-    let role_alpha = theme.marks.get_cells().get_fill_alpha();
+    if body.width() < min_w || body.height() < min_h {
+        return Err(scope.failure(crate::layout::fit::FitKind::SpecializedGeometry,
+            "calendar_heatmap: insufficient space for the calendar and its labels; increase chart size or hide day values"
+        ).into());
+    }
+    let mut grid = labels.grid(body);
+    let cell_size = grid.pitch;
+    let grid_x0 = grid.x;
+    let mut values = labels.values.iter();
+    let marks = theme.marks.get_cells();
+    let role_alpha = marks.get_fill_alpha();
     let missing_fill = prepared.missing_cell_fill(theme.theme);
-    let contrast = theme.text_contrast()?;
-    let value_font = (cell_size * 0.48).clamp(5.5, 10.0);
-
+    let ink = theme.typography.axes.tick_label.get_color();
+    let unobserved = ink.with_alpha(ink.get_alpha() * 0.055);
+    // A narrow paper channel separates consecutive days when the cell theme
+    // requests no outline. Month boundaries stay on the true grid edges.
+    let inset = if marks.get_cell_outline().is_some() {
+        0.
+    } else {
+        0.35
+    };
     let mut drawn_cells = Vec::new();
     reserve_source(&mut drawn_cells, prepared.cells.len())?;
     let mut drawn_borders = Vec::new();
@@ -1348,66 +1391,14 @@ pub(crate) fn measure(
     let mut cell_cursor = 0_usize;
     for (yi, yb) in year_bounds.iter().enumerate() {
         crate::operation::check()?;
-        let year_top = stack_top - (yi as f64) * (block_h + year_gap);
-        let grid_top = year_top - month_header_h;
-        let grid_bottom = grid_top - cell_size * 7.0;
+        labels.place(&grid, yi, yb, &mut chrome_labels)?;
+        let grid_top = grid.top;
+        grid.top -= grid.step;
 
-        // Year label centered vertically to the left of the weekday column.
-        let year_label_x = grid_x0 - (label_font * 3.0 + 8.0);
-        let year_label_y = 0.5 * (grid_top + grid_bottom);
-        push_source(
-            &mut chrome_labels,
-            CalendarText {
-                position: Point2D::new(year_label_x, year_label_y),
-                text: yb.year().to_string(),
-                style: year_style.clone(),
-            },
-        )?;
-
-        // Weekday labels on the left of each year grid (show all 7 if cell_size >= label_font * 0.95, else alternating).
-        let show_all_weekdays = cell_size >= label_font * 0.95;
-        for (wd, wd_label) in prepared.weekday_labels.iter().enumerate() {
-            if !show_all_weekdays && wd % 2 == 1 {
-                continue;
-            }
-            let cy = grid_top - (wd as f64 + 0.5) * cell_size;
-            push_source(
-                &mut chrome_labels,
-                CalendarText {
-                    position: Point2D::new(grid_x0 - 4.0, cy),
-                    text: wd_label.clone(),
-                    style: end_label_style.clone(),
-                },
-            )?;
-        }
-
-        // Localized month labels placed above each month's starting week column (avoiding horizontal overlap).
-        let jan1 = yb.first_date();
-        let lead = (weekday_monday_zero(jan1) - prepared.result.week_start().offset_from_monday())
-            .rem_euclid(7);
-        let zero_days = jan1.days_since_epoch() - lead;
-        let mut last_month_x = f64::NEG_INFINITY;
-        let min_month_gap = label_font * 2.2;
-        for m in 1_u8..=12 {
-            let m_first = Date::new(yb.year(), m, 1)?;
-            let col = ((m_first.days_since_epoch() - zero_days) / 7) as f64;
-            let mx = grid_x0 + col * cell_size;
-            if mx - last_month_x >= min_month_gap {
-                push_source(
-                    &mut chrome_labels,
-                    CalendarText {
-                        position: Point2D::new(mx, grid_top + month_header_h * 0.35),
-                        text: prepared.month_labels[usize::from(m - 1)].clone(),
-                        style: start_label_style.clone(),
-                    },
-                )?;
-                last_month_x = mx;
-            }
-        }
-
-        let days_in_year =
-            usize::try_from(yb.last_date().days_since_epoch() - yb.first_date().days_since_epoch() + 1)
-                .map_err(|_| Error::Render("calendar year day count invalid".into()))?;
+        let days_in_year = usize::try_from(
+            yb.last_date().days_since_epoch() - yb.first_date().days_since_epoch() + 1,
+        )
+        .map_err(|_| Error::Render("calendar year day count invalid".into()))?;
         let year_cells = &prepared.cells[cell_cursor..cell_cursor + days_in_year];
         cell_cursor += days_in_year;
 
@@ -1420,52 +1411,52 @@ pub(crate) fn measure(
                 let y_top = grid_top - f64::from(cell.weekday) * cell_size;
                 let y_bot = y_top - cell_size;
                 let corners = [
-                    Point2D::new(x0, y_bot),
-                    Point2D::new(x0, y_top),
-                    Point2D::new(x1, y_top),
-                    Point2D::new(x1, y_bot),
+                    Point2D::new(x0 + inset, y_bot + inset),
+                    Point2D::new(x0 + inset, y_top - inset),
+                    Point2D::new(x1 - inset, y_top - inset),
+                    Point2D::new(x1 - inset, y_bot + inset),
                 ];
 
                 let fill_color = match cell.state {
                     CalendarCellState::Observed => {
-                        let base = cell.fill.unwrap_or(missing_fill);
-                        let alpha = cell
-                            .fill_alpha
-                            .and_then(|a| a.value)
-                            .map_or(role_alpha, |v| v.alpha);
-                        base.with_alpha((alpha * base.get_alpha()).clamp(0.0, 1.0))
+                        cell.observed_color(role_alpha).unwrap_or(missing_fill)
                     }
                     CalendarCellState::Missing => missing_fill,
-                    CalendarCellState::Unobserved => UNOBSERVED_CELL_FILL,
+                    CalendarCellState::Unobserved => unobserved,
                 };
-                let fill_style = FillStyle::new(fill_color, CELL_OUTLINE_COLOR, 0.75);
+                let fill_style = marks.get_cell_outline().map_or_else(
+                    || FillStyle::new(fill_color, Color::TRANSPARENT, 0.),
+                    |outline| outline.backend_style(fill_color),
+                );
                 geometry.polygon(&corners, &fill_style, Some(body))?;
 
                 let member_key = MemberKey::cell(i64::from(cell.year), RawKey::Date(cell.date))?;
-                let y_coord = DataCoordinate::numeric(NumericCoordinate(
-                    cell.value.unwrap_or(0.0),
-                    prepared.result.unit().cloned(),
-                ))?;
-                let data_position = DataPosition {
-                    x: DataCoordinate::date(cell.date),
-                    y: y_coord,
-                };
+                let data_position = cell
+                    .value
+                    .map(|value| -> Result<_> {
+                        Ok(DataPosition {
+                            x: DataCoordinate::date(cell.date),
+                            y: DataCoordinate::numeric(NumericCoordinate(
+                                value,
+                                prepared.result.unit().cloned(),
+                            ))?,
+                        })
+                    })
+                    .transpose()?;
 
-                let value_text = cell.value_label.as_ref().map(|txt| {
-                    let appearance = contrast.select(fill_color);
-                    CalendarText {
-                        position: Point2D::new(0.5 * (x0 + x1), 0.5 * (y_bot + y_top)),
-                        text: txt.clone(),
-                        style: TextStyle {
-                            font_family: family.clone(),
-                            font_size: value_font,
-                            weight: crate::spec::TextWeight::Normal,
-                            color: appearance.get_color(),
-                            anchor: TextAnchor::Middle,
-                            rotation: 0.0,
-                        },
-                    }
-                });
+                let value_text = if cell.value_label.is_some() {
+                    let plan = values.next().expect("measured day label").clone();
+                    let placed = PlacedText::middle(
+                        plan,
+                        Point2D::new(0.5 * (x0 + x1), 0.5 * (y_bot + y_top)),
+                        TextAnchor::Middle,
+                        0.,
+                    )?;
+                    geometry.text(placed.placement, &placed.plan, Some(body))?;
+                    Some(placed)
+                } else {
+                    None
+                };
 
                 push_source(
                     &mut drawn_cells,
@@ -1508,7 +1499,7 @@ pub(crate) fn measure(
     }
 
     let month_border_style = LineStyle {
-        color: MONTH_BORDER_COLOR,
+        color: ink,
         width: 1.25,
         pattern: crate::style::LinePattern::Solid,
     };
@@ -1516,6 +1507,9 @@ pub(crate) fn measure(
         geometry.line(poly, &month_border_style, Some(body))?;
     }
 
+    for label in &chrome_labels {
+        geometry.text(label.placement, &label.plan, Some(body))?;
+    }
     let payload = CalendarHeatmapPayload {
         clip: body,
         cells: drawn_cells,
@@ -1527,7 +1521,7 @@ pub(crate) fn measure(
 
     let projection = Projection::new(
         (0.0, f64::from(max_weeks)),
-        (0.0, (num_years as f64) * 7.0),
+        (0.0, f64::from(num_years) * 7.0),
         (body.x0, body.x1, body.y0, body.y1),
     );
     let empty_axis = || crate::layout::Axis {
@@ -1552,7 +1546,9 @@ pub(crate) fn measure(
     let mut result = PlotRenderResult::new(
         layout,
         crate::orchestrator::registration::guide_descriptor(Some(reg))?,
-    );
+    )
+    // Year, weekday and month tracks and the local guide are frozen in the mark plan.
+    .with_self_managed_decorations();
     result.x_domain = crate::spec::AxisDomain::Categorical;
     result.y_domain = crate::spec::AxisDomain::Categorical;
     result.marks = Some(crate::data::source::source_arc(

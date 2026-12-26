@@ -4080,6 +4080,7 @@ impl PlotAdapter<'_, kind::Stackplot> {
     }
 }
 
+stat_result!(CalendarHeatmap, crate::plots::CalendarResult);
 family_forward!(CalendarHeatmap, week_start(week_start: crate::plots::WeekStart));
 family_forward!(CalendarHeatmap, clear_week_start());
 family_forward!(CalendarHeatmap, month_borders(enabled: bool));

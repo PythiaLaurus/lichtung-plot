@@ -260,6 +260,10 @@ fn native_color_descriptor(
     rows: Option<&[usize]>,
     selection: ContinuousColorScale,
 ) -> Result<ScaleDescriptor> {
+    if source.kind() == PlotKind::CalendarHeatmap {
+        let days = crate::plots::calendar_heatmap::color_samples(source, rows)?;
+        return continuous_descriptor(&days, None, None, selection);
+    }
     let Some(DataColumn::Boolean(mask)) = source
         .display_mask_col()
         .and_then(|key| source.data_column(key))
@@ -302,7 +306,7 @@ fn native_color_descriptor(
     continuous_descriptor(values, None, Some(&selected), selection)
 }
 
-/// Only Heatmap and Beeswarm produce native, addressable scientific colorbar
+/// The heatmap families and Beeswarm have addressable native colorbar
 /// sections. Scatter's separate channel guides do not create this relationship.
 pub(crate) fn native_colorbar_member(
     source: &PlotDescription,
@@ -384,7 +388,8 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Density
         | PlotKind::Stairs
         | PlotKind::Waterfall
-        | PlotKind::Heatmap => ScaleChannel::FillColor,
+        | PlotKind::Heatmap
+        | PlotKind::CalendarHeatmap => ScaleChannel::FillColor,
         _ => ScaleChannel::PointColor,
     }
 }
@@ -636,11 +641,7 @@ fn collect_slot_candidates(
                     out.push((ScaleChannel::PointColor, d));
                 }
             } else if let Some(col) = desc.color_col() {
-                let concrete = if desc.kind() == PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = desc.kind().primary_color_channel();
                 if let Some(DataColumn::Numeric(nv)) = desc.data_column(col) {
                     if let Some(idx) = component {
                         return Err(Error::Data(

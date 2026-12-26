@@ -2301,6 +2301,11 @@ impl PyCalendarResult {
     }
 
     #[getter]
+    fn valid_counts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.valid_counts().iter().copied())
+    }
+
+    #[getter]
     fn states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.native.states().iter().map(|s| s.as_str()))
     }

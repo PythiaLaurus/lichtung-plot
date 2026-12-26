@@ -101,7 +101,7 @@ macro_rules! facet_kinds {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
+            Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $($args)*)
     };
 }

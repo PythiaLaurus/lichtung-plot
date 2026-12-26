@@ -532,9 +532,11 @@ the same source-endpoint-first conversion rule before Y projection.
 
 `Plot::calendar_heatmap(dates, values)` preserves the measurement unit of
 `values` on `CalendarResult::unit()` and across daily `Sum`, `Mean`, `Min`, and
-`Max` aggregations. When `CalendarAggregate::Count` is selected, daily cell
-values represent observation counts and `CalendarResult::unit()` becomes `None`
-rather than inheriting the raw measurement unit.
+`Max` aggregations. `Sum` requires additive units, as for sample bars. A
+color target or equivalency converts each reduced daily value once before
+training the scale, including when several panels share the scale.
+`CalendarAggregate::Count` counts nonmissing measurements and has no
+measurement unit on either the result or the fill scale.
 
 ## Function curve source-quantity evaluation and display units
 

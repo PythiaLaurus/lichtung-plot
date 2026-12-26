@@ -85,11 +85,11 @@ pub use crate::input::dotplot::{DotplotBinning, QuantileDotLayout, StackDirectio
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
-    BoxWhiskers, BoxenWidthMethod, CalendarAggregate, CoefficientInput, DumbbellEndpoints, EcdfStat,
-    EcdfTail, ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
-    KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
-    RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap, ViolinInner,
-    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WeekStart,
-    WidthUnit,
+    BoxWhiskers, BoxenWidthMethod, CalendarAggregate, CoefficientInput, DumbbellEndpoints,
+    EcdfStat, EcdfTail, ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit,
+    HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde,
+    InteractionStyle, KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind,
+    QqLine, QuartileMethod, RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap,
+    ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure,
+    WeekStart, WidthUnit,
 };

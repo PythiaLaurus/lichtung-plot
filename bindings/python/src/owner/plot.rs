@@ -196,7 +196,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     selected!(
         [
             Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
-            Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
+            Interaction, Coefficient, Forest, Dumbbell, Heatmap, CalendarHeatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
         ]
@@ -380,7 +380,7 @@ macro_rules! prepare_capability {
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
+            Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
     (EstimateStatus, $native:expr, $config:ident => $body:expr) => {
@@ -404,7 +404,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, CalendarHeatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline], $config => $body)
     };

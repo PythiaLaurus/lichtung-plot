@@ -144,6 +144,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
     matches!(
         family,
         PreparedFamily::Histogram(_)
+            | PreparedFamily::CalendarHeatmap(_)
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
             | PreparedFamily::Dotplot(_)

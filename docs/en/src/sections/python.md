@@ -457,10 +457,14 @@ row panel anchored to the nearest `week_start` on or before January 1, keeping
 partial-week inactive slots, unobserved days, observed-missing (`None`) days,
 true zero values, and empty intermediate years distinct. Duplicate local dates
 are rejected by default; pass `aggregate="sum" | "mean" | "min" | "max" | "count"`
-to reduce daily duplicates (`"count"` drops any measurement unit). Cells
-(`ElementRole.CELL`), value labels (`ElementRole.DATA_LABEL`), and stepped month
-borders (`ElementRole.PATH`) preserve `(year, date)` identity across `week_start`
-changes; `render_with_results()` and `stat_result()` return `CalendarResult`.
+to reduce readings by local date. A sum requires additive units. Counts have
+no measurement unit. In `CalendarResult`, `valid_counts` gives the number of
+finite readings on each date, and `members(i)` includes missing readings.
+A day with only missing readings has count zero; a day without rows has no
+value. Color conversion follows aggregation. Cells (`ElementRole.CELL`) and
+value labels (`ElementRole.DATA_LABEL`) keep their `(year, date)` keys when
+`week_start` changes. Stepped month borders (`ElementRole.PATH`) follow the
+new cell edges. Read `CalendarResult` via `render_with_results()` or `stat_result()`.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,

@@ -376,10 +376,12 @@ output = profiles.render()
 （`PlotKind.CALENDAR_HEATMAP`）。各年分板以 1 月 1 日之前含当天的最近周首为格原点，
 明确区分非活动补位格、年内未观测日、观测缺测（`None`）、真零值与空年。默认拒绝
 重复本地日期，显式指定 `aggregate="sum" | "mean" | "min" | "max" | "count"`
-在原量域逐日聚合（`count` 不沿用测量单位）。单元格（`ElementRole.CELL`）、数值标签
-（`ElementRole.DATA_LABEL`）与阶梯月界（`ElementRole.PATH`）以 `(year, date)`
-为稳定身份，不随周首切换改变；`render_with_results()` 与 `stat_result()` 返回
-`CalendarResult`。
+按当地日期在原量域逐日聚合。求和要求单位可加，计数没有测量单位。
+`CalendarResult.valid_counts` 记录各日有效读数个数，`members(i)` 包含缺测行。
+当天只有缺测行时计数为零，没有观测行时没有值。色标单位在聚合后换算。
+切换周首时，单元格（`ElementRole.CELL`）与数值标签（`ElementRole.DATA_LABEL`）
+保持 `(year, date)` 原键，阶梯月界（`ElementRole.PATH`）沿新的格边绘制。
+通过 `render_with_results()` 或 `stat_result()` 读取 `CalendarResult`。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

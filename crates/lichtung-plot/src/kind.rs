@@ -287,7 +287,7 @@ capabilities! {
     ];
     Facet, "Plot families supported by generic faceting." => [
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
+        Dumbbell, Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Beeswarm, Waterfall, Drawing,
     ];
 }

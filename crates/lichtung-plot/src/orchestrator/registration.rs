@@ -239,7 +239,7 @@ impl EffectiveScaleOverrides {
             scales::{ColorChannel, ScaleChannel},
         };
         match source.kind() {
-            PlotKind::Heatmap => Some(ScaleChannel::FillColor),
+            PlotKind::Heatmap | PlotKind::CalendarHeatmap => Some(ScaleChannel::FillColor),
             PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
             PlotKind::Scatter | PlotKind::Strip
                 if matches!(
@@ -947,10 +947,7 @@ impl PlotRegistration<'_> {
                 let kind = crate::theme::ContinuousColors::audit_summary_kind(selected, paint)?;
                 let has_guide = if !guide_allowed {
                     false
-                } else if matches!(
-                    registered.source.kind(),
-                    crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
-                ) {
+                } else if registered.source.kind().has_colorbar_track() {
                     if legends.is_some() {
                         has_continuous_legend(channel)
                     } else {
@@ -1504,7 +1501,7 @@ impl<'src> PlotRegistration<'src> {
                     &self.scope.address,
                     // Match the native track used by the source font census.
                     match self.kind() {
-                        crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm => {
+                        kind if kind.has_colorbar_track() => {
                             crate::guides::LegendPosition::OutsideRight
                         }
                         _ => self.source.legend_position_spec(),

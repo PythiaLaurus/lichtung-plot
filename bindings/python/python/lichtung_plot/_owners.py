@@ -7457,7 +7457,7 @@ def heatmap(
     ))
 
 
-class CalendarHeatmap(_Annotations, _ContinuousColor, _FillAlpha, Plot):
+class CalendarHeatmap(_Facet, _Annotations, _ContinuousColor, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 

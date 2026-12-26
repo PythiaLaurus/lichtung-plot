@@ -21,10 +21,10 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CalendarAggregate, CategoryOrder, EcdfStat, EcdfTail,
-        HeatmapLayout, HistogramBins, HistogramStat, LegendComposition, LegendPolicy,
-        LegendPosition, LinePathStyle, PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline,
-        StemHead, TimelineOverlap, ValueSort, WeekStart,
+        AxisScale, BarSpacing, CalendarAggregate, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout,
+        HistogramBins, HistogramStat, LegendComposition, LegendPolicy, LegendPosition,
+        LinePathStyle, PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead,
+        TimelineOverlap, ValueSort, WeekStart,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -1257,8 +1257,7 @@ impl Blueprint {
         let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
         let calendar_week_start = field(fields, "week_start", Some(WeekStart::default()))?;
         let calendar_month_borders: bool = field(fields, "month_borders", Some(true))?;
-        let calendar_aggregate: Option<CalendarAggregate> =
-            field(fields, "aggregate", Some(None))?;
+        let calendar_aggregate: Option<CalendarAggregate> = field(fields, "aggregate", Some(None))?;
         let calendar_timezone: Option<crate::data::TimeZone> =
             match field::<Option<String>>(fields, "timezone", Some(None))? {
                 None => None,
@@ -1267,7 +1266,9 @@ impl Blueprint {
         let calendar_locale: Option<String> =
             match field::<Option<String>>(fields, "locale", Some(None))? {
                 None => None,
-                Some(raw) => Some(crate::coordinates::time::concise::validate_bcp47_locale(&raw)?),
+                Some(raw) => Some(crate::coordinates::time::concise::validate_bcp47_locale(
+                    &raw,
+                )?),
             };
         let calendar_show_values: bool = field(fields, "show_values", Some(false))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;

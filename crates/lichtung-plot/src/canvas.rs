@@ -5677,7 +5677,7 @@ impl Canvas {
 
     fn contributes_continuous_guide(source: &crate::builder::PlotDescription) -> bool {
         source.payload.primary_present
-            && matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+            && source.kind().has_colorbar_track()
             && source.color_dimension_key().is_some()
             && source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
     }
@@ -9170,10 +9170,7 @@ impl Canvas {
             let fill_content_height = content_sizing
                 && row_flexible
                 && self.legend_policy == CanvasLegendPolicy::PerPlot
-                && !matches!(
-                    kind,
-                    PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
-                );
+                && !(kind.has_colorbar_track() || kind == PlotKind::Matrix);
             let factory = root.plot_assignment_factory(&measurement, &registered.scope.id)?;
             let mut allocation = probe_allocation(dimensions, local.body, round, owner);
             let space = self
@@ -11145,7 +11142,7 @@ fn actual_tick_span(
     let plot = registered.source;
     let discrete_guide = if use_kind
         == crate::decorations::legend::discrete::scoped::GuideUse::Local
-        && !matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+        && !plot.kind().has_colorbar_track()
     {
         registered.local_guide_slot()?
     } else {

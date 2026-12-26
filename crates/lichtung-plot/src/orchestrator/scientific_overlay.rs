@@ -1313,10 +1313,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !sci.from_read_element
             && !matches!(
                 panel.source.kind(),
-                PlotKind::Drawing
-                    | PlotKind::Table
-                    | PlotKind::Heatmap
-                    | PlotKind::CalendarHeatmap
+                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap | PlotKind::CalendarHeatmap
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();

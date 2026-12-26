@@ -437,7 +437,7 @@ impl PlotDescription {
                 registered, intrinsic, operation, theme,
             )?),
             PlotKind::CalendarHeatmap => Some(
-                crate::plots::calendar_heatmap::intrinsic_body_minimum(registered, theme),
+                crate::plots::calendar_heatmap::intrinsic_body_minimum(registered, theme)?,
             ),
             PlotKind::Beeswarm => Some(crate::plots::beeswarm::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,

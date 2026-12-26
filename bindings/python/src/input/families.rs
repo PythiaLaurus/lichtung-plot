@@ -1080,9 +1080,7 @@ pub(crate) fn timeline(
     inputs.finish(config, roots)
 }
 
-pub(crate) fn parse_calendar_timezone(
-    value: &Bound<'_, PyAny>,
-) -> PyResult<core::data::TimeZone> {
+pub(crate) fn parse_calendar_timezone(value: &Bound<'_, PyAny>) -> PyResult<core::data::TimeZone> {
     if let Ok(tz) = value.cast::<crate::values::data::PyTimeZone>() {
         return Ok(tz.get().native.clone());
     }

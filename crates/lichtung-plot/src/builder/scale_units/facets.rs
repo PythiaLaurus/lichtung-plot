@@ -354,6 +354,9 @@ impl PlotDescription {
                     payload
                         .continuous_color_scale
                         .clone_from(&original.payload.continuous_color_scale);
+                    payload
+                        .calendar_color_map
+                        .clone_from(&original.payload.calendar_color_map);
                     match (original.input_ref(), Arc::make_mut(&mut payload.input)) {
                         (
                             super::PlotInput::Heatmap { fill: source, .. },

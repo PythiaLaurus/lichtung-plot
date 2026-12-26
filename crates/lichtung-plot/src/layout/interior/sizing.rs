@@ -67,10 +67,7 @@ pub(crate) fn guided_preference(
     plot: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
 ) -> Result<Option<GuidedPreference>, Error> {
-    let native = matches!(
-        plot.kind(),
-        PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Beeswarm
-    );
+    let native = plot.kind().has_colorbar_track();
     let position = if native {
         crate::guides::LegendPosition::OutsideRight
     } else {
@@ -138,13 +135,7 @@ pub(crate) fn guided_body_height(
             + gap);
     }
     let available = width - hard.0 - gap;
-    if available <= 0.0
-        || (available < natural.0
-            && !matches!(
-                plot.kind(),
-                PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Beeswarm
-            ))
-    {
+    if available <= 0.0 || (available < natural.0 && !plot.kind().has_colorbar_track()) {
         // This proposal does not select an Auto edge. The existing containing
         // frame trials report the selected width-dependent content height.
         return Ok(plot
@@ -255,9 +246,7 @@ pub(crate) fn body_preference(
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::CalendarHeatmap) => {
-            let (min_w, min_h) =
-                crate::plots::calendar_heatmap::intrinsic_body_minimum(registered, theme);
-            Ok((min_w.max(620.0), min_h.max(150.0)))
+            Ok((hard.0.max(620.0), hard.1.max(150.0)))
         }
         InteriorRoute::SpecializedGrid(
             SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall | SpecializedGrid::Drawing,

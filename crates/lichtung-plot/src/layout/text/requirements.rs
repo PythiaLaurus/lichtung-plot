@@ -1020,7 +1020,7 @@ impl PreparedTextRequirement {
         ) == crate::decorations::legend::discrete::scoped::GuideUse::Local
         {
             if let Some(plots) = plots {
-                if plot.has_facets() && matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                if plot.has_facets() && kind.has_colorbar_track() {
                     for (index, panel) in plots.iter().enumerate() {
                         if let Some(guide) = &panel.guide.descriptor {
                             let index = u32::try_from(index).map_err(|_| {
@@ -1054,7 +1054,7 @@ impl PreparedTextRequirement {
                     };
                     let role = if kind == PlotKind::Matrix {
                         AddressRole::InsideGuide
-                    } else if matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                    } else if kind.has_colorbar_track() {
                         AddressRole::OutsideGuideRight
                     } else {
                         crate::decorations::legend::address_role(plot.legend_position_spec())
@@ -1370,6 +1370,33 @@ fn push_deferred_plot_requirements(
                     &theme.typography.annotations.waterfall_total,
                     prepared_stage.as_deref_mut(),
                 )?;
+            }
+        }
+    } else if kind == PlotKind::CalendarHeatmap {
+        for panel in plots.unwrap_or_default() {
+            let crate::orchestrator::registration::PreparedFamily::CalendarHeatmap(calendar) =
+                &panel.family
+            else {
+                continue;
+            };
+            let [tick, year, value] = crate::plots::calendar_heatmap::label_styles(
+                &panel.appearance.typography.axes.tick_label,
+            )?;
+            for (text, appearance) in calendar.text_sources(&tick, &year, &value) {
+                crate::operation::check()?;
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::Annotation,
+                    body_index,
+                    text,
+                    &[],
+                    appearance,
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("calendar text index overflowed".into()))?;
             }
         }
     } else if kind == PlotKind::Heatmap {

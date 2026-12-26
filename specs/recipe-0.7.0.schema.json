@@ -71615,7 +71615,6 @@
                         "table",
                         "marginal",
                         "matrix",
-                        "panel_themes",
                         "raincloud_hue_label",
                         "hue",
                         "series",
@@ -71736,7 +71735,6 @@
                         "significance_mark_style",
                         "interaction_styles",
                         "guides",
-                        "facet",
                         "histogram_composite",
                         "histogram_kde_overlay",
                         "histogram_element",
@@ -71844,16 +71842,6 @@
                     {
                       "not": {
                         "anyOf": [
-                          {
-                            "required": [
-                              "facet_row"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "facet_column"
-                            ]
-                          },
                           {
                             "required": [
                               "value"
@@ -108745,7 +108733,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "panel_themes",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -108825,16 +108812,6 @@
                     {
                       "not": {
                         "anyOf": [
-                          {
-                            "required": [
-                              "facet_row"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "facet_column"
-                            ]
-                          },
                           {
                             "required": [
                               "value"
@@ -117259,7 +117236,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "panel_themes",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -117339,16 +117315,6 @@
                     {
                       "not": {
                         "anyOf": [
-                          {
-                            "required": [
-                              "facet_row"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "facet_column"
-                            ]
-                          },
                           {
                             "required": [
                               "value"

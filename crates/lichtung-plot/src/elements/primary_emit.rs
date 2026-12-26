@@ -400,7 +400,7 @@ impl PrimaryMarkTag {
         row_id: Option<usize>,
         member_rows: Option<Arc<SourceRows>>,
         source_members: Option<Arc<crate::data::SourceMembers>>,
-        data_pos: DataPosition,
+        data_pos: Option<DataPosition>,
     ) -> Self {
         Self {
             role,
@@ -416,7 +416,7 @@ impl PrimaryMarkTag {
             point_domain: None,
             group_key: None,
             member_key: Some(member_key),
-            data_pos: Some(data_pos),
+            data_pos,
             panel_override: None,
             auxiliary_layer: None,
             is_chrome: false,

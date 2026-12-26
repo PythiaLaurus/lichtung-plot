@@ -87,8 +87,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Source measurement of the actual numeric scale, without training it.
     pub fn get_scale_unit(&self, scale: impl Into<ScaleRef>) -> Result<Option<&Unit>> {
-        let (_, values) = self.description.scale_input(&scale.into())?;
-        Ok(values.get_unit())
+        self.description.scale_measurement(&scale.into())
     }
 
     /// Authored display policy. Automatic selection remains unresolved here.
@@ -247,7 +246,7 @@ impl PlotDescription {
     ) -> Result<Option<Unit>> {
         let policy = self.inherited_scale_policy(key);
 
-        let Some(source) = values.get_unit() else {
+        let Some(source) = self.scale_column_unit(key, values) else {
             if policy.is_some() {
                 return Err(Error::Data(
                     format!("{} has no source unit", values.name()).into(),
@@ -318,7 +317,7 @@ impl PlotDescription {
         policy: &UnitTarget,
         preselected: TrainingSlots<'_>,
     ) -> Result<Option<(f64, f64)>> {
-        let source = values.get_unit().expect("measured scale");
+        let source = self.scale_column_unit(key, values).expect("measured scale");
         if policy.target_domain() == Some(crate::units::UnitTargetDomain::Visible) {
             if let Some((domain, unit)) = self.physical_domain(key) {
                 return converted_domain(
@@ -374,7 +373,12 @@ impl PlotDescription {
             domain.1 = domain.1.max(v);
             Ok(())
         };
-        if let Some(slots) = selected {
+        if self.calendar_fill(key) {
+            let days = crate::plots::calendar_heatmap::color_samples(self, selected)?;
+            for (i, value) in days.iter().enumerate() {
+                observe(i, value, &mut domain)?;
+            }
+        } else if let Some(slots) = selected {
             for &i in slots {
                 let value = values.get(i).flatten();
                 observe(i, value, &mut domain)?;
@@ -395,11 +399,35 @@ impl PlotDescription {
     }
 
     pub(super) fn color_channel(&self) -> Channel {
-        if self.kind() == PlotKind::Heatmap {
-            Channel::FillColor
-        } else {
-            Channel::PointColor
+        self.kind().primary_color_channel()
+    }
+
+    fn calendar_fill(&self, key: &ScaleRef) -> bool {
+        self.kind() == PlotKind::CalendarHeatmap
+            && key.slot() == LayerSlot::Primary
+            && key.channel() == Channel::FillColor
+    }
+
+    // A count is independent of the measured column whose presence it counts.
+    fn scale_column_unit<'a>(
+        &'a self,
+        key: &ScaleRef,
+        values: &'a NumericValues,
+    ) -> Option<&'a Unit> {
+        if self.calendar_fill(key) {
+            if self.calendar_aggregate_spec() == Some(crate::spec::CalendarAggregate::Count) {
+                return None;
+            }
+            if let Some(map) = &self.payload.calendar_color_map {
+                return Some(map.target());
+            }
         }
+        values.get_unit()
+    }
+
+    pub(crate) fn scale_measurement(&self, reference: &ScaleRef) -> Result<Option<&Unit>> {
+        let (key, values) = self.scale_input(reference)?;
+        Ok(self.scale_column_unit(&key, values))
     }
 
     // Declaration-only lookup. In particular, never evaluate a user normalization
@@ -514,7 +542,7 @@ impl PlotDescription {
         }
         if let Some(policy) = &target {
             self.facet_scale_slots(&key, values.len())?;
-            let source = values.get_unit().ok_or_else(|| {
+            let source = self.scale_column_unit(&key, values).ok_or_else(|| {
                 Error::Data(
                     format!(
                         "{} ({}) has no source unit",
@@ -568,7 +596,7 @@ impl PlotDescription {
         let reference = self
             .scale_policy(&key)
             .and_then(UnitTarget::fixed_unit)
-            .or_else(|| values.get_unit())
+            .or_else(|| self.scale_column_unit(&key, values))
             .cloned()?;
         let relation = self.scale_relation(&key);
         Some((reference, relation))
@@ -704,9 +732,7 @@ impl PlotDescription {
         self.visit_references(|key, reference| {
             if self.scale_policy(&key).is_none()
                 && self
-                    .scale_input(&key)?
-                    .1
-                    .get_unit()
+                    .scale_measurement(&key)?
                     .is_none_or(|u| !u.same_representation(reference))
             {
                 prepare(&key)?;
@@ -797,7 +823,32 @@ impl PlotDescription {
         Ok(())
     }
 
+    fn convert_calendar_fill(&mut self, key: &ScaleRef, unit: &Unit) -> Result<()> {
+        let relation = self.inherited_relation(key);
+        let source = self
+            .scale_measurement(key)?
+            .cloned()
+            .ok_or_else(|| Error::Data("calendar fill has no measurement unit".into()))?;
+        // Always apply the mapping to the original daily statistic. A scale group
+        // may have already converted the presentation of this measured copy.
+        let original = self
+            .scale_input(key)?
+            .1
+            .get_unit()
+            .ok_or_else(|| Error::Data("calendar fill has no source unit".into()))?;
+        let map = original.converter_in(unit, relation)?;
+        let payload = self.payload_mut();
+        if let Some(scale) = &mut payload.continuous_color_scale {
+            scale.convert_physical(&source, unit, relation)?;
+        }
+        payload.calendar_color_map = Some(map);
+        Ok(())
+    }
+
     fn convert_scale(&mut self, key: &ScaleRef, unit: &Unit) -> Result<()> {
+        if self.calendar_fill(key) {
+            return self.convert_calendar_fill(key, unit);
+        }
         let relation = self.inherited_relation(key);
         let inherited =
             if matches!(key.slot(), LayerSlot::Added(_)) && key.channel() == Channel::PointColor {

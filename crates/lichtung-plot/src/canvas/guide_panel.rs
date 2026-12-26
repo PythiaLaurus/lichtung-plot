@@ -60,11 +60,7 @@ struct SourceIndex<'src> {
 }
 
 fn individual_guides(plot: &crate::builder::PlotDescription) -> bool {
-    plot.has_facets()
-        && matches!(
-            plot.kind(),
-            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
-        )
+    plot.has_facets() && plot.kind().has_colorbar_track()
 }
 
 impl SourceIndex<'_> {

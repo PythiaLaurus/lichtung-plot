@@ -405,6 +405,29 @@ pub(crate) fn prepare_category_pair(
     }))
 }
 
+fn calendar_axes(
+    panel: &PlotRegistrationBuild<'_>,
+    marks: &crate::plots::calendar_heatmap::PreparedCalendarHeatmap,
+) -> Result<PreparedAxesOwner, Error> {
+    let max_weeks = marks
+        .result()
+        .year_bounds()
+        .iter()
+        .map(crate::plots::CalendarYearBounds::weeks)
+        .max()
+        .unwrap_or(53);
+    let num_years = marks.result().years().len().max(1);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
+    )]
+    let ranges = [
+        Some((0.0, f64::from(max_weeks))),
+        Some((0.0, (num_years as f64) * 7.0)),
+    ];
+    prepare_pair_axes(panel, ranges, [None, None])
+}
+
 fn continuous_selection(
     panel: &PlotRegistrationBuild<'_>,
 ) -> Result<crate::theme::ContinuousColorScale, Error> {
@@ -586,23 +609,7 @@ pub(crate) fn prepare_plot_registration(
                 numeric,
                 panel.policy.continuous_materialization,
             )?;
-            let max_weeks = marks
-                .result()
-                .year_bounds()
-                .iter()
-                .map(crate::plots::CalendarYearBounds::weeks)
-                .max()
-                .unwrap_or(53);
-            let num_years = marks.result().years().len().max(1);
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
-            )]
-            let ranges = [
-                Some((0.0, f64::from(max_weeks))),
-                Some((0.0, (num_years as f64) * 7.0)),
-            ];
-            panel.axes = Some(prepare_pair_axes(panel, ranges, [None, None])?);
+            panel.axes = Some(calendar_axes(panel, &marks)?);
             Ok(PreparedFamily::CalendarHeatmap(Box::new(marks)))
         }
         PlotKind::Interaction => {
@@ -1047,101 +1054,39 @@ pub(crate) fn prepare_single_plot_axes(
 ) -> Result<(), Error> {
     let source = panel.source;
     let kind = source.kind();
-    if matches!(
-        kind,
-        PlotKind::Histogram
-            | PlotKind::Matrix
-            | PlotKind::Waterfall
-            | PlotKind::Beeswarm
-            | PlotKind::Heatmap
-            | PlotKind::Marginal
-            | PlotKind::Density
-            | PlotKind::Ecdf
-            | PlotKind::Rugplot
-            | PlotKind::Eventplot
-            | PlotKind::Dotplot
-            | PlotKind::Timeline
-            | PlotKind::Stackplot
-            | PlotKind::Area
-            | PlotKind::Ribbon
-            | PlotKind::FillBetween
-            | PlotKind::Stairs
-            | PlotKind::SummaryLine
-            | PlotKind::Qq
-            | PlotKind::Regression
-            | PlotKind::Dumbbell
-            | PlotKind::Stem
-            | PlotKind::Strip
-            | PlotKind::PointInterval
-            | PlotKind::Errorbar
-            | PlotKind::Coefficient
-            | PlotKind::Forest
-            | PlotKind::Bar
-            | PlotKind::HorizontalBar
-            | PlotKind::StackedBar
-            | PlotKind::StackedHorizontalBar
-            | PlotKind::Boxplot
-            | PlotKind::Boxenplot
-            | PlotKind::Violin
-            | PlotKind::Ridgeline
-            | PlotKind::Raincloud
-            | PlotKind::Interaction
-            | PlotKind::Drawing
-    ) {
-        prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
-    }
-    let source_data = panel.data(resources)?;
-    if kind == PlotKind::Scatter {
-        let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
-        panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
-        panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
-    }
-    if matches!(
-        kind,
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
-    ) {
-        let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-            source,
-            source_data,
-            None,
+    match kind {
+        PlotKind::Scatter => {
+            let (marks, ranges) =
+                crate::plots::scatter::PreparedScatter::new(source, panel.data(resources)?)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
+            panel.family = Some(PreparedFamily::Scatter(marks));
+        }
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+            let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
+                source,
+                panel.data(resources)?,
+                None,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
             panel
-                .parent_orders
-                .collectives
-                .as_deref()
-                .map(Vec::as_slice),
-        )?;
-        panel
-            .categorical
-            .as_mut()
-            .expect("prepared color binding")
-            .set_local_keys(hues)?;
-        panel.axes = Some(prepare_pair_axes(
-            panel,
-            ranges.map(Some),
-            [conditions, None],
-        )?);
-        panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                ranges.map(Some),
+                [conditions, None],
+            )?);
+            panel.family = Some(PreparedFamily::Line { kind, marks });
+        }
+        _ => prepare_plot_registration(panel, resources)?,
     }
-    let axes = prepare(
-        source,
-        &panel.scope.id,
-        None,
-        None,
-        Some(ReferenceAxisConfig {
-            scientific_overlays: &panel.scientific_overlays,
-            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
-            ..ReferenceAxisConfig::default()
-        }),
-        None,
-    )?;
-    panel.axes = Some(axes);
-    Ok(())
+    prepare_panel_axes(panel, false, resources)
 }
 
 pub(crate) fn prepare_plot<'src>(
@@ -1694,23 +1639,7 @@ pub(crate) fn prepare_registered(
                             .numeric_binding(source, &panel.row_source, resources)?,
                         panel.policy.continuous_materialization,
                     )?;
-                    let max_weeks = marks
-                        .result()
-                        .year_bounds()
-                        .iter()
-                        .map(crate::plots::CalendarYearBounds::weeks)
-                        .max()
-                        .unwrap_or(53);
-                    let num_years = marks.result().years().len().max(1);
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
-                    )]
-                    let ranges = [
-                        Some((0.0, f64::from(max_weeks))),
-                        Some((0.0, (num_years as f64) * 7.0)),
-                    ];
-                    panel.axes = Some(prepare_pair_axes(panel, ranges, [None, None])?);
+                    panel.axes = Some(calendar_axes(panel, &marks)?);
                     PreparedFamily::CalendarHeatmap(Box::new(marks))
                 }
                 PlotKind::Beeswarm => {
@@ -2533,7 +2462,7 @@ fn prepare(
             categories = [Some(x), Some(y)];
             ranges
         }
-        PlotKind::CalendarHeatmap => [(0.0, 54.0), (0.0, 7.0)],
+        PlotKind::CalendarHeatmap => prepared_axes.as_ref().expect("prepared calendar axes").ranges(),
         PlotKind::Matrix => {
             return Err(Error::Render(
                 "Matrix has no single panel axis owner".into(),

@@ -212,11 +212,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn with_numeric_format(mut self, target: NumericTarget, format: Option<NumericFormat>) -> Self {
         use crate::numeric::target::Target;
         let kind = self.description.kind();
-        let primary_color_ch = if kind == crate::spec::PlotKind::Heatmap {
-            crate::scales::ScaleChannel::FillColor
-        } else {
-            crate::scales::ScaleChannel::PointColor
-        };
+        let primary_color_ch = kind.primary_color_channel();
         if let Target::ColorLabelFor(scale_ref) = target.0 {
             let norm = self.description.normalize_color_scale_ref(&scale_ref);
             let is_root_primary_scalar = norm.panel().steps().is_empty()

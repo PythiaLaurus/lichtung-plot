@@ -1509,6 +1509,20 @@ define_plot_kinds! {
 }
 
 impl PlotKind {
+    /// Families whose native continuous guide has its own outside track.
+    pub(crate) const fn has_colorbar_track(self) -> bool {
+        matches!(self, Self::Heatmap | Self::CalendarHeatmap | Self::Beeswarm)
+    }
+
+    /// Channel used by a scalar primary color guide and its format binding.
+    pub(crate) const fn primary_color_channel(self) -> crate::scales::ScaleChannel {
+        use crate::scales::ScaleChannel;
+        match self {
+            Self::Heatmap | Self::CalendarHeatmap => ScaleChannel::FillColor,
+            _ => ScaleChannel::PointColor,
+        }
+    }
+
     /// The canonical name of the actual plot family.
     pub const fn name(self) -> &'static str {
         match self {

@@ -2496,14 +2496,12 @@ impl PlotDescription {
                         return Some(v.as_ref());
                     }
                 }
-                let primary_ch = if matches!(
-                    self.kind(),
-                    PlotKind::Heatmap | PlotKind::CalendarHeatmap
-                ) {
-                    crate::scales::ScaleChannel::FillColor
-                } else {
-                    crate::scales::ScaleChannel::PointColor
-                };
+                let primary_ch =
+                    if matches!(self.kind(), PlotKind::Heatmap | PlotKind::CalendarHeatmap) {
+                        crate::scales::ScaleChannel::FillColor
+                    } else {
+                        crate::scales::ScaleChannel::PointColor
+                    };
                 if norm.panel().steps().is_empty()
                     && norm.slot() == crate::elements::LayerSlot::Primary
                     && norm.channel() == primary_ch
@@ -3618,6 +3616,11 @@ impl PlotDescription {
             label.validate_content("color guide title")?;
             return label.try_copy();
         }
+        if self.kind() == PlotKind::CalendarHeatmap
+            && self.calendar_aggregate_spec() == Some(crate::spec::CalendarAggregate::Count)
+        {
+            return self.prepare_color_title(policy, Some("Count"), None);
+        }
         let Some(values) = self.color_values() else {
             return omitted_color_title(&self.payload.color_label);
         };
@@ -3630,7 +3633,12 @@ impl PlotDescription {
         {
             source = None;
         }
-        let unit = values.get_unit();
+        let unit = self
+            .payload
+            .calendar_color_map
+            .as_ref()
+            .map(crate::units::Converter::target)
+            .or_else(|| values.get_unit());
         self.prepare_color_title(policy, source, unit)
     }
 
@@ -4211,14 +4219,12 @@ impl PlotDescription {
     ) {
         if panel.steps().is_empty() {
             if let Some(fmt) = &self.payload.color_label_format {
-                let primary_ch = if matches!(
-                    self.kind(),
-                    PlotKind::Heatmap | PlotKind::CalendarHeatmap
-                ) {
-                    crate::scales::ScaleChannel::FillColor
-                } else {
-                    crate::scales::ScaleChannel::PointColor
-                };
+                let primary_ch =
+                    if matches!(self.kind(), PlotKind::Heatmap | PlotKind::CalendarHeatmap) {
+                        crate::scales::ScaleChannel::FillColor
+                    } else {
+                        crate::scales::ScaleChannel::PointColor
+                    };
                 out.insert(
                     (crate::elements::LayerSlot::Primary, primary_ch, None),
                     Arc::clone(fmt),

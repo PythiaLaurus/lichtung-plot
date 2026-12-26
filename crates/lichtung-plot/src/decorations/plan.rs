@@ -659,10 +659,7 @@ pub(crate) fn plan_plot(
 
     // Native tracks place their own descriptor. Transporting it does not
     // create a second, outer guide on a Canvas mount.
-    let discrete_guide = if matches!(
-        kind,
-        PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
-    ) {
+    let discrete_guide = if kind.has_colorbar_track() || kind == PlotKind::Matrix {
         None
     } else {
         discrete_guide
@@ -685,7 +682,7 @@ pub(crate) fn plan_plot(
             == LegendPolicy::Hidden
         || (position != LegendPosition::Auto && !is_outside(position));
     if entry.content_height
-        && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm)
+        && !kind.has_colorbar_track()
         && (!entry.fill_content_height || bypass_outside_guide)
     {
         let (frame, preferred) = content_frame(factory, &entry, &request, round, address, None)?;

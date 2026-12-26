@@ -4161,12 +4161,25 @@ rather than UTC day truncation; `.timezone(...)` on `DateValues` is rejected.
 - **Duplicate Aggregation & Units.** Duplicate local civil dates are rejected by
   default with the conflicting date and source rows. Explicit
   `.aggregate(CalendarAggregate::{Sum, Mean, Min, Max, Count})` reduces
-  duplicates per local date in raw units; `Count` drops any measurement unit.
+  duplicates independently per local date and facet in raw units. `valid_counts`
+  records the number of finite readings per day before reduction, including
+  true zeros. Missing readings retain their row identities. `Count` drops the
+  measurement unit: a day with only missing readings has count zero, while a
+  date with no rows has no value or members. `Sum` requires additive units.
+  Apply display-unit conversion to the daily value for color training and
+  drawing, retaining the original quantity on `CalendarResult` and picks.
 - **Month Borders, Localization, Color Scale & Element Identity.** Stepped
   month-boundary polylines (`ElementRole::Path`, enabled by default via
   `.month_borders(true)`) follow actual cell edges between adjacent months.
   Month and weekday labels are formatted via bundled ICU4X data for the authored
-  BCP 47 `.locale(...)`. All spanned years share one global continuous color
+  BCP 47 `.locale(...)`. Measure the actual year, month and weekday strings
+  in the selected typeface. On narrow panels reduce the frequency of month
+  and weekday labels at a regular interval. Keep day cells square. Explicit
+  `.show_values(true)` formats the display quantities together using the
+  automatic decimal policy. Reserve enough space for the measured labels;
+  fail layout if the requested size would put text on a neighboring date.
+  Calendar labels and borders use the panel typography, and day outlines
+  follow the cell theme. All spanned years share one global continuous color
   scale and right-hand colorbar guide. Each active cell (`ElementRole::Cell`)
   and optional value label (`ElementRole::DataLabel`) is keyed by
   `MemberKey::cell(year, RawKey::Date(date))` (invariant under `week_start`

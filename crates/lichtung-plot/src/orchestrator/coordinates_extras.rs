@@ -182,10 +182,7 @@ fn push_plot_channel_blocks<'a>(
             blocks.push((h, plot.color_label_spec().provided()));
         }
     } else if native_overlay
-        && matches!(
-            plot.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
+        && plot.kind().has_colorbar_track()
         && plot.color_dimension_key().is_some()
     {
         blocks.push((
@@ -468,12 +465,7 @@ fn push_plot_source_guide_census(
             }
             ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
         }
-    } else if include_native_color
-        && matches!(
-            desc.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    } else if include_native_color && desc.kind().has_colorbar_track() {
         if let Some(col) = desc.color_col() {
             if let Some(crate::data::DataColumn::Numeric(_)) = desc.data_column(col) {
                 let title = desc.prepare_color_label(None)?;
@@ -481,11 +473,7 @@ fn push_plot_source_guide_census(
                     ChannelText::Title(&title, slot, Kind::Color, None),
                     GUIDE_NUMERIC_ALPHABET,
                 )?;
-                let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = desc.kind().primary_color_channel();
                 push_guide_format_census(
                     push,
                     host.effective_color_format_for(&root, slot, concrete, None)
@@ -3795,19 +3783,10 @@ fn emit_channel_guides(
         GuideColumnCursor::new(origin_x, y0, y1, root_box, snap.texts.len(), theme)?;
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
-    if host.payload.primary_present
-        && matches!(
-            host.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    if host.payload.primary_present && host.kind().has_colorbar_track() {
         if let Some(col) = host.color_col() {
             if let Some(crate::data::DataColumn::Numeric(nv)) = host.data_column(col) {
-                let concrete = if host.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = host.kind().primary_color_channel();
                 if let Some(gid) = host_registered.scope.scales.full_group(
                     crate::elements::LayerSlot::Primary,
                     concrete,
@@ -4068,19 +4047,10 @@ fn emit_plot_source_channel_guides(
                 snap,
             )?;
         }
-    } else if include_native_color
-        && matches!(
-            source.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    } else if include_native_color && source.kind().has_colorbar_track() {
         if let Some(col) = source.color_col() {
             if let Some(crate::data::DataColumn::Numeric(values)) = source.data_column(col) {
-                let concrete = if source.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = source.kind().primary_color_channel();
                 let selection =
                     scales.continuous_selection(source, theme.color_scales(), concrete)?;
                 let domain = resolve_numeric_color_domain(

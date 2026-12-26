@@ -1898,6 +1898,8 @@ pub(crate) struct SharedPayload {
     pub(super) calendar_timezone: Option<crate::data::TimeZone>,
     pub(super) calendar_locale: Option<String>,
     pub(crate) calendar_show_values: bool,
+    /// Mounted only on a measured copy. Day statistics keep their original unit.
+    pub(crate) calendar_color_map: Option<crate::units::Converter>,
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
@@ -2147,6 +2149,7 @@ impl PlotDescription {
         dst.calendar_timezone.clone_from(&src.calendar_timezone);
         dst.calendar_locale.clone_from(&src.calendar_locale);
         dst.calendar_show_values = src.calendar_show_values;
+        dst.calendar_color_map.clone_from(&src.calendar_color_map);
         dst.cell_value_format.clone_from(&src.cell_value_format);
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
@@ -2412,6 +2415,7 @@ impl PlotDescription {
                 calendar_timezone: None,
                 calendar_locale: None,
                 calendar_show_values: false,
+                calendar_color_map: None,
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
