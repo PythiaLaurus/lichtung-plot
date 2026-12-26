@@ -4609,7 +4609,7 @@ class Trajectory(
 
 class LinePath(
     _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
-    _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
+    _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
@@ -4624,6 +4624,30 @@ class LinePath(
 
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
+
+    def normal_band(
+        self,
+        error: _NumericInput,
+        metric: _native.NormalMetric | Literal["isotropic"] | tuple[float, float] | None = None,
+        normals: object | None = None,
+    ) -> LinePath:
+        self._owner.normal_band(error, metric, normals)
+        return self
+
+    def normals(self, normals: object) -> LinePath:
+        self._owner.normals(normals)
+        return self
+
+    def clear_normal_band(self) -> LinePath:
+        self._owner.clear_normal_band()
+        return self
+
+    def clear_normals(self) -> LinePath:
+        self._owner.clear_normals()
+        return self
+
+    def get_normal_metric(self) -> _native.NormalMetric | None:
+        return self._owner.get_normal_metric()
 
     def sampling(self, sampling: CurveSampling) -> LinePath:
         self._owner.curve_sampling(sampling)

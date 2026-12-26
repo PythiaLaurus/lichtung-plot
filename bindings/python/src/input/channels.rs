@@ -1083,6 +1083,230 @@ pub(crate) fn line_width(
     Ok(families::finish(config, staged, aliases))
 }
 
+fn combine_normal_column_source(
+    col_x: &core::NumericValues,
+    col_y: &core::NumericValues,
+    rows: usize,
+) -> Option<core::data::DataSourceInfo> {
+    let src_x = col_x.get_source();
+    let src_y = col_y.get_source();
+    if src_x.reference() != src_y.reference() {
+        return None;
+    }
+    if let (
+        Some(core::data::BindingSelector::Key(kx)),
+        Some(core::data::BindingSelector::Key(ky)),
+    ) = (src_x.selector(), src_y.selector())
+    {
+        let indices = match (src_x.selected_indices(), src_y.selected_indices()) {
+            (Some([ix]), Some([iy])) => vec![*ix, *iy],
+            _ => vec![0, 1],
+        };
+        return Some(core::data::DataSourceInfo::selected(
+            src_x.reference().clone(),
+            core::data::BindingSelector::Keys(vec![kx.clone(), ky.clone()]),
+            Some(vec![kx.clone(), ky.clone()]),
+            indices,
+            src_x.source_shape().to_vec(),
+            vec![rows, 2],
+        ));
+    }
+    if let (
+        Some(core::data::BindingSelector::Index(ix)),
+        Some(core::data::BindingSelector::Index(iy)),
+    ) = (src_x.selector(), src_y.selector())
+    {
+        let indices = match (src_x.selected_indices(), src_y.selected_indices()) {
+            (Some([ux]), Some([uy])) => vec![*ux, *uy],
+            _ => vec![0, 1],
+        };
+        let keys = match (src_x.selected_keys(), src_y.selected_keys()) {
+            (Some([kx]), Some([ky])) => Some(vec![kx.clone(), ky.clone()]),
+            _ => None,
+        };
+        return Some(core::data::DataSourceInfo::selected(
+            src_x.reference().clone(),
+            core::data::BindingSelector::Indices(vec![*ix, *iy]),
+            keys,
+            indices,
+            src_x.source_shape().to_vec(),
+            vec![rows, 2],
+        ));
+    }
+    None
+}
+
+fn prepare_normals_array(
+    py: Python<'_>,
+    staged: &mut InputRoots,
+    value: &Bound<'_, PyAny>,
+    copies: usize,
+    row_scoped: bool,
+    polars: bool,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::NdArray<f64, 2>> {
+    if let Ok(array) = value.extract::<PyRef<'_, crate::values::data::PyNdArray>>() {
+        return match &array.native {
+            core::data::ArrayValues::F64D2(values) => Ok(values.clone()),
+            _ => Err(PyTypeError::new_err(
+                "normals requires a rank-two numeric NdArray of shape [n, 2]",
+            )),
+        };
+    }
+    let is_ndarray = super::instance(value, "numpy", "ndarray")?;
+    if !is_ndarray && super::native_sequence(value) {
+        let entries = super::entries(value, "normals")?;
+        let looks_like_2d = entries.first().is_some_and(|entry| {
+            super::native_sequence(entry)
+                || super::instance(entry, "numpy", "ndarray").unwrap_or(false)
+        });
+        if !looks_like_2d {
+            if entries.len() != 2 {
+                return Err(crate::native_error(core::Error::Data(
+                    format!(
+                        "line path normals: expected 2 column selectors [nx, ny], got {}",
+                        entries.len()
+                    )
+                    .into(),
+                )));
+            }
+            let cols = prepare_numeric_batch(
+                py,
+                staged,
+                &[(&entries[0], "nx"), (&entries[1], "ny")],
+                "normals",
+                copies,
+                row_scoped,
+                polars,
+                aliases,
+            )?;
+            let [col_x, col_y]: [core::NumericValues; 2] =
+                cols.try_into().expect("two normal vector columns");
+            if col_x.len() != col_y.len() {
+                return Err(crate::native_error(core::Error::Data(
+                    format!(
+                        "line path normals: column lengths {} and {} do not match",
+                        col_x.len(),
+                        col_y.len()
+                    )
+                    .into(),
+                )));
+            }
+            let rows = col_x.len();
+            let mut flat = Vec::with_capacity(rows.saturating_mul(2));
+            for row in 0..rows {
+                flat.push(col_x.get(row).flatten());
+                flat.push(col_y.get(row).flatten());
+            }
+            let mut array =
+                core::data::NdArray::nullable([rows, 2], flat).map_err(crate::native_error)?;
+            if let Some(info) = combine_normal_column_source(&col_x, &col_y, rows) {
+                array = array.with_source(info);
+            }
+            return Ok(array);
+        }
+    }
+    let mut direct = binding::Direct::new(
+        value,
+        super::array::Role::Numeric,
+        "normals",
+        staged,
+        aliases,
+    )?;
+    if direct.rank != 2 {
+        return Err(PyTypeError::new_err(
+            "normals requires a two-dimensional [n, 2] numeric array or two column selectors",
+        ));
+    }
+    direct.bind_name(py, staged, aliases)?;
+    let matrix = direct.numeric()?;
+    let shape = [matrix.nrows(), matrix.ncols()];
+    let values = matrix.iter().copied().collect::<Vec<_>>();
+    core::data::NdArray::nullable(shape, values).map_err(crate::native_error)
+}
+
+pub(crate) fn normal_band(
+    config: &Config<kind::LinePath>,
+    roots: &InputRoots,
+    error: &Bound<'_, PyAny>,
+    metric: core::plots::NormalMetric,
+    normals_arg: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    let py = error.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let err = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(error, "normal_error")],
+        "normal_band",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single normal_error input");
+    let resolved_normals = normals_arg
+        .filter(|value| !value.is_none())
+        .map(|value| {
+            prepare_normals_array(
+                py,
+                &mut staged,
+                value,
+                copies,
+                row_scoped,
+                polars,
+                &mut aliases,
+            )
+        })
+        .transpose()?;
+    let mut native = config.native.clone().normal_band(err, metric);
+    if let Some(arr) = resolved_normals {
+        native = native.normals(arr).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: config.origin.clone(),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+pub(crate) fn normals(
+    config: &Config<kind::LinePath>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    let py = value.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let arr = prepare_normals_array(
+        py,
+        &mut staged,
+        value,
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?;
+    let native = config
+        .native
+        .clone()
+        .normals(arr)
+        .map_err(crate::native_error)?;
+    let config = Config {
+        native,
+        origin: config.origin.clone(),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
 /// Shared single-snapshot table binder for authored `Layer(data=...)` when given
 /// a real 2D NumPy, pandas, or eager Polars table.
 pub(crate) struct LayerBinder<'py> {

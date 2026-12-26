@@ -6805,6 +6805,66 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (error, metric = None, normals = None))]
+    fn normal_band(
+        slf: &Bound<'_, Self>,
+        error: &Bound<'_, PyAny>,
+        metric: Option<&Bound<'_, PyAny>>,
+        normals: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let metric = values::normal_metric::extract(metric)?;
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::LinePath(config) => {
+                input::normal_band(config, roots, error, metric, normals)
+                    .map(|prepared| PreparedPlot::new(prepared, NativePlot::LinePath))
+            }
+            _ => Err(PyTypeError::new_err(
+                "normal_band is only supported on LinePath",
+            )),
+        })
+    }
+
+    fn normals(slf: &Bound<'_, Self>, normals: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::LinePath(config) => input::normals(config, roots, normals)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::LinePath)),
+            _ => Err(PyTypeError::new_err(
+                "normals is only supported on LinePath",
+            )),
+        })
+    }
+
+    fn clear_normal_band(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::LinePath(config) => {
+                Ok(NativePlot::LinePath(config.map_native(core::Plot::clear_normal_band)))
+            }
+            _ => Err(PyTypeError::new_err(
+                "clear_normal_band is only supported on LinePath",
+            )),
+        })
+    }
+
+    fn clear_normals(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::LinePath(config) => {
+                Ok(NativePlot::LinePath(config.map_native(core::Plot::clear_normals)))
+            }
+            _ => Err(PyTypeError::new_err(
+                "clear_normals is only supported on LinePath",
+            )),
+        })
+    }
+
+    fn get_normal_metric(&self) -> PyResult<Option<values::normal_metric::PyNormalMetric>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let metric = match native.as_ref() {
+            NativePlot::LinePath(config) => config.native.get_normal_metric(),
+            _ => None,
+        };
+        Ok(metric.map(|native| values::normal_metric::PyNormalMetric { native }))
+    }
+
     fn get_band_levels(&self) -> PyResult<Option<crate::values::data::access::PyIntervalBands>> {
         let native = native_snapshot(self.native.as_ref())?;
         let bands = match native.as_ref() {
