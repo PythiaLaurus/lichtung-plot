@@ -101,6 +101,8 @@ class AddressRole(_Enum):
     CATEGORICAL_BODY_MARK = "categorical_body_mark"
     CATEGORICAL_INTERVAL = "categorical_interval"
     CATEGORICAL_VALUE_LABEL = "categorical_value_label"
+    INDICATOR_NUMBER = "indicator_number"
+    INDICATOR_DELTA = "indicator_delta"
     WATERFALL_BAR = "waterfall_bar"
     WATERFALL_CONNECTOR = "waterfall_connector"
     WATERFALL_BASE_LABEL = "waterfall_base_label"

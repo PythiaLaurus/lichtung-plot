@@ -179,6 +179,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Marginal => "marginal",
         core::plots::PlotKind::Matrix => "matrix",
         core::plots::PlotKind::Beeswarm => "beeswarm",
+        core::plots::PlotKind::Indicator => "indicator",
         core::plots::PlotKind::Waterfall => "waterfall",
         core::plots::PlotKind::Drawing => "drawing",
         core::plots::PlotKind::Table => "table",
@@ -290,6 +291,8 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
             owned.kind = "estimate_row";
             owned.category = Some((*category).to_owned());
         }
+        core::formatting::NumericIdentity::IndicatorNumber => owned.kind = "indicator_number",
+        core::formatting::NumericIdentity::IndicatorDelta => owned.kind = "indicator_delta",
         core::formatting::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
         core::formatting::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
         core::formatting::NumericIdentity::Probe { index } => {
@@ -352,6 +355,8 @@ pub(super) fn read_set(
             core::formatting::NumericRole::HeatmapValues => "heatmap_values",
             core::formatting::NumericRole::TableValues => "table_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
+            core::formatting::NumericRole::IndicatorNumber => "indicator_number",
+            core::formatting::NumericRole::IndicatorDelta => "indicator_delta",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
             core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",

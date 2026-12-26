@@ -25,6 +25,7 @@ from ._native import (
     ProfileQuantiles,
     HistogramBinsData,
     HistogramResult,
+    IndicatorResult,
     DotplotResult,
     QuantileDotResult,
     DensityResult,
@@ -88,6 +89,7 @@ from ._owners import (
     Timeline,
     Trajectory,
     Violin,
+    Indicator,
     Waterfall,
 )
 
@@ -161,6 +163,7 @@ class PlotKind(_Enum):
     MARGINAL = "marginal"
     MATRIX = "matrix"
     BEESWARM = "beeswarm"
+    INDICATOR = "indicator"
     WATERFALL = "waterfall"
     DRAWING = "drawing"
     TABLE = "table"
@@ -258,5 +261,7 @@ __all__ = [
     "Timeline",
     "Trajectory",
     "Violin",
+    "Indicator",
+    "IndicatorResult",
     "Waterfall",
 ]

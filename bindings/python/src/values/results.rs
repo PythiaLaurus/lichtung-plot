@@ -107,6 +107,167 @@ record!(
     HistogramResult
 );
 record!(
+    PyIndicatorResult,
+    "IndicatorResult",
+    "lichtung_plot.plots",
+    lichtung_plot::IndicatorResult
+);
+
+fn indicator_reduction(
+    py: Python<'_>,
+    reduction: Option<&lichtung_plot::IndicatorReduction>,
+) -> PyResult<Py<PyAny>> {
+    use lichtung_plot::{stats::Summary, IndicatorReduction as R};
+    let name = match reduction {
+        None => return Ok(py.None()),
+        Some(R::LastValid) => "last_valid",
+        Some(R::Summary(Summary::Sum)) => "sum",
+        Some(R::Summary(Summary::Mean)) => "mean",
+        Some(R::Summary(Summary::Median)) => "median",
+        Some(R::Summary(Summary::Function(_))) => "function",
+        Some(R::Summary(Summary::Quantile(q))) => {
+            return Ok(pyo3::types::PyFloat::new(py, *q).into_any().unbind())
+        }
+    };
+    Ok(pyo3::types::PyString::new(py, name).into_any().unbind())
+}
+
+#[pymethods]
+impl PyIndicatorResult {
+    #[getter]
+    fn value(&self) -> Option<f64> {
+        self.native.value()
+    }
+    #[getter]
+    fn exact_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_value()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn value_unit(&self) -> Option<PyUnit> {
+        self.native.value_unit().map(Into::into)
+    }
+    #[getter]
+    fn reference(&self) -> Option<f64> {
+        self.native.reference()
+    }
+    #[getter]
+    fn exact_reference(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_reference()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn reference_unit(&self) -> Option<PyUnit> {
+        self.native.reference_unit().map(Into::into)
+    }
+    #[getter]
+    fn delta(&self) -> Option<f64> {
+        self.native.delta()
+    }
+    #[getter]
+    fn exact_delta(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_delta()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn delta_unit(&self) -> Option<PyUnit> {
+        self.native.delta_unit().map(Into::into)
+    }
+    #[getter]
+    fn source_value(&self) -> Option<f64> {
+        self.native.source_value()
+    }
+    #[getter]
+    fn source_exact_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .source_exact_value()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn source_value_unit(&self) -> Option<PyUnit> {
+        self.native.source_value_unit().map(Into::into)
+    }
+    #[getter]
+    fn source_reference(&self) -> Option<f64> {
+        self.native.source_reference()
+    }
+    #[getter]
+    fn source_exact_reference(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .source_exact_reference()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn source_reference_unit(&self) -> Option<PyUnit> {
+        self.native.source_reference_unit().map(Into::into)
+    }
+    #[getter]
+    fn value_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .value_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn reference_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .reference_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn delta_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .delta_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn value_reduction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        indicator_reduction(py, self.native.value_reduction())
+    }
+    #[getter]
+    fn reference_reduction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        indicator_reduction(py, self.native.reference_reduction())
+    }
+    #[getter]
+    fn value_label(&self) -> Option<&str> {
+        self.native.value_label()
+    }
+    #[getter]
+    fn delta_label(&self) -> Option<&str> {
+        self.native.delta_label()
+    }
+    #[getter]
+    fn unavailable_reason(&self) -> Option<&str> {
+        self.native.unavailable_reason()
+    }
+    #[getter]
+    fn reference_was_omitted(&self) -> bool {
+        self.native.reference_was_omitted()
+    }
+    #[getter]
+    fn supplied_delta(&self) -> bool {
+        self.native.supplied_delta()
+    }
+    #[getter]
+    fn delta_kind(&self) -> Option<&'static str> {
+        self.native.delta_kind().map(lichtung_plot::Delta::as_str)
+    }
+    #[getter]
+    fn delta_status(&self) -> &'static str {
+        self.native.delta_status().as_str()
+    }
+}
+record!(
     PyDotplotResult,
     "DotplotResult",
     "lichtung_plot.plots",
@@ -989,6 +1150,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
     use super::curve::PySampleResult;
     match value {
         ScientificResult::Histogram(native) => wrap!(PyHistogramResult, native),
+        ScientificResult::Indicator(native) => wrap!(PyIndicatorResult, native),
         ScientificResult::Dotplot(native) => wrap!(PyDotplotResult, native),
         ScientificResult::QuantileDots(native) => wrap!(PyQuantileDotResult, native),
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
@@ -1983,6 +2145,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
+    module.add_class::<PyIndicatorResult>()?;
     module.add_class::<PyDotplotResult>()?;
     module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;

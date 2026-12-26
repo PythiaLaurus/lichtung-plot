@@ -159,6 +159,8 @@ fn numeric_target(
         "line_width_label" => (Target::LINE_WIDTH_LABEL, CallbackSlot::LineWidthFormat),
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
+        "indicator_number" => (Target::INDICATOR_NUMBER, CallbackSlot::IndicatorNumber),
+        "indicator_delta" => (Target::INDICATOR_DELTA, CallbackSlot::IndicatorDelta),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
         "point_alpha_label" => (Target::POINT_ALPHA_LABEL, CallbackSlot::PointAlphaFormat),
         "line_alpha_label" => (Target::LINE_ALPHA_LABEL, CallbackSlot::LineAlphaFormat),
@@ -4174,6 +4176,23 @@ owner_api! {
             PreparedPlot::new(prepared, NativePlot::Ohlc),
             default_theme,
         ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, value=None, reference=None, delta=None, delta_value=None, delta_kind=None, reduction=None, reference_reduction=None, value_type=None, reference_type=None, unit=None, reference_unit=None, target_unit=None))]
+    #[expect(clippy::too_many_arguments, reason="mutually exclusive indicator inputs and units")]
+    fn indicator(py: Python<'_>, data:Option<&Bound<'_,PyAny>>, value:Option<&Bound<'_,PyAny>>,reference:Option<&Bound<'_,PyAny>>,delta:Option<&str>,delta_value:Option<&Bound<'_,PyAny>>,delta_kind:Option<&str>,reduction:Option<&Bound<'_,PyAny>>,reference_reduction:Option<&Bound<'_,PyAny>>,value_type:Option<&str>,reference_type:Option<&str>,unit:Option<&Bound<'_,PyAny>>,reference_unit:Option<&Bound<'_,PyAny>>,target_unit:Option<&Bound<'_,PyAny>>) -> PyResult<Self> {
+        let default_theme=PyTheme::capture_default(py)?;
+        if reference.is_none() && reference_unit.is_some() {
+            return Err(PyTypeError::new_err("reference_unit requires reference"));
+        }
+        let mut prepared=input::indicator(data,input::IndicatorArgs{value,reference,delta,delta_value,delta_kind,reduction,reference_reduction,value_type,reference_type})?;
+        let mut plot=prepared.config.native;
+        if let Some(unit)=unit { plot=plot.unit(extract_unit(unit)?).map_err(crate::native_error)?; }
+        if let Some(unit)=reference_unit { plot=plot.reference_unit(extract_unit(unit)?).map_err(crate::native_error)?; }
+        if let Some(unit)=target_unit { plot=plot.target_unit(extract_target(unit)?).map_err(crate::native_error)?; }
+        prepared.config.native=plot;
+        Ok(Self::from_prepared(PreparedPlot::new(prepared,NativePlot::Indicator),default_theme))
     }
 
     #[staticmethod]
@@ -8920,6 +8939,7 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),
+                NativePlot::Indicator(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Indicator),
                 NativePlot::Drawing(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Histogram(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),

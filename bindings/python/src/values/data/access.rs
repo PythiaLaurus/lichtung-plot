@@ -2306,6 +2306,8 @@ pub(in crate::values) fn payload_object(
     }
     match value {
         DataPayload::TextValues(native) => wrap!(PyTextValues, native),
+        DataPayload::NumericScalar(v) => Ok(pyo3::types::PyFloat::new(py, *v).into_any().unbind()),
+        DataPayload::IntegerScalar(v) => super::integer_object(py, v),
         DataPayload::Numeric(native) => wrap!(PyNumericValues, native),
         DataPayload::Category(native) => wrap!(PyCategoryValues, native),
         DataPayload::RawKeys(native) => wrap!(PyRawKeyValues, native),
@@ -2425,6 +2427,15 @@ impl PyDataValue {
     #[getter]
     fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         rows_tuple(py, self.native.source_rows())
+    }
+    fn numeric_scalar(&self) -> PyResult<f64> {
+        self.native.numeric_scalar().map_err(crate::native_error)
+    }
+    fn integer_scalar(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::integer_object(
+            py,
+            &self.native.integer_scalar().map_err(crate::native_error)?,
+        )
     }
     fn numeric(&self) -> PyResult<PyNumericValues> {
         Ok(PyNumericValues {

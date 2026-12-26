@@ -120,6 +120,7 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    IndicatorResult,
     StackplotResult,
     ProbabilityPlotResult,
     FitResult,
@@ -6041,6 +6042,26 @@ class Drawing(
         """Return the declared visible axes on this Drawing."""
         return tuple(self._owner.get_drawing_axes())
 
+class Indicator(Plot):
+    """One measured value, a signed or relative change, or both."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> IndicatorResult:
+        """Prepare the number, delta, labels and contributing members together."""
+        return cast(IndicatorResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def number_format(self, format: _NumericFormatInput | None) -> Indicator:
+        """Set or clear the primary number format."""
+        return self.numeric_format(format, target="indicator_number")
+
+    def delta_format(self, format: _NumericFormatInput | None) -> Indicator:
+        """Set or clear the delta format."""
+        return self.numeric_format(format, target="indicator_delta")
+
+
 class Table(Plot):
     """Axis-free native table of independently editable exact cells."""
     __module__ = "lichtung_plot.plots"
@@ -8793,6 +8814,76 @@ def beeswarm(
     return Beeswarm._from_owner(_native._PlotOwner.beeswarm(
         data, category=category, value=value, color=color,
     )).native_scale(native_scale)
+
+
+_Delta: TypeAlias = Literal["absolute", "relative"]
+_Reduction: TypeAlias = Literal["last_valid", "mean", "median", "sum"] | float
+_IndicatorType: TypeAlias = Literal["numeric", "integer"]
+
+
+@overload
+def indicator(
+    *, delta_value: float | Quantity, delta_kind: _Delta, unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    *, value: float | Quantity, delta: _Delta | None = None,
+    unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+    number_format: _NumericFormatInput | None = None, delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    data: _DataSource | None = None, *, value: float | Quantity, delta: _Delta,
+    reference: float | Quantity | _NumericColumnInput | _native.IntegerValues,
+    reference_reduction: _Reduction | None = None, reference_type: _IndicatorType | None = None,
+    unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    data: _DataSource | None = None, *, value: _NumericColumnInput | _native.IntegerValues,
+    reduction: _Reduction, value_type: _IndicatorType | None = None,
+    reference: float | Quantity | _NumericColumnInput | _native.IntegerValues | None = None,
+    reference_reduction: _Reduction | None = None, reference_type: _IndicatorType | None = None,
+    delta: _Delta | None = None, unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+def indicator(
+    data: _DataSource | None = None, *, value: object = None, reference: object = None,
+    delta: _Delta | None = None, delta_value: float | Quantity | None = None, delta_kind: _Delta | None = None,
+    reduction: _Reduction | None = None, reference_reduction: _Reduction | None = None,
+    value_type: _IndicatorType | None = None, reference_type: _IndicatorType | None = None,
+    unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator:
+    """Display a scalar or reduce a column explicitly. A numeric reduction is a quantile probability."""
+    if delta_value is not None and number_format is not None:
+        raise TypeError("number_format requires value")
+    if delta is None and delta_kind is None and delta_format is not None:
+        raise TypeError("delta_format requires delta or delta_kind")
+    plot = Indicator._from_owner(_native._PlotOwner.indicator(
+        data, value=value, reference=reference, delta=delta, delta_value=delta_value,
+        delta_kind=delta_kind, reduction=reduction, reference_reduction=reference_reduction,
+        value_type=value_type, reference_type=reference_type, unit=unit, reference_unit=reference_unit,
+        target_unit=target_unit,
+    ))
+    if number_format is not None:
+        plot.number_format(number_format)
+    if delta_format is not None:
+        plot.delta_format(delta_format)
+    return plot
 
 
 @overload

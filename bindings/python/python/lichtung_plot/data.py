@@ -304,6 +304,8 @@ class DataRole(_Enum):
 
 class DataValueType(_Enum):
     TEXT_VALUES = "text_values"
+    NUMERIC_SCALAR = "numeric_scalar"
+    INTEGER_SCALAR = "integer_scalar"
     NUMERIC = "numeric"
     CATEGORY = "category"
     RAW_KEYS = "raw_keys"
@@ -416,6 +418,7 @@ if _TYPE_CHECKING:
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
+    float, int,
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,

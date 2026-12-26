@@ -88,6 +88,7 @@ from ._owners import (
     timeline,
     trajectory,
     violin,
+    indicator,
     waterfall,
 )
 
@@ -177,5 +178,6 @@ __all__ = [
     "timeline",
     "trajectory",
     "violin",
+    "indicator",
     "waterfall",
 ]
