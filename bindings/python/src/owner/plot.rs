@@ -4179,20 +4179,49 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, value=None, reference=None, delta=None, delta_value=None, delta_kind=None, reduction=None, reference_reduction=None, value_type=None, reference_type=None, unit=None, reference_unit=None, target_unit=None))]
-    #[expect(clippy::too_many_arguments, reason="mutually exclusive indicator inputs and units")]
-    fn indicator(py: Python<'_>, data:Option<&Bound<'_,PyAny>>, value:Option<&Bound<'_,PyAny>>,reference:Option<&Bound<'_,PyAny>>,delta:Option<&str>,delta_value:Option<&Bound<'_,PyAny>>,delta_kind:Option<&str>,reduction:Option<&Bound<'_,PyAny>>,reference_reduction:Option<&Bound<'_,PyAny>>,value_type:Option<&str>,reference_type:Option<&str>,unit:Option<&Bound<'_,PyAny>>,reference_unit:Option<&Bound<'_,PyAny>>,target_unit:Option<&Bound<'_,PyAny>>) -> PyResult<Self> {
-        let default_theme=PyTheme::capture_default(py)?;
+    #[pyo3(signature = (data=None, *, value=None, reference=None, delta=None, delta_value=None,
+        delta_kind=None, reduction=None, reference_reduction=None, value_type=None, reference_type=None,
+        unit=None, reference_unit=None, target_unit=None))]
+    #[expect(clippy::too_many_arguments, reason = "mutually exclusive indicator inputs and units")]
+    fn indicator(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        value: Option<&Bound<'_, PyAny>>,
+        reference: Option<&Bound<'_, PyAny>>,
+        delta: Option<&str>,
+        delta_value: Option<&Bound<'_, PyAny>>,
+        delta_kind: Option<&str>,
+        reduction: Option<&Bound<'_, PyAny>>,
+        reference_reduction: Option<&Bound<'_, PyAny>>,
+        value_type: Option<&str>,
+        reference_type: Option<&str>,
+        unit: Option<&Bound<'_, PyAny>>,
+        reference_unit: Option<&Bound<'_, PyAny>>,
+        target_unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
         if reference.is_none() && reference_unit.is_some() {
             return Err(PyTypeError::new_err("reference_unit requires reference"));
         }
-        let mut prepared=input::indicator(data,input::IndicatorArgs{value,reference,delta,delta_value,delta_kind,reduction,reference_reduction,value_type,reference_type})?;
-        let mut plot=prepared.config.native;
-        if let Some(unit)=unit { plot=plot.unit(extract_unit(unit)?).map_err(crate::native_error)?; }
-        if let Some(unit)=reference_unit { plot=plot.reference_unit(extract_unit(unit)?).map_err(crate::native_error)?; }
-        if let Some(unit)=target_unit { plot=plot.target_unit(extract_target(unit)?).map_err(crate::native_error)?; }
-        prepared.config.native=plot;
-        Ok(Self::from_prepared(PreparedPlot::new(prepared,NativePlot::Indicator),default_theme))
+        let mut prepared = input::indicator(data, input::IndicatorArgs {
+            value, reference, delta, delta_value, delta_kind,
+            reduction, reference_reduction, value_type, reference_type,
+        })?;
+        let mut plot = prepared.config.native;
+        if let Some(unit) = unit {
+            plot = plot.unit(extract_unit(unit)?).map_err(crate::native_error)?;
+        }
+        if let Some(unit) = reference_unit {
+            plot = plot.reference_unit(extract_unit(unit)?).map_err(crate::native_error)?;
+        }
+        if let Some(unit) = target_unit {
+            plot = plot.target_unit(extract_target(unit)?).map_err(crate::native_error)?;
+        }
+        prepared.config.native = plot;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Indicator),
+            default_theme,
+        ))
     }
 
     #[staticmethod]

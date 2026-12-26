@@ -3170,6 +3170,7 @@ pub(crate) fn stackplot(
     ))
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct IndicatorArgs<'a, 'py> {
     pub(crate) value: Option<&'a Bound<'py, PyAny>>,
     pub(crate) reference: Option<&'a Bound<'py, PyAny>>,
@@ -3224,6 +3225,53 @@ fn indicator_reduction(value: &Bound<'_, PyAny>) -> PyResult<core::IndicatorRedu
     R::quantile(value.extract()?).map_err(crate::native_error)
 }
 
+enum IndicatorOperand {
+    Scalar(core::IndicatorScalar),
+    Numeric(core::NumericValues, core::IndicatorReduction),
+    Integer(core::data::IntegerValues, core::IndicatorReduction),
+}
+
+fn indicator_operand(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    reduction: Option<&Bound<'_, PyAny>>,
+    ty: Option<&str>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<IndicatorOperand> {
+    let Some(reduction) = reduction else {
+        if ty.is_some() {
+            return Err(PyTypeError::new_err(
+                "column type requires an explicit reduction",
+            ));
+        }
+        return indicator_scalar(value).map(IndicatorOperand::Scalar);
+    };
+    let reduction = indicator_reduction(reduction)?;
+    match ty {
+        Some("integer") => Ok(IndicatorOperand::Integer(
+            super::panel::capture_id(source, value, role, role, roots, aliases)?,
+            reduction,
+        )),
+        Some("numeric") | None => {
+            let bound = Scalar::prepare(
+                source,
+                value,
+                super::array::Role::Numeric,
+                role,
+                roots,
+                aliases,
+            )?
+            .numeric(role)?;
+            Ok(IndicatorOperand::Numeric(bound, reduction))
+        }
+        _ => Err(PyTypeError::new_err(
+            "expected numeric or integer column type",
+        )),
+    }
+}
+
 pub(crate) fn indicator(
     data: Option<&Bound<'_, PyAny>>,
     args: IndicatorArgs<'_, '_>,
@@ -3231,53 +3279,6 @@ pub(crate) fn indicator(
     let (source, mut roots) = context(data)?;
     let mut aliases = Vec::new();
     let parse = |name| core::Delta::parse(name).map_err(crate::native_error);
-    let mut operand = |value: &Bound<'_, PyAny>,
-                       reduction: Option<&Bound<'_, PyAny>>,
-                       ty: Option<&str>,
-                       role: &'static str| {
-        let Some(reduction) = reduction else {
-            if ty.is_some() {
-                return Err(PyTypeError::new_err(
-                    "column type requires an explicit reduction",
-                ));
-            }
-            return indicator_scalar(value).map(Operand::Scalar);
-        };
-        let reduction = indicator_reduction(reduction)?;
-        match ty {
-            Some("integer") => Ok(Operand::Integer(
-                super::panel::capture_id(
-                    source.as_ref(),
-                    value,
-                    role,
-                    role,
-                    &mut roots,
-                    &mut aliases,
-                )?,
-                reduction,
-            )),
-            Some("numeric") | None => {
-                let bound = Scalar::prepare(
-                    source.as_ref(),
-                    value,
-                    super::array::Role::Numeric,
-                    role,
-                    &mut roots,
-                    &mut aliases,
-                )?
-                .numeric(role)?;
-                Ok(Operand::Numeric(bound, reduction))
-            }
-            _ => Err(PyTypeError::new_err(
-                "expected numeric or integer column type",
-            )),
-        }
-    };
-    enum Operand {
-        Scalar(core::IndicatorScalar),
-        Numeric(core::NumericValues, core::IndicatorReduction),
-        Integer(core::data::IntegerValues, core::IndicatorReduction),
-    }
     if args.reference.is_none()
         && (args.reference_type.is_some() || args.reference_reduction.is_some())
     {
@@ -3300,10 +3301,18 @@ pub(crate) fn indicator(
             Plot::indicator_delta(indicator_scalar(d)?, parse(kind)?)
         }
         (Some(value), None, None) => {
-            let plot = match operand(value, args.reduction, args.value_type, "value")? {
-                Operand::Scalar(v) => Plot::indicator(v),
-                Operand::Numeric(v, r) => Plot::indicator_values(v, r),
-                Operand::Integer(v, r) => Plot::indicator_integers(v, r),
+            let plot = match indicator_operand(
+                source.as_ref(),
+                value,
+                args.reduction,
+                args.value_type,
+                "value",
+                &mut roots,
+                &mut aliases,
+            )? {
+                IndicatorOperand::Scalar(v) => Plot::indicator(v),
+                IndicatorOperand::Numeric(v, r) => Plot::indicator_values(v, r),
+                IndicatorOperand::Integer(v, r) => Plot::indicator_integers(v, r),
             };
             match (args.reference, args.delta) {
                 (None, None) => plot,
@@ -3311,15 +3320,18 @@ pub(crate) fn indicator(
                 (Some(_), None) => return Err(PyTypeError::new_err("reference requires delta")),
                 (Some(reference), Some(kind)) => {
                     let kind = parse(kind)?;
-                    match operand(
+                    match indicator_operand(
+                        source.as_ref(),
                         reference,
                         args.reference_reduction,
                         args.reference_type,
                         "reference",
+                        &mut roots,
+                        &mut aliases,
                     )? {
-                        Operand::Scalar(v) => plot.delta(v, kind),
-                        Operand::Numeric(v, r) => plot.delta_values(v, r, kind),
-                        Operand::Integer(v, r) => plot.delta_integers(v, r, kind),
+                        IndicatorOperand::Scalar(v) => plot.delta(v, kind),
+                        IndicatorOperand::Numeric(v, r) => plot.delta_values(v, r, kind),
+                        IndicatorOperand::Integer(v, r) => plot.delta_integers(v, r, kind),
                     }
                 }
             }
