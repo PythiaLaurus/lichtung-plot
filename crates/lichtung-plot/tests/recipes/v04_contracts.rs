@@ -413,8 +413,10 @@ fn color_log_recipe_keeps_reciprocal_base_and_rejects_folded_symlog() -> lichtun
     let toml = recipe_toml(&plot.get_recipe()?);
     let loaded = read_toml(&toml)?;
     assert!(recipe_toml(&loaded).contains("base = 0.5"));
-    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\", linthresh = 1.0");
-    assert!(read_toml(&folded).is_err());
+    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\"\nlinthresh = 1.0");
+    read_toml(&folded.replace("base = 0.5", "base = 2.0"))?;
+    let message = read_toml(&folded).expect_err("folded symlog").to_string();
+    assert!(message.contains("symlog base"), "{message}");
     Ok(())
 }
 
