@@ -109,7 +109,7 @@ pub(crate) fn prepare(
         if input.window.is_some() {
             OverlayBounds::Observed
         } else {
-            OverlayBounds::Automatic
+            OverlayBounds::automatic(&input.spec.scale)
         }
     });
     let mut x_acc: Option<(f64, f64)> = None;
@@ -258,6 +258,7 @@ pub(crate) fn prepare(
                 true,
                 None,
                 scientific_overlays,
+                bounds[0],
                 r,
             )?;
         }
@@ -269,6 +270,7 @@ pub(crate) fn prepare(
                 false,
                 None,
                 scientific_overlays,
+                bounds[1],
                 r,
             )?;
         }

@@ -3094,6 +3094,12 @@ and decoration bands around its plot area. Match both endpoints of Joint's
 measurement span. Scientific results, clipping, layout reports, projection
 and picking use the actual occurrence, including Canvas prefixes.
 
+When a scientific overlay trains a nonlinear primary or independent secondary
+axis, combine the retained measurements in the destination domain. Exclude
+the donor's linear display margins. Validate genuine endpoints and baselines
+against the scale, including on a shared axis. An excluded layer contributes
+no bounds.
+
 Beeswarm visits categories semantically and points by original source order. Use
 radius containing full stroked glyph. Try zero, then same-category prior-point
 tangent offsets `yj +/- ceil_sqrt((ri+rj)^2-(xi-xj)^2)` where x distance<radius sum.
