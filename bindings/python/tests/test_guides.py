@@ -5,14 +5,23 @@ import weakref
 from xml.etree import ElementTree
 
 import pytest
-
 from lichtung_plot import Canvas, Color, DataError, NumericFormat, Text, scatter
 from lichtung_plot.guides import (
-    Legend, LegendAnchor, LegendEdit, LegendEntry, LegendGroup, LegendRef, LegendSymbol,
+    Legend,
+    LegendAnchor,
+    LegendEdit,
+    LegendEntry,
+    LegendGroup,
+    LegendRef,
+    LegendSymbol,
 )
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import (
-    AlphaMapping, ColorDomain, ContinuousColorScale, Normalization, ScaleChannel,
+    AlphaMapping,
+    ColorDomain,
+    ContinuousColorScale,
+    Normalization,
+    ScaleChannel,
 )
 from lichtung_plot.text import TextLayout, TextTarget
 
@@ -60,33 +69,38 @@ def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     calls = []
 
     def normalize(x):
-        calls.append(x)
+        calls.append("forward")
         return x
 
     def inverse(x):
-        calls.append(x)
+        calls.append("inverse")
         return x
 
     def labels(ctx):
         cells.append(ctx.owner.canvas_cell)
         return ctx.format_builtin()
 
-    transform, formatter = weakref.ref(normalize), weakref.ref(labels)
+    transform, reverse, formatter = weakref.ref(normalize), weakref.ref(inverse), weakref.ref(labels)
     scale = ContinuousColorScale.sequential(
         normalization=Normalization.function(normalize, inverse),
     )
     bar = LegendGroup.colorbar(
         scale, domain=ColorDomain(0, 1), format=NumericFormat.set_function(labels),
     )
-    del scale, normalize, labels
+    del scale, normalize, inverse, labels
     page = Canvas.grid(1, 2).panel(0, 0, bar).panel(0, 1, bar)
     del bar
     page.render()
     assert sorted(cells) == [(0, 0), (0, 1)]
     page.panel(0, 0, Text("first"), overwrite=True)
-    assert transform() is not None and formatter() is not None
+    assert transform() is not None and reverse() is not None and formatter() is not None
+    cells.clear()
+    calls.clear()
+    page.render()
+    assert cells == [(0, 1)]
+    assert set(calls) == {"forward", "inverse"}
     page.panel(0, 1, Text("second"), overwrite=True)
-    assert transform() is None and formatter() is None
+    assert transform() is None and reverse() is None and formatter() is None
 
 
 def test_alpha_legend_group_component_and_anchor_callbacks():
@@ -112,7 +126,11 @@ def test_alpha_legend_group_component_and_anchor_callbacks():
         def __index__(self):
             return 1
 
-    LegendGroup.alpha(mapping, multi, component=Part())
+    chosen = LegendGroup.alpha(mapping, multi, component=Part(), examples=[0.25, 0.75])
+    output = Canvas.grid(1, 1).panel(0, 0, chosen).render()
+    root = ElementTree.fromstring(output.encode("svg", preserve_text=True))
+    assert [float(x.get("stroke-opacity", "1")) for x in root.findall(".//{*}polyline")] == [0.25, 0.75]
+    assert [float(x.get("fill-opacity", "1")) for x in root.findall(".//{*}circle")] == [1, 1]
     legend = Legend.groups([group])
     source = legend.source[0]
     page = Canvas.grid(1, 1).panel(0, 0, source)
@@ -155,8 +173,12 @@ def test_legend_groups_source_routes_sections_and_reuses_callbacks_per_section()
     out = Canvas.grid(1, 1).panel(0, 0, legend).render()
     assert calls == 2
     assert out.text_metrics(TextTarget.guide_title(0), panel=anchor).visible_bounds is not None
-    assert out.text_metrics(TextTarget.guide_number(1, 0), panel=anchor).visible_bounds is not None
-    assert out.text_metrics(TextTarget.guide_number(2, 0), panel=anchor).visible_bounds is not None
+    first, second = [
+        out.text_metrics(TextTarget.guide_number(section, 0), panel=anchor).visible_bounds
+        for section in (1, 2)
+    ]
+    assert first is not None and second is not None
+    assert first.left != second.left or first.top != second.top
 
 
 def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacement():
@@ -188,6 +210,7 @@ def test_legend_groups_keep_callbacks_independently_and_reclaim_after_replacemen
     page.panel(0, 0, Text("replacement"), overwrite=True)
     gc.collect()
     assert normalize_ref() is not None and a_ref() is not None and b_ref() is None
+    Canvas.grid(1, 1).panel(0, 0, kept).render()
 
     del kept
     gc.collect()
@@ -232,6 +255,8 @@ def test_legend_content_reentrant_sequence_does_not_overwrite_newer_plan():
         plot.legend_content(append=Reentrant([old]))
     content = plot.get_legend_content()
     assert content.is_replace and content.replace_groups == (newer,)
+    text = plot.render().encode("svg", preserve_text=True)
+    assert b">newer</text>" in text and b">old</text>" not in text
 
 
 def test_legend_content_getter_and_slot_replace_independent_groups():
@@ -257,6 +282,7 @@ def test_legend_content_getter_and_slot_replace_independent_groups():
     gc.collect()
     assert a_ref() is not None
     assert b_ref() is None
+    Canvas.grid(1, 1).panel(0, 0, kept).render()
     del kept
     gc.collect()
     assert a_ref() is None
@@ -291,6 +317,7 @@ def test_legend_ref_raw_keys_readback_and_sequence_errors():
 def test_legend_ref_target_unit_and_domain_protocol():
     from decimal import Decimal
     from fractions import Fraction
+
     import numpy as np
 
     ref = LegendRef.group("alpha", target="fill", unit="bin", domain=(Decimal("-0.0"), Fraction(3, 2)))
@@ -387,6 +414,8 @@ def test_legend_symbol_build_custom_hit_and_python_roots():
     page.panel(0, 0, Text("replacement"), overwrite=True)
     gc.collect()
     assert callback() is not None
+    assert b"#1478B4" in copied.render().encode("svg", preserve_text=True)
+    assert calls == [1, 1]
     del copied
     gc.collect()
     assert callback() is None
@@ -414,7 +443,7 @@ def test_legend_symbol_build_callback_exception_retry():
     with pytest.raises(Failure) as caught:
         page.render()
     assert caught.value is failure
-    page.render()
+    assert b"#010203" in page.render().encode("svg", preserve_text=True)
     assert len(calls) == 2
 
 
@@ -471,7 +500,9 @@ def test_legend_edits_reentrant_sequence_and_length_errors():
 
     with pytest.raises(RuntimeError, match="stale"):
         page.legend_content(edit=Reentrant([op]))
-    assert page.get_legend_content().replace_groups == (group,)
+    current = page.get_legend_content()
+    assert current.replace_groups == (group,)
+    assert current.edits == ()
 
 
 def test_recipe_legend_readback_keeps_native_slots_and_retires_replaced_formatters():
@@ -494,6 +525,7 @@ def test_recipe_legend_readback_keeps_native_slots_and_retires_replaced_formatte
     del group, format_value
     receiver.apply_style(source.get_recipe().style())
     assert receiver.get_legend_content().edits == (edit,)
+    assert receiver.get_legend_content().append_groups == loaded.append_groups
     assert formatter() is not None
     del copied
     gc.collect()
