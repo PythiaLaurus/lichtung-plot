@@ -160,6 +160,8 @@ fn numeric_target(
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
+        "stage_value" => (Target::STAGE_VALUE, CallbackSlot::StageValueFormat),
+        "stage_percent" => (Target::STAGE_PERCENT, CallbackSlot::StagePercentFormat),
         "point_alpha_label" => (Target::POINT_ALPHA_LABEL, CallbackSlot::PointAlphaFormat),
         "line_alpha_label" => (Target::LINE_ALPHA_LABEL, CallbackSlot::LineAlphaFormat),
         "fill_alpha_label" => (Target::FILL_ALPHA_LABEL, CallbackSlot::FillAlphaFormat),
@@ -198,7 +200,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
             Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
-            Beeswarm, Waterfall, Drawing
+            Beeswarm, Waterfall, StageFunnel, Drawing
         ]
         native
     )
@@ -221,6 +223,42 @@ fn unique_panel_paths(
         }
     }
     Ok(selected)
+}
+
+fn parse_stage_funnel_denominators(
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Vec<core::plots::StageFunnelDenominator>> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(Vec::new());
+    };
+    if value.is_instance_of::<pyo3::types::PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "percent_labels expects a denominator string or sequence of denominator strings, not bytes",
+        ));
+    }
+    if let Ok(single) = value.extract::<String>() {
+        let parsed = core::plots::StageFunnelDenominator::parse(&single)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        return Ok(vec![parsed]);
+    }
+    let iter = value.try_iter().map_err(|_| {
+        PyTypeError::new_err(
+            "percent_labels expects None, a denominator string, or an iterable of denominator strings",
+        )
+    })?;
+    let mut out = Vec::new();
+    for item in iter {
+        let item = item?;
+        let name: String = item.extract().map_err(|_| {
+            PyTypeError::new_err("each percent_labels entry must be a string denominator")
+        })?;
+        let parsed = core::plots::StageFunnelDenominator::parse(&name)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        if !out.contains(&parsed) {
+            out.push(parsed);
+        }
+    }
+    Ok(out)
 }
 
 fn inset_options(
@@ -381,7 +419,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
-            Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
+            Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, StageFunnel, Drawing], $config => $body)
     };
     (EstimateStatus, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Coefficient, Forest], $config => $body)
@@ -406,7 +444,7 @@ macro_rules! prepare_capability {
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
-            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Ohlc], $config => $body)
+            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, StageFunnel, Timeline, Ohlc], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [$kind], $config => $body)
@@ -1760,7 +1798,6 @@ owner_api! {
         fn hue_columns(): Hue => input::hue_columns(config, roots, slf.py());
         fn group_cells(values: &Bound<'_, PyAny>): Group => input::group_cells(config, roots, values);
         fn group_columns(): Group => input::group_columns(config, roots, slf.py());
-        fn series(values: &Bound<'_, PyAny>): Series => input::series(config, roots, values);
         fn series_cells(values: &Bound<'_, PyAny>): Series => input::series_cells(config, roots, values);
         fn series_columns(): Series => input::series_columns(config, roots, slf.py());
         fn source_rows_cells(values: &Bound<'_, PyAny>): All => input::source_rows_cells(config, roots, values);
@@ -2454,6 +2491,8 @@ owner_api! {
         estimate_label_format: Coefficient => EstimateLabels;
         cell_value_format: Heatmap => HeatmapValues;
         total_format: Waterfall => TotalFormat;
+        value_format: StageFunnel => StageValueFormat;
+        percent_format: StageFunnel => StagePercentFormat;
         point_alpha_label_format: PointAlpha => PointAlphaFormat;
         line_alpha_label_format: LineAlpha => LineAlphaFormat;
         fill_alpha_label_format: FillAlpha => FillAlphaFormat;
@@ -2467,6 +2506,7 @@ owner_api! {
         x_reversed: NumericX;
         y_reversed: NumericY;
         connectors: Connectors;
+        show_values: StageFunnel;
         terminal_total: Waterfall;
         direction_cues: Waterfall;
         annotations: Heatmap;
@@ -4174,6 +4214,110 @@ owner_api! {
             PreparedPlot::new(prepared, NativePlot::Ohlc),
             default_theme,
         ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, stage, value, series=None, encoding="width", connectors=false, show_values=false, percent_labels=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python stage_funnel constructor exposes stage, value, optional series, encoding, connectors, show_values, and percent_labels"
+    )]
+    fn stage_funnel(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        stage: &Bound<'_, PyAny>,
+        value: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+        encoding: &str,
+        connectors: bool,
+        show_values: bool,
+        percent_labels: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let encoding = core::plots::StageFunnelEncoding::parse(encoding)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        let percent_labels = parse_stage_funnel_denominators(percent_labels)?;
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::stage_funnel(
+            data,
+            input::StageFunnelArgs {
+                stage,
+                value,
+                series,
+                encoding,
+                connectors,
+                show_values,
+                percent_labels,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::StageFunnel),
+            default_theme,
+        ))
+    }
+
+    fn series(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::StageFunnel(config) => input::stage_funnel_series(config, roots, values)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::StageFunnel)),
+            other => prepare_capability!(
+                Series,
+                other,
+                config => input::series(config, roots, values)
+            ),
+        })
+    }
+
+    fn stage_funnel_encoding(slf: &Bound<'_, Self>, encoding: &str) -> PyResult<()> {
+        let encoding = core::plots::StageFunnelEncoding::parse(encoding)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        Self::update(slf, |native| {
+            map_capability!(StageFunnel, native, plot => plot.encoding(encoding))
+        })
+    }
+
+    fn get_stage_funnel_encoding(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::StageFunnel(config) => Ok(config.native.get_encoding().as_str()),
+            _ => Err(PyTypeError::new_err(
+                "encoding requires a StageFunnel plot",
+            )),
+        }
+    }
+
+    fn get_show_values(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::StageFunnel(config) => Ok(config.native.get_show_values()),
+            _ => Err(PyTypeError::new_err(
+                "get_show_values() requires a StageFunnel plot",
+            )),
+        }
+    }
+
+    fn stage_funnel_percent_labels(
+        slf: &Bound<'_, Self>,
+        denominators: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let denominators = parse_stage_funnel_denominators(denominators)?;
+        Self::update(slf, |native| {
+            map_capability!(StageFunnel, native, plot => plot.percent_labels(denominators))
+        })
+    }
+
+    fn get_stage_funnel_percent_labels(&self) -> PyResult<Vec<&'static str>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::StageFunnel(config) => Ok(config
+                .native
+                .get_percent_labels()
+                .iter()
+                .map(|d| d.as_str())
+                .collect()),
+            _ => Err(PyTypeError::new_err(
+                "get_percent_labels() requires a StageFunnel plot",
+            )),
+        }
     }
 
     #[staticmethod]
@@ -7831,8 +7975,9 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         match native.as_ref() {
             NativePlot::Waterfall(config) => Ok(config.native.get_connectors()),
+            NativePlot::StageFunnel(config) => Ok(config.native.get_connectors()),
             _ => Err(PyTypeError::new_err(
-                "get_connectors() requires a Waterfall plot",
+                "get_connectors() requires a Waterfall or StageFunnel plot",
             )),
         }
     }
@@ -8942,6 +9087,7 @@ owner_api! {
                 NativePlot::StackedHorizontalBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Interaction(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::StageFunnel(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::StageFunnel),
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
                 NativePlot::Boxenplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::LetterValues),
                 NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),

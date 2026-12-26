@@ -2220,6 +2220,35 @@ from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
   reports `WaterfallField.CATEGORY`, `SERIES`, `MEASURE`, `VALUE`, `BASELINE`,
   `START`, `END`, and `BALANCE` with exact per-series `SourceMembers`.
 
+#### Stage Funnel (`stage_funnel`)
+
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+builds a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
+`PlotKind.STAGE_FUNNEL`). It is strictly distinct from effect/standard-error diagnostic
+funnels:
+
+- `stage`, `value`, and optional `series` bind discrete raw keys (`DataRole.STAGE`,
+  `DataRole.SERIES`) and nonnegative additive quantities (`DataRole.VALUE`) without
+  merging distinct raw keys by display text or inventing missing stages. Rebounds and
+  zero stages are preserved; duplicate `(series, stage)` pairs, negative/nonfinite/null
+  values, null keys, empty input, non-additive physical units, and contradictory
+  per-series stage orders under `Observed` order fail explicitly.
+- `encoding`: `StageFunnelEncoding.WIDTH` (`"width"`, default) makes horizontal stage
+  width strictly proportional to quantity; `StageFunnelEncoding.AREA` (`"area"`) solves
+  true 2D frustum trapezoid areas proportional to quantity (including zeros, rebounds,
+  and large-magnitude exact normalization).
+- On-demand display controls: `.connectors(bool)`, `.show_values(bool)`,
+  `.percent_labels(denominators)` with `StageFunnelDenominator`
+  (`"initial"`, `"previous"`, `"total"`, evaluated within each series; `"previous"` is
+  absent at the first stage of a series or after a zero stage), and independent
+  `.value_format(...)` (`"stage_value"`) and `.percent_format(...)` (`"stage_percent"`).
+- Element roles & readback: emits `ElementRole.FUNNEL_STAGE`, `ElementRole.CONNECTOR`,
+  and `ElementRole.DATA_LABEL` addressed by `MemberKey.stage(...)` (and series group
+  when bound); `stat_result()` / `render_with_results()` return `plots.StageFunnelResult`
+  (`encoding`, `stages`, `series`, `values`, `ratio_to_initial`, `ratio_to_previous`,
+  `ratio_to_total`, `top_widths`, `bottom_widths`, `heights`, `area_shares`, `domains`,
+  `members`).
+
 `typography.annotations.panel_tag` is a separate text role from `panel_text`.
 When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`
 to initialize it from `panel_text`. Later edits keep the two roles independent.

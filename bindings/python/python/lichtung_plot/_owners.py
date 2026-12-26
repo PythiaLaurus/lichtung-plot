@@ -121,6 +121,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    StageFunnelResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -327,6 +328,9 @@ if TYPE_CHECKING:
     )
     _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
     _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
+    from .plots import StageFunnelDenominator, StageFunnelEncoding
+    _StageFunnelEncodingInput: TypeAlias = StageFunnelEncoding | Literal["width", "area"]
+    _StageFunnelDenominatorInput: TypeAlias = StageFunnelDenominator | Literal["initial", "previous", "total"]
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _DirectAxis: TypeAlias = _DirectNumericColumn | _NativeTemporalColumn | _TemporalValues
     _EventTimes: TypeAlias = (
@@ -6016,6 +6020,81 @@ class Waterfall(
         return self
 
 
+class StageFunnel(
+    _CategoryOrder,
+    _CategoricalScale,
+    _NumericX,
+    _CategoricalY,
+    _Facet,
+    _Guides,
+    _Annotations,
+    _FillAlpha,
+    Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def series(self, values: _DiscreteKeyInput) -> StageFunnel:
+        """Bind a discrete series grouping column for per-series stacking and ratios."""
+        self._owner.series(values)
+        return self
+
+    def encoding(self, encoding: _StageFunnelEncodingInput) -> StageFunnel:
+        """Select the geometric stage encoding (``'width'`` by default, or ``'area'``)."""
+        self._owner.stage_funnel_encoding(str(encoding.value if hasattr(encoding, "value") else encoding))
+        return self
+
+    def get_encoding(self) -> Literal["width", "area"]:
+        """Return the configured geometric stage encoding."""
+        return self._owner.get_stage_funnel_encoding()
+
+    def connectors(self, visible: bool = True) -> StageFunnel:
+        """Show or hide connector bridges between adjacent stages of each series."""
+        self._owner.connectors(visible)
+        return self
+
+    def get_connectors(self) -> bool:
+        """Whether connector bridges between adjacent stages are shown."""
+        return self._owner.get_connectors()
+
+    def show_values(self, visible: bool = True) -> StageFunnel:
+        """Show or hide stage quantity labels."""
+        self._owner.show_values(visible)
+        return self
+
+    def get_show_values(self) -> bool:
+        """Whether stage quantity labels are shown."""
+        return self._owner.get_show_values()
+
+    def percent_labels(
+        self,
+        denominators: _StageFunnelDenominatorInput | Sequence[_StageFunnelDenominatorInput] | None,
+    ) -> StageFunnel:
+        """Select per-series percentage denominators (``'initial'``, ``'previous'``, ``'total'``)."""
+        self._owner.stage_funnel_percent_labels(denominators)
+        return self
+
+    def get_percent_labels(self) -> tuple[Literal["initial", "previous", "total"], ...]:
+        """Return the configured per-series percentage denominators."""
+        return tuple(self._owner.get_stage_funnel_percent_labels())
+
+    def value_format(self, format: _NumericFormatInput | None) -> StageFunnel:
+        """Set or clear numeric formatting on stage funnel quantity labels."""
+        self._owner.value_format(format)
+        return self
+
+    def percent_format(self, format: _NumericFormatInput | None) -> StageFunnel:
+        """Set or clear numeric formatting on stage funnel percentage labels."""
+        self._owner.percent_format(format)
+        return self
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> StageFunnelResult:
+        """Return actual prepared stage quantities, per-series ratios, and solved geometry."""
+        return cast(StageFunnelResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
 class Drawing(
     _StatResult, _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
@@ -8827,6 +8906,39 @@ def waterfall(
         series=series,
         base=base,
     ))
+
+
+def stage_funnel(
+    data: _DataSource | None = None,
+    *,
+    stage: _DiscreteKeyInput,
+    value: _NumericInput,
+    series: _DiscreteKeyInput | None = None,
+    encoding: _StageFunnelEncodingInput = "width",
+    connectors: bool = False,
+    show_values: bool = False,
+    percent_labels: _StageFunnelDenominatorInput | Sequence[_StageFunnelDenominatorInput] | None = None,
+) -> StageFunnel:
+    """Create a standalone ordered stage funnel plot.
+
+    Preserves supplied stage order, nonnegative quantities, and optional series
+    grouping without merging distinct raw keys by display text. ``encoding`` selects
+    horizontal width proportionality (``'width'``, default) or exact 2D polygon-area
+    proportionality (``'area'``).
+    """
+    enc = str(encoding.value if hasattr(encoding, "value") else encoding)
+    return StageFunnel._from_owner(
+        _native._PlotOwner.stage_funnel(
+            data,
+            stage=stage,
+            value=value,
+            series=series,
+            encoding=enc,
+            connectors=connectors,
+            show_values=show_values,
+            percent_labels=percent_labels,
+        )
+    )
 
 
 @overload

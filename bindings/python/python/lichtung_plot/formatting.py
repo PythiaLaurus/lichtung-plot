@@ -5,7 +5,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 _FixedNumericTarget: _TypeAlias = _Literal[
     "x_tick", "y_tick", "x_minor_tick", "y_minor_tick",
     "color_label", "point_size_label", "line_width_label",
-    "cell_value", "estimate_label", "total",
+    "cell_value", "estimate_label", "total", "stage_value", "stage_percent",
     "point_alpha_label", "line_alpha_label", "fill_alpha_label",
 ]
 _OwnedAxisTarget: _TypeAlias = _Literal[

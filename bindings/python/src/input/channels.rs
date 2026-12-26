@@ -181,10 +181,47 @@ macro_rules! category_channel {
 }
 category_channel!(hue, hue, Hue, hue, Rows, Discrete);
 category_channel!(group, group, Group, group, Rows, Discrete);
-category_channel!(series, series, Series, series, Rows, Text);
 category_channel!(hue_cells, hue_cells, Hue, hue, Cells, Discrete);
 category_channel!(group_cells, group_cells, Group, group, Cells, Discrete);
 category_channel!(series_cells, series_cells, Series, series, Cells, Text);
+
+pub(crate) fn series<K: kind::Series<SeriesMode = ()>>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<K>> {
+    one_category_named(
+        config,
+        roots,
+        value,
+        "series",
+        "series",
+        CategoryScope::Rows,
+        CategoryKind::Text,
+        |plot, values| Ok(plot.series(values)),
+        |adapter, input| adapter.series(input),
+        |adapter, input| adapter.series(input),
+    )
+}
+
+pub(crate) fn stage_funnel_series(
+    config: &Config<kind::StageFunnel>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::StageFunnel>> {
+    one_category_named(
+        config,
+        roots,
+        value,
+        "series",
+        "series",
+        CategoryScope::Rows,
+        CategoryKind::Discrete,
+        |plot, values| Ok(plot.series(values)),
+        |adapter, input| adapter.series(input),
+        |adapter, input| adapter.series(input),
+    )
+}
 
 // Constructor channels are part of the same pinned source capture as the
 // required variables. Do not reopen or recapture that table during attachment.
@@ -224,7 +261,37 @@ macro_rules! initial_category {
 }
 initial_category!(initial_hue, Hue, hue, Discrete);
 initial_category!(initial_group, Group, group, Discrete);
-initial_category!(initial_series, Series, series, Text);
+
+pub(super) fn initial_series<K: kind::Series<SeriesMode = ()>>(
+    config: Config<K>,
+    source: Option<&binding::Source<'_>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Config<K>> {
+    let Some(value) = value.filter(|value| !value.is_none()) else {
+        return Ok(config);
+    };
+    let role = "series";
+    let kind = CategoryKind::Text;
+    let scalar = Scalar::prepare(source, value, kind.role(), role, roots, aliases)?;
+    let values = scalar.adopt_rows(
+        kind.values(
+            &scalar,
+            role,
+            config.row_copies(),
+            matches!(&config.origin, Origin::Polars(_)),
+        )?,
+        config.has_cell_domain(),
+    );
+    apply_category(
+        config,
+        values,
+        |plot, values| Ok(plot.series(values)),
+        |adapter, values| adapter.series(values),
+        |adapter, values| adapter.series(values),
+    )
+}
 
 pub(super) fn no_input<K: kind::Marker>(
     config: &Config<K>,

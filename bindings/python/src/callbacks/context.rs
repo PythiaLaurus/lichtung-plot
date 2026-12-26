@@ -96,6 +96,8 @@ pub(super) struct OwnedIdentity {
     row_slot: Option<usize>,
     row_id: Option<usize>,
     column_key: Option<core::data::RawKey>,
+    stage: Option<core::data::RawKey>,
+    series: Option<core::data::RawKey>,
 }
 
 pub(super) struct OwnedFactors {
@@ -180,6 +182,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Matrix => "matrix",
         core::plots::PlotKind::Beeswarm => "beeswarm",
         core::plots::PlotKind::Waterfall => "waterfall",
+        core::plots::PlotKind::StageFunnel => "stage_funnel",
         core::plots::PlotKind::Drawing => "drawing",
         core::plots::PlotKind::Table => "table",
         _ => return Err(unsupported_view("plot kind")),
@@ -257,6 +260,8 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         row_slot: None,
         row_id: None,
         column_key: None,
+        stage: None,
+        series: None,
     };
     match value {
         core::formatting::NumericIdentity::Tick {
@@ -292,6 +297,11 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         }
         core::formatting::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
         core::formatting::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
+        core::formatting::NumericIdentity::StageFunnelStage { stage, series } => {
+            owned.kind = "stage_funnel_stage";
+            owned.stage = Some((*stage).clone());
+            owned.series = series.cloned();
+        }
         core::formatting::NumericIdentity::Probe { index } => {
             owned.kind = "probe";
             owned.index = Some(*index);
@@ -353,6 +363,8 @@ pub(super) fn read_set(
             core::formatting::NumericRole::TableValues => "table_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
+            core::formatting::NumericRole::StageFunnelValues => "stage_funnel_values",
+            core::formatting::NumericRole::StageFunnelPercents => "stage_funnel_percents",
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
             core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",
             core::formatting::NumericRole::FillAlphaLabels => "fill_alpha_labels",
@@ -929,6 +941,24 @@ impl PyNumericIdentity {
     fn column_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
             .column_key
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn stage(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .stage
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .series
             .as_ref()
             .map(|key| crate::values::data::key_object(py, key))
             .transpose()

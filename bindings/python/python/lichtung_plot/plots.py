@@ -30,6 +30,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    StageFunnelResult,
     StackObservation,
     StackNode,
     StackSpan,
@@ -79,6 +80,7 @@ from ._owners import (
     Scatter,
     StackedBar,
     StackedHorizontalBar,
+    StageFunnel,
     Step,
     Stairs,
     Stem,
@@ -116,6 +118,21 @@ class CellSide(_Enum):
     RIGHT = "right"
     BOTTOM = "bottom"
     LEFT = "left"
+
+
+class StageFunnelEncoding(str, _Enum):
+    """Visual geometric encoding for a stage funnel plot."""
+
+    WIDTH = "width"
+    AREA = "area"
+
+
+class StageFunnelDenominator(str, _Enum):
+    """Per-series percentage denominator for stage funnel labels."""
+
+    INITIAL = "initial"
+    PREVIOUS = "previous"
+    TOTAL = "total"
 
 
 class PlotKind(_Enum):
@@ -162,6 +179,7 @@ class PlotKind(_Enum):
     MATRIX = "matrix"
     BEESWARM = "beeswarm"
     WATERFALL = "waterfall"
+    STAGE_FUNNEL = "stage_funnel"
     DRAWING = "drawing"
     TABLE = "table"
 
@@ -216,6 +234,9 @@ __all__ = [
     "DensityResult",
     "EcdfResult",
     "StackplotResult",
+    "StageFunnelResult",
+    "StageFunnelEncoding",
+    "StageFunnelDenominator",
     "StackObservation",
     "StackNode",
     "StackSpan",
@@ -249,6 +270,7 @@ __all__ = [
     "Scatter",
     "StackedBar",
     "StackedHorizontalBar",
+    "StageFunnel",
     "Step",
     "Stairs",
     "Stem",

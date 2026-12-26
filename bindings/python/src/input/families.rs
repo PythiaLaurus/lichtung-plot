@@ -450,6 +450,17 @@ macro_rules! bind_role {
         )?
         .category(stringify!($role))
     };
+    ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, discrete_key) => {
+        Scalar::prepare(
+            $source,
+            $value,
+            super::array::Role::DiscreteKey,
+            stringify!($role),
+            $roots,
+            $aliases,
+        )?
+        .discrete_key(stringify!($role))
+    };
     ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, axis) => {
         columns::axis($source, $value, stringify!($role), $roots, $aliases)
     };
@@ -1221,6 +1232,98 @@ pub(crate) fn ohlc(
         source.verify()?;
     }
     inputs.finish(config, roots)
+}
+
+pub(crate) struct StageFunnelArgs<'a, 'py> {
+    pub(crate) stage: &'a Bound<'py, PyAny>,
+    pub(crate) value: &'a Bound<'py, PyAny>,
+    pub(crate) series: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) encoding: core::plots::StageFunnelEncoding,
+    pub(crate) connectors: bool,
+    pub(crate) show_values: bool,
+    pub(crate) percent_labels: Vec<core::plots::StageFunnelDenominator>,
+}
+
+pub(crate) fn stage_funnel(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StageFunnelArgs<'_, '_>,
+) -> PyResult<Prepared<kind::StageFunnel>> {
+    required(&[("stage", args.stage), ("value", args.value)])?;
+    let mut check_inputs = vec![args.stage, args.value];
+    if let Some(series) = args.series.filter(|v| !v.is_none()) {
+        check_inputs.push(series);
+    }
+    let native = native_call(data, &check_inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &check_inputs)?;
+    let mut aliases = Vec::new();
+    let stage = bind_role!(
+        source.as_ref(),
+        args.stage,
+        &mut roots,
+        &mut aliases,
+        stage,
+        discrete_key
+    )?;
+    let value = bind_role!(
+        source.as_ref(),
+        args.value,
+        &mut roots,
+        &mut aliases,
+        value,
+        numeric
+    )?;
+    let series = match args.series.filter(|v| !v.is_none()) {
+        Some(series_arg) => Some(bind_role!(
+            source.as_ref(),
+            series_arg,
+            &mut roots,
+            &mut aliases,
+            series,
+            discrete_key
+        )?),
+        None => None,
+    };
+    let config = if native {
+        let mut plot = Plot::stage_funnel(stage, value)
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            plot = plot.series(series);
+        }
+        Config {
+            native: plot,
+            origin: Origin::Core,
+        }
+    } else if polars {
+        let mut adapter = pl::StageFunnel::new(stage, value)
+            .map_err(super::pl_error)?
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            adapter = adapter.series(series).map_err(super::pl_error)?;
+        }
+        from_pl(adapter)
+    } else {
+        let mut adapter = nd::StageFunnel::new(stage, value)
+            .map_err(super::nd_error)?
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            adapter = adapter.series(series).map_err(super::nd_error)?;
+        }
+        from_nd(adapter)
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
 }
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));

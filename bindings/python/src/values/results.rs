@@ -17,6 +17,7 @@ use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
 use super::data::{
     access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyIntegerValues, PyNumericValues,
+    PyRawKeyValues,
 };
 use super::{
     data::{
@@ -994,6 +995,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
+        ScientificResult::StageFunnel(native) => wrap!(PyStageFunnelResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
         ScientificResult::Stat(native) => wrap!(PyStatResult, native),
@@ -1988,6 +1990,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
     module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyStageFunnelResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
@@ -2000,6 +2003,111 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFitParameters>()?;
     module.add_class::<PyFitCoefficients>()?;
     module.add_class::<PyFitDiagnostics>()
+}
+
+record!(
+    PyStageFunnelResult,
+    "StageFunnelResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StageFunnelResult
+);
+#[pymethods]
+impl PyStageFunnelResult {
+    #[getter]
+    fn encoding(&self) -> &'static str {
+        self.native.encoding().as_str()
+    }
+
+    #[getter]
+    fn stages(&self) -> PyRawKeyValues {
+        PyRawKeyValues {
+            native: self.native.stages().clone(),
+        }
+    }
+
+    #[getter]
+    fn series(&self) -> Option<PyRawKeyValues> {
+        self.native
+            .series()
+            .cloned()
+            .map(|native| PyRawKeyValues { native })
+    }
+
+    #[getter]
+    fn values(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.values().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_initial(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_initial().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_previous(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_previous().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_total(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_total().clone(),
+        }
+    }
+
+    #[getter]
+    fn top_widths(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.top_widths().clone(),
+        }
+    }
+
+    #[getter]
+    fn bottom_widths(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.bottom_widths().clone(),
+        }
+    }
+
+    #[getter]
+    fn heights(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.heights().clone(),
+        }
+    }
+
+    #[getter]
+    fn area_shares(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.area_shares().clone(),
+        }
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
 }
 
 record!(

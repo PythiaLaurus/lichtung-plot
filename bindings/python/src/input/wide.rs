@@ -356,7 +356,7 @@ macro_rules! distribution {
     clippy::too_many_arguments,
     reason = "shared sample form keeps both explicit modes"
 )]
-fn distribution_samples<K: kind::Series>(
+fn distribution_samples<K: kind::Series<SeriesMode = ()>>(
     data: Option<&Bound<'_, PyAny>>,
     category: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,

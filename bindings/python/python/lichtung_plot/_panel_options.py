@@ -93,6 +93,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "regression": {"x": "numeric", "y": "numeric"},
     "beeswarm": {"category": "category", "value": "numeric", "color": "numeric"},
     "waterfall": {"category": "category", "delta": "numeric"},
+    "stage_funnel": {"stage": "category", "value": "numeric", "series": "category"},
 }
 
 

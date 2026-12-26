@@ -45,7 +45,7 @@ macro_rules! all_families {
             [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, StageFunnel, Drawing $(,$additional)*]
             $($args)*
         }
     };
@@ -132,13 +132,15 @@ pub(crate) enum ElementRootSlot {
 impl ElementRootSlot {
     // Keep each primary callback in its own slot. A detached panel must
     // restore the exact formatter or transform, even for shared holders.
-    const PRIMARY: [Self; 9] = [
+    const PRIMARY: [Self; 11] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
         Self::PrimaryMark(CallbackSlot::ColorScale.index()),
         Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
         Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
         Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StageValueFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StagePercentFormat.index()),
         Self::PrimaryProjection(CallbackSlot::XScale.index()),
         Self::PrimaryProjection(CallbackSlot::YScale.index()),
         Self::PrimaryProjection(CallbackSlot::Coordinates.index()),
@@ -211,6 +213,8 @@ enum CallbackSlot {
     HistogramBins,
     Position,
     CurveFunction,
+    StageValueFormat,
+    StagePercentFormat,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -250,6 +254,8 @@ impl CallbackSlot {
             Self::HistogramBins => 24,
             Self::Position => 25,
             Self::CurveFunction => 26,
+            Self::StageValueFormat => 27,
+            Self::StagePercentFormat => 28,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -620,7 +626,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 27],
+    slots: [CallbackRoots; 29],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -1857,6 +1863,8 @@ impl PlotScopeRoots {
             CallbackSlot::HeatmapValues,
             CallbackSlot::EstimateLabels,
             CallbackSlot::TotalFormat,
+            CallbackSlot::StageValueFormat,
+            CallbackSlot::StagePercentFormat,
             CallbackSlot::PointAlphaFormat,
             CallbackSlot::LineAlphaFormat,
             CallbackSlot::FillAlphaFormat,

@@ -141,6 +141,7 @@ class ElementRole(_Enum):
     RAW_POINT = "raw_point"
     STRIP_POINT = "strip_point"
     BAR = "bar"
+    FUNNEL_STAGE = "funnel_stage"
     ERROR_BAR = "error_bar"
     ERROR_CAP = "error_cap"
     LIMIT_MARKER = "limit_marker"
