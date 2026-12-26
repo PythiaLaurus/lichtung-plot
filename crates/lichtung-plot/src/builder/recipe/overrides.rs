@@ -37,6 +37,7 @@ use crate::elements::model::{
 };
 use crate::elements::overlay::{DomainUse, ViewTarget};
 use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, PathCommand};
+use crate::elements::scene::CoordinateBinding;
 use crate::elements::scene::{
     AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
 };
@@ -5295,7 +5296,7 @@ struct PendingScientificLayer {
 }
 
 struct PendingAuthoredLayer {
-    geometry_columns: bool,
+    coordinate_binding: CoordinateBinding,
     slot: usize,
     name: Option<String>,
     elements: Vec<PendingElement>,
@@ -5352,7 +5353,7 @@ impl PendingAddedLayer {
         match self {
             Self::Authored(boxed) => {
                 let PendingAuthoredLayer {
-                    geometry_columns,
+                    coordinate_binding,
                     source_filters,
                     slot,
                     name,
@@ -5404,7 +5405,7 @@ impl PendingAddedLayer {
                         .map(|pending| pending.build(res))
                         .collect::<Result<Vec<_>>>()?;
                     let mut layer = AuthoredLayer::new(els);
-                    layer.geometry_columns = geometry_columns;
+                    layer.coordinate_binding = coordinate_binding;
                     layer.name = name;
                     layer.x = x.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y = y.map(|axis| axis.resolve(res)).transpose()?;
@@ -5631,7 +5632,7 @@ fn encode_added_layer(
     }
     let l = entry.as_authored().expect("authored added layer");
     let mut t = InlineTable::new();
-    if l.geometry_columns {
+    if l.coordinate_binding == CoordinateBinding::Geometry {
         t.insert("geometry_columns", Value::from(true));
     }
     if let Some(stat) = &l.stat {
@@ -6260,7 +6261,11 @@ fn decode_added_layer(
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {
-            geometry_columns: field(t, "geometry_columns", Some(false))?,
+            coordinate_binding: if field(t, "geometry_columns", Some(false))? {
+                CoordinateBinding::Geometry
+            } else {
+                CoordinateBinding::Separate
+            },
             coordinate_refs: super::anchor_units::layer_clip(t.get("coordinate_units"))?,
             source_filters: source_filters::read(
                 item,

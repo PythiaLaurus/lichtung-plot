@@ -3768,13 +3768,20 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
     }
 }
 
+/// Coordinate data represented by the bindings of one authored layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoordinateBinding {
+    Separate,
+    Geometry,
+}
+
 /// Authored layer holding ordered [`Element`] declarations plus independent
 /// columnar bindings (`x`, `y`, `hue`, `group`, `source_rows`, `endpoints`,
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
     /// The layer's actual coordinate bindings form one compound Geometry role.
-    pub(crate) geometry_columns: bool,
+    pub(crate) coordinate_binding: CoordinateBinding,
     // Regional factories exchange the bound columns at acquisition. Interpolation
     // parameters still refer to the original logical predictor and response.
     pub(crate) axis_order: crate::builder::AxisOrder,
@@ -3916,7 +3923,7 @@ impl AuthoredLayer {
 
     pub(crate) fn new(elements: Vec<Element>) -> Self {
         let mut layer = Self {
-            geometry_columns: false,
+            coordinate_binding: CoordinateBinding::Separate,
             axis_order: crate::builder::AxisOrder::Direct,
             stat: None,
             mapped_result: None,
@@ -3981,7 +3988,7 @@ impl AuthoredLayer {
                         layer.x = Some(x);
                         layer.y = Some(y);
                         el.kind = Element::point().kind;
-                        layer.geometry_columns = true;
+                        layer.coordinate_binding = CoordinateBinding::Geometry;
                     }
                     Geometry2D::Segments(cols) | Geometry2D::Rects(cols) => {
                         let [x0, b, c, y1] = cols.as_ref().clone();
@@ -3996,7 +4003,7 @@ impl AuthoredLayer {
                         } else {
                             Element::segment_template().kind
                         };
-                        layer.geometry_columns = true;
+                        layer.coordinate_binding = CoordinateBinding::Geometry;
                     }
                     _ => {}
                 }
@@ -4005,7 +4012,7 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn bound_geometry(&self) -> Option<Geometry2D> {
-        if !self.geometry_columns {
+        if self.coordinate_binding != CoordinateBinding::Geometry {
             return None;
         }
         let [el] = self.elements.as_slice() else {
@@ -4032,7 +4039,7 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
-            geometry_columns: self.geometry_columns,
+            coordinate_binding: self.coordinate_binding,
             axis_order: self.axis_order,
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
@@ -4393,7 +4400,7 @@ impl AuthoredLayer {
     }
 
     fn validate_binding_sets(&self) -> Result<()> {
-        if self.geometry_columns {
+        if self.coordinate_binding == CoordinateBinding::Geometry {
             let geometry = self.bound_geometry().ok_or_else(|| {
                 Error::Data("geometry requires a single point, segment or rectangle with complete coordinate columns".into())
             })?;
@@ -4412,7 +4419,7 @@ impl AuthoredLayer {
                         "columnar Geometry2D must own its layer; attach shapes separately".into(),
                     ))
                 }
-                ElementKind::Rects if !self.geometry_columns => {
+                ElementKind::Rects if self.coordinate_binding != CoordinateBinding::Geometry => {
                     return Err(Error::Data(
                         "rectangle records require geometry columns".into(),
                     ))

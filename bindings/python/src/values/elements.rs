@@ -874,8 +874,8 @@ impl PyPath2D {
                     Cmd::MoveTo(x, y) => ("M", x, y).into_pyobject(py)?.unbind(),
                     Cmd::LineTo(x, y) => ("L", x, y).into_pyobject(py)?.unbind(),
                     Cmd::QuadTo(a, b, x, y) => ("Q", a, b, x, y).into_pyobject(py)?.unbind(),
-                    Cmd::CubicTo(a, b, c, d, x, y) => {
-                        ("C", a, b, c, d, x, y).into_pyobject(py)?.unbind()
+                    Cmd::CubicTo(cx1, cy1, cx2, cy2, x, y) => {
+                        ("C", cx1, cy1, cx2, cy2, x, y).into_pyobject(py)?.unbind()
                     }
                     Cmd::Close => ("Z",).into_pyobject(py)?.unbind(),
                     Cmd::Arc(seg) => {
@@ -1319,6 +1319,10 @@ impl PyGeometry2D {
 
 #[pymethods]
 impl PyGeometry2D {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.inputs.traverse(&visit)
     }

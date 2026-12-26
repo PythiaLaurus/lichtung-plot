@@ -730,7 +730,7 @@ pub(crate) fn authored_layer_data(
             layer.source_rows.as_ref(),
         ));
     }
-    if !layer.geometry_columns {
+    if layer.coordinate_binding != crate::elements::scene::CoordinateBinding::Geometry {
         if let Some(x) = layer
             .x
             .as_ref()
@@ -748,7 +748,9 @@ pub(crate) fn authored_layer_data(
     }
     roles.authored_sources = sources;
     visit_auxiliary_columns(layer, |role, column| {
-        if !layer.geometry_columns || !matches!(role, Role::X0 | Role::X1 | Role::Y0 | Role::Y1) {
+        if layer.coordinate_binding != crate::elements::scene::CoordinateBinding::Geometry
+            || !matches!(role, Role::X0 | Role::X1 | Role::Y0 | Role::Y1)
+        {
             roles.axis(role, &column);
         }
     });

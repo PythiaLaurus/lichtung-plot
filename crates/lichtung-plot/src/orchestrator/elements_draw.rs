@@ -9090,6 +9090,19 @@ fn optional_finite_values_have_kept_row(
     finite_values_have_kept_row(values, row_mask)
 }
 
+fn geometry_has_kept_bounds(
+    geometry: &crate::elements::Geometry2D,
+    row_mask: Option<&[bool]>,
+) -> Result<bool> {
+    for slot in 0..geometry.len() {
+        crate::operation::checkpoint()?;
+        if kept_authored_row(row_mask, slot) && geometry.record_path(slot)?.bounds().is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn element_has_numeric_axis_value(
     element: &Element,
     horizontal: bool,
@@ -9127,17 +9140,8 @@ fn element_has_numeric_axis_value(
             let end = origin + extent;
             Ok(origin.is_finite() || end.is_finite())
         }
-        ElementKind::Rects => Ok(false), // trained from the four endpoint columns
         ElementKind::Geometry { geometry } if geometry.independent() => {
-            for slot in 0..geometry.len() {
-                crate::operation::checkpoint()?;
-                if kept_authored_row(row_mask, slot)
-                    && geometry.record_path(slot)?.bounds().is_some()
-                {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+            geometry_has_kept_bounds(geometry, row_mask)
         }
         ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
             Ok(geometry.to_path2d()?.bounds().is_some())
@@ -9645,6 +9649,24 @@ fn numeric_value_at(values: &crate::NumericValues, index: usize) -> bool {
     values.get(index).flatten().is_some_and(f64::is_finite)
 }
 
+fn has_projectable_rows(
+    layer: Option<&AuthoredLayer>,
+    axes: &[&AxisValues],
+    numeric: &[&crate::NumericValues],
+    minimum: usize,
+) -> Result<bool> {
+    let count = axes
+        .iter()
+        .map(|column| column.len())
+        .chain(numeric.iter().map(|column| column.len()))
+        .min()
+        .unwrap_or(0);
+    any_kept_rows(layer, count, minimum, |index| {
+        axes.iter().all(|column| axis_value_present(column, index))
+            && numeric.iter().all(|column| numeric_value_at(column, index))
+    })
+}
+
 fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) -> Result<bool> {
     let inline = |columns: &[&[f64]], minimum: usize| -> Result<bool> {
         let count = columns.iter().map(|column| column.len()).min().unwrap_or(0);
@@ -9652,26 +9674,8 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
             columns.iter().all(|column| column[index].is_finite())
         })
     };
-    let axes = |columns: &[&AxisValues], minimum: usize| -> Result<bool> {
-        let count = columns.iter().map(|column| column.len()).min().unwrap_or(0);
-        any_kept_rows(layer, count, minimum, |index| {
-            columns
-                .iter()
-                .all(|column| axis_value_present(column, index))
-        })
-    };
-    let mixed = |axes: &[&AxisValues], numeric: &[&crate::NumericValues], minimum: usize| {
-        let count = axes
-            .iter()
-            .map(|column| column.len())
-            .chain(numeric.iter().map(|column| column.len()))
-            .min()
-            .unwrap_or(0);
-        any_kept_rows(layer, count, minimum, |index| {
-            axes.iter().all(|column| axis_value_present(column, index))
-                && numeric.iter().all(|column| numeric_value_at(column, index))
-        })
-    };
+    let axes =
+        |columns: &[&AxisValues], minimum| has_projectable_rows(layer, columns, &[], minimum);
     Ok(match &element.kind {
         ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
             match (x.as_deref(), y.as_deref()) {
@@ -9713,7 +9717,9 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
             }
             _ => match layer {
                 Some(l) => match (&l.x, &l.y, &l.arc_radius, &l.arc_start, &l.arc_end) {
-                    (Some(x), Some(y), Some(r), Some(a), Some(b)) => mixed(&[x, y], &[r, a, b], 1)?,
+                    (Some(x), Some(y), Some(r), Some(a), Some(b)) => {
+                        has_projectable_rows(layer, &[x, y], &[r, a, b], 1)?
+                    }
                     _ => false,
                 },
                 None => false,
@@ -9722,7 +9728,9 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         ElementKind::Ribbon { x, lower, upper } => match (x, lower, upper) {
             (Some(x), Some(lower), Some(upper)) => inline(&[x, lower, upper], 2)?,
             _ => match layer.map(|l| (&l.x, &l.lower, &l.upper)) {
-                Some((Some(x), Some(lower), Some(upper))) => mixed(&[x], &[lower, upper], 2)?,
+                Some((Some(x), Some(lower), Some(upper))) => {
+                    has_projectable_rows(layer, &[x], &[lower, upper], 2)?
+                }
                 _ => false,
             },
         },

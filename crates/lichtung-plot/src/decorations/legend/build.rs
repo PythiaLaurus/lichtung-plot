@@ -67,26 +67,31 @@ fn reject_component_layout(element: &Element) -> Result<()> {
     Ok(())
 }
 
+fn validate_local_symbol(element: &Element) -> Result<()> {
+    reject_component_layout(element)?;
+    if element.closed_env.is_some() {
+        return Err(unsupported(
+            "must not return a host-bound read_element value",
+        ));
+    }
+    if element.range_effect.is_some() {
+        return Err(unsupported("must not use host or data range effects"));
+    }
+    if !element_local_fields_valid(element) {
+        return Err(unsupported(
+                "must return standalone local geometry without data or host coordinate spaces, paints, effects or clips",
+            ));
+    }
+    Ok(())
+}
+
 fn validate_build_element(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
     crate::data::source::reserve_source(&mut stack, 1)?;
     stack.push(root);
     while let Some(element) = stack.pop() {
         crate::operation::check()?;
-        reject_component_layout(element)?;
-        if element.closed_env.is_some() {
-            return Err(unsupported(
-                "must not return a host-bound read_element value",
-            ));
-        }
-        if element.range_effect.is_some() {
-            return Err(unsupported("must not use host or data range effects"));
-        }
-        if !element_local_fields_valid(element) {
-            return Err(unsupported(
-                "must return standalone local geometry without data or host coordinate spaces, paints, effects or clips",
-            ));
-        }
+        validate_local_symbol(element)?;
         match &element.kind {
             ElementKind::Point { x, y } | ElementKind::Line { x, y, .. } => {
                 if x.is_none() || y.is_none() {
