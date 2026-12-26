@@ -94,7 +94,7 @@ fn finish_axes(
     Ok(())
 }
 
-pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+fn capture_axes(source: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &source.payload;
     let mut axis_fields = InlineTable::new();
     for (index, key) in ["x", "y"].into_iter().enumerate() {
@@ -117,6 +117,12 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
         axis_fields,
         fields,
     )?;
+    Ok(())
+}
+
+pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+    let payload = &source.payload;
+    capture_axes(source, fields)?;
     for (key, format, reference) in [
         (
             "color_label_format",
@@ -132,14 +138,47 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         ),
         (
+            "bar_label_format",
+            payload
+                .bar_label_format
+                .as_deref()
+                .filter(|format| payload.bar_labels.is_some() || format.is_declarative()),
+            false,
+        ),
+        (
             "cell_value_format",
             payload
                 .cell_value_format
                 .as_deref()
-                .filter(|format| payload.heatmap_annotations || format.is_declarative()),
+                .filter(|format| source.heatmap_annotations_spec() || format.is_declarative()),
+            false,
+        ),
+        (
+            "proportion_format",
+            payload.proportion_format.as_deref(),
             false,
         ),
         ("total_format", payload.total_format.as_deref(), false),
+        (
+            "stage_value_format",
+            payload.stage_value_format.as_deref(),
+            false,
+        ),
+        (
+            "stage_percent_format",
+            payload.stage_percent_format.as_deref(),
+            false,
+        ),
+        (
+            "number_format",
+            payload.indicator.number_format.as_deref(),
+            false,
+        ),
+        (
+            "delta_format",
+            payload.indicator.delta_format.as_deref(),
+            false,
+        ),
     ] {
         capture_format(fields, key, format, reference)?;
     }
@@ -368,8 +407,14 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let color = read_format(fields, "color_label_format")?;
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
+    let bar_labels_fmt = read_format(fields, "bar_label_format")?;
     let totals = read_format(fields, "total_format")?;
+    let stage_values = read_format(fields, "stage_value_format")?;
+    let stage_percents = read_format(fields, "stage_percent_format")?;
+    let indicator_number = read_format(fields, "number_format")?;
+    let indicator_delta = read_format(fields, "delta_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+    let proportions = read_format(fields, "proportion_format")?;
     let cells = read_format(fields, "cell_value_format")?;
     let alpha = [
         read_format(fields, "point_alpha_label_format")?,
@@ -397,8 +442,44 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
             "estimate_label_format",
         )?
         .map(Arc::new);
+        payload.bar_label_format = apply_format(
+            bar_labels_fmt,
+            payload.bar_label_format.as_deref(),
+            "bar_label_format",
+        )?
+        .map(Arc::new);
         payload.total_format =
             apply_format(totals, payload.total_format.as_deref(), "total_format")?.map(Arc::new);
+        payload.stage_value_format = apply_format(
+            stage_values,
+            payload.stage_value_format.as_deref(),
+            "stage_value_format",
+        )?
+        .map(Arc::new);
+        payload.stage_percent_format = apply_format(
+            stage_percents,
+            payload.stage_percent_format.as_deref(),
+            "stage_percent_format",
+        )?
+        .map(Arc::new);
+        payload.indicator.number_format = apply_format(
+            indicator_number,
+            payload.indicator.number_format.as_deref(),
+            "number_format",
+        )?
+        .map(Arc::new);
+        payload.indicator.delta_format = apply_format(
+            indicator_delta,
+            payload.indicator.delta_format.as_deref(),
+            "delta_format",
+        )?
+        .map(Arc::new);
+        payload.proportion_format = apply_format(
+            proportions,
+            payload.proportion_format.as_deref(),
+            "proportion_format",
+        )?
+        .map(Arc::new);
         payload.cell_value_format = apply_format(
             cells,
             payload.cell_value_format.as_deref(),
@@ -539,7 +620,7 @@ fn drawing_layer_non_numeric(source: &dyn TableLike, horizontal: bool) -> bool {
     }
 }
 
-pub(super) fn project(
+fn project_axes(
     source: &dyn TableLike,
     kind: crate::spec::PlotKind,
     target: &mut InlineTable,
@@ -626,10 +707,25 @@ pub(super) fn project(
     let edits = super::super::overrides::read_local_axis_overrides(source)?;
     let floating = super::super::overrides::read_floating_axes(source)?;
     finish_axes(&specs, &secondary, &floating, &edits, axis_fields, target)?;
+    Ok(())
+}
+
+pub(super) fn project(
+    source: &dyn TableLike,
+    kind: crate::spec::PlotKind,
+    target: &mut InlineTable,
+) -> Result<()> {
+    project_axes(source, kind, target)?;
     for (key, reference_unit) in [
         ("color_label_format", true),
         ("estimate_label_format", false),
+        ("bar_label_format", false),
         ("total_format", false),
+        ("stage_value_format", false),
+        ("stage_percent_format", false),
+        ("number_format", false),
+        ("delta_format", false),
+        ("proportion_format", false),
         ("cell_value_format", false),
         ("point_alpha_label_format", false),
         ("line_alpha_label_format", false),

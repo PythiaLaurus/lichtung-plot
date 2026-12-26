@@ -998,9 +998,10 @@ fn reconcile_primary(
     for id in members {
         crate::operation::check()?;
         let panel = &panels[id.slot];
-        if panel.source.kind() == crate::spec::PlotKind::Drawing
-            && panel.policy.linked_axes[side].is_none()
-            && !panel.source.drawing_axes_spec().contains(&group.axis)
+        if panel.source.kind() == crate::spec::PlotKind::Indicator
+            || (panel.source.kind() == crate::spec::PlotKind::Drawing
+                && panel.policy.linked_axes[side].is_none()
+                && !panel.source.drawing_axes_spec().contains(&group.axis))
         {
             return Err(Error::Data(
                 format!("canvas {label}-range group requires a declared {name}").into(),

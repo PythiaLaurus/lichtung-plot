@@ -1539,6 +1539,20 @@ Line. `get_series_key()` reads the setting back. `host.overlay(model)` inherits
 it; `host.overlay_with(model, Overlay::default().key(LayerKey::Auto))` resets
 it for that attachment. `LayerKey` and `Overlay` live in `elements`.
 
+#### Supplied crossbars
+
+`Element::crossbar(x, lower, middle, upper)` (Python `Element.crossbar(...)`)
+renders supplied box bounds (`BoxBody`) and a supplied middle line
+(`MiddleLine`) as an ordinary 2D layer element—never estimating a median,
+whiskers, or outliers. Supply direct values, select columns with
+`area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)`
+(or `LayerAdapter::x/lower/middle/upper/notches` in ndarray and Polars), or
+bind `after_stat(...)` fields from a statistical layer. Optional paired
+notches (`.notches(nlo, nhi)`, `notch_width_ratio`, `notches_enabled`),
+explicit `body_width(MarkWidth)`, `Position::dodge()`, and horizontal
+orientation preserve original units and row keys, round-trip through recipes,
+and omit `MiddleLine` cleanly when clipped outside the axis window.
+
 For example, place `Element::text(Text::math(r"\frac{11}{23}"))` to lay out a
 new fraction at the destination. To reuse the exact fraction you already
 rendered, pass its `DrawnElement` to `Element::frozen`. The fragment keeps the

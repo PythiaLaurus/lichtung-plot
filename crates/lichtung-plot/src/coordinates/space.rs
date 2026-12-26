@@ -1002,7 +1002,7 @@ pub enum DataClip {
     /// Clip to an arbitrary curved or polygonal region (preserving holes and fill rule).
     Path {
         /// Clipping shape geometry (may be explicitly empty).
-        shape: Geometry2D,
+        shape: crate::elements::Path2D,
         /// Optional coordinate space override for the clip shape.
         transform: Option<Transform2D>,
     },
@@ -1012,7 +1012,7 @@ impl DataClip {
     /// Construct a path/polygon clip region (`Path2D`, `Polygon`, `MultiPolygon`, or `Geometry2D`).
     pub fn path(shape: impl Into<Geometry2D>) -> Result<Self> {
         Ok(Self::Path {
-            shape: shape.into(),
+            shape: shape.into().to_path2d()?,
             transform: None,
         })
     }

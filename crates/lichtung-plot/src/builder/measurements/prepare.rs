@@ -137,7 +137,7 @@ impl PlotDescription {
             .chain(self.measured_layers(side, key))
         {
             if plot.stack_share_side() == Some(side) {
-                visit(plot.source_unit(side), "stackplot share")?;
+                visit(plot.source_unit(side), "stack share")?;
             }
             if plot.custom_bar_axis(side) {
                 visit(plot.source_unit(side).or(host), "custom bar estimate")?;
@@ -652,6 +652,24 @@ impl PlotDescription {
                 host,
                 true,
                 |owner, unit, column| {
+                    if side == 1
+                        && matches!(owner.input_ref(), PlotInput::PartialDependence(_))
+                        && owner
+                            .measurement(side)
+                            .is_some_and(|v| std::ptr::eq(column, v))
+                    {
+                        if let Some(from) = unit {
+                            let result = crate::plots::DependenceResult::prepare(owner)?;
+                            include_extent(
+                                &mut domain,
+                                from,
+                                source,
+                                relation,
+                                result.display_extent(),
+                            )?;
+                        }
+                        return Ok(());
+                    }
                     let rows = owner.payload.measurement_rows[side].as_deref().filter(|_| {
                         owner
                             .measurement(side)
@@ -997,8 +1015,9 @@ impl PlotDescription {
         // preparation without passing through the unit setters.
         if matches!(
             self.input_ref(),
-            PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
-        ) {
+            PlotInput::PartialDependence(_) | PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
+        ) || self.stack_share_side() == Some(side)
+        {
             self.validate_measurement_declaration(side)?;
         }
         let source = self.source_unit(side).or(inherited).cloned();
@@ -1035,6 +1054,7 @@ impl PlotDescription {
             let stack = matches!(
                 self.input_ref(),
                 PlotInput::Stackplot(_)
+                    | PlotInput::Horizon { .. }
                     | PlotInput::Area { .. }
                     | PlotInput::Ribbon { .. }
                     | PlotInput::FillBetween { .. }
@@ -1086,12 +1106,13 @@ impl PlotDescription {
             if let Some(source) = &source {
                 // The estimator groups in the authored representation. Convert
                 // only the finished anchors, independently of the response.
-                if !native && !stack {
+                if !native && !stack && !shares {
                     let input = Arc::make_mut(&mut payload.input);
                     if !payload.position.steps().is_empty()
                         || matches!(
                             input,
                             PlotInput::Waterfall { .. }
+                                | PlotInput::StageFunnel { .. }
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
@@ -1100,6 +1121,8 @@ impl PlotDescription {
                                 | PlotInput::Eventplot { .. }
                                 | PlotInput::Timeline { .. }
                                 | PlotInput::Ohlc { .. }
+                                | PlotInput::EllipseSamples { .. }
+                                | PlotInput::SuppliedEllipse { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1107,6 +1130,45 @@ impl PlotDescription {
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
+                    if payload.bar_labels.is_some() {
+                        match input {
+                            PlotInput::Bar { input: bar, .. } if logical == 1 => {
+                                match &bar.source {
+                                    BarSource::Estimates { values, .. }
+                                    | BarSource::Intervals { values, .. } => {
+                                        payload.bar_source_values = Some(values.clone());
+                                    }
+                                    BarSource::Spans {
+                                        start: AxisValues::Numeric(s),
+                                        end: AxisValues::Numeric(e),
+                                        ..
+                                    } => {
+                                        payload.bar_source_span_start = Some(s.clone());
+                                        payload.bar_source_span_end = Some(e.clone());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            PlotInput::HorizontalBar { input: bar, .. } if logical == 0 => {
+                                match &bar.source {
+                                    BarSource::Estimates { values, .. }
+                                    | BarSource::Intervals { values, .. } => {
+                                        payload.bar_source_values = Some(values.clone());
+                                    }
+                                    BarSource::Spans {
+                                        start: AxisValues::Numeric(s),
+                                        end: AxisValues::Numeric(e),
+                                        ..
+                                    } => {
+                                        payload.bar_source_span_start = Some(s.clone());
+                                        payload.bar_source_span_end = Some(e.clone());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     if matches!(input, PlotInput::Stairs { .. }) {
                         convert_stairs_measurement(
                             input,
@@ -1469,6 +1531,9 @@ impl PlotInput {
                     Self::retain_samples(value, source);
                 }
             }
+            Self::EllipseSamples { x, y, .. } => {
+                convert(if side == 0 { x } else { y }, source, target, relation)?;
+            }
             Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
@@ -1542,6 +1607,11 @@ impl PlotInput {
                             convert_delta(plus, source, target, relation, rows)?;
                         }
                     }
+                    BarSource::Counts { weights } => {
+                        if let Some(crate::stats::FitWeights::Numeric(weights)) = weights {
+                            Self::retain_addends(weights, source, target, relation)?;
+                        }
+                    }
                 }
             }
             Self::Coefficient { input, .. } => {
@@ -1600,13 +1670,17 @@ impl PlotInput {
                 }
             }
             // The prepared producer maps its finished fields.
-            Self::Timeline { .. }
+            Self::PartialDependence(_)
+            | Self::StageFunnel { .. }
+            | Self::Timeline { .. }
             | Self::Ohlc { .. }
             | Self::Stackplot(_)
+            | Self::Horizon { .. }
             | Self::Area { .. }
             | Self::Ribbon { .. }
             | Self::FillBetween { .. }
             | Self::Drawing
+            | Self::Indicator(_)
             | Self::LineFunction(_)
             | Self::LinePathFunction(_)
             | Self::Stairs { .. }
@@ -1624,8 +1698,15 @@ impl PlotInput {
             | Self::Violin { .. }
             | Self::ViolinCurves { .. }
             | Self::Ridgeline { .. }
-            | Self::RidgelineCurves { .. } => {}
-            Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
+            | Self::SuppliedEllipse { .. }
+            | Self::RidgelineCurves { .. }
+            | Self::Euler { .. }
+            | Self::Upset { .. } => {}
+            Self::Waffle(_)
+            | Self::Matrix { .. }
+            | Self::Table(_)
+            | Self::Heatmap { .. }
+            | Self::CalendarHeatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(
                         "this producer requires a conversion of its computed geometry".into(),

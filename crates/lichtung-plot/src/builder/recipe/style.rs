@@ -85,9 +85,18 @@ const FIELDS: &[&str] = &[
     "overlap",
     "style",
     "interaction_connectors",
+    "order",
+    "start",
+    "gap",
     "waterfall_connectors",
     "waterfall_terminal_total",
     "waterfall_direction_cues",
+    "encoding",
+    "stage_funnel_connectors",
+    "stage_funnel_show_values",
+    "stage_funnel_percent_labels",
+    "stage_value_format",
+    "stage_percent_format",
     "legend",
     "legend_content",
     "legend_composition",
@@ -95,8 +104,11 @@ const FIELDS: &[&str] = &[
     "histogram_element",
     "bar_width",
     "bar_align",
+    "bar_labels",
     "point_outline_visible",
     "markers_visible",
+    "markers_at",
+    "marker_distance",
     "color_by_sign",
     "zero_line",
     "text_layouts",
@@ -106,9 +118,13 @@ const FIELDS: &[&str] = &[
     "color_label_format",
     "estimate_labels",
     "estimate_label_format",
+    "bar_label_format",
     "total_format",
+    "number_format",
+    "delta_format",
     "heatmap_annotations",
     "cell_value_format",
+    "proportion_format",
     "point_alpha_label_format",
     "line_alpha_label_format",
     "fill_alpha_label_format",
@@ -133,6 +149,7 @@ const FIELDS: &[&str] = &[
     "primary_visible",
     "point_color",
     "point_size",
+    "line_color",
     "line_width",
     "point_shape_override",
     "point_outline_stroke",
@@ -435,7 +452,11 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
+    if description.kind() == PlotKind::Waffle {
+        payload.waffle.capture_layout(fields);
+    }
     payload.waterfall_display.capture(fields);
+    payload.stage_funnel_display.capture(fields);
     authored(
         fields,
         "legend_composition",
@@ -465,8 +486,17 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         fields,
         "markers_visible",
         &payload.markers_visible,
-        &(description.kind != PlotKind::Step),
+        &description.kind.markers_visible_by_default(),
     );
+    if !matches!(&payload.markers_at,Some(crate::elements::MarkerSelection::Slots(s)) if matches!(s.get_rule(),crate::elements::IntervalRule::Mask(_)))
+    {
+        super::intervals::capture_markers(
+            payload.markers_at.as_ref(),
+            fields,
+            &mut super::Capture::new(),
+            "style",
+        )?;
+    }
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
     if let Some(value) = &payload.categorical_color_scale {
@@ -505,6 +535,15 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
 }
 
 fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+    if let Some(input) = description.payload.path_color.as_ref().filter(|p| {
+        matches!(
+            p.channel(),
+            crate::scales::ColorChannel::Literal(_) | crate::scales::ColorChannel::Fixed(_)
+        )
+    }) {
+        super::overrides::capture_path_color(input, &mut super::Capture::new(), "style", fields)?;
+    }
+
     let payload = &description.payload;
     if let Some(vis) = payload.primary_visible {
         fields.insert("primary_visible", Value::from(vis));
@@ -787,6 +826,10 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         .get("primary_visible")
         .map(|it| bool::decode(it, None))
         .transpose()?;
+    let path_color = fields
+        .get("line_color")
+        .map(super::overrides::read_path_style)
+        .transpose()?;
     let point_color: Option<crate::Color> = fields
         .get("point_color")
         .map(|it| {
@@ -861,6 +904,18 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         .unwrap_or_default();
     Ok(Box::new(move |description| {
         apply_v04_channels(description, kind, point_color, point_size, line_width)?;
+        if path_color.is_some()
+            || description.payload.path_color.as_ref().is_some_and(|p| {
+                matches!(
+                    p.channel(),
+                    crate::scales::ColorChannel::Literal(_) | crate::scales::ColorChannel::Fixed(_)
+                )
+            })
+        {
+            description.payload_mut().path_color = path_color;
+            description.renew_role(crate::data::DataRole::LineColor);
+        }
+
         description.set_primary_visible(primary_visible);
         description.set_primary_point_shape(point_shape_override);
         description.set_primary_point_outline(resolved_outline_stroke);
@@ -884,7 +939,7 @@ fn check_color_reference(
             (Some(from), Some(to)) => {
                 from.converter_in(
                     to,
-                    description.scale_relation(&description.color_channel().into()),
+                    description.scale_relation(&description.primary_color_channel().into()),
                 )
                 .map_err(|e| e.with_prefix("continuous_color_scale"))?;
             }
@@ -908,6 +963,31 @@ fn check_color_reference(
     Ok(())
 }
 
+fn read_bar_style(fields: &dyn TableLike) -> Result<StyleEdit> {
+    let bar_width = fields
+        .get("bar_width")
+        .map(crate::recipe::bar_controls::decode_static_width)
+        .transpose()?;
+    let bar_align = fields
+        .get("bar_align")
+        .map(crate::recipe::bar_controls::decode_static_align)
+        .transpose()?
+        .unwrap_or_default();
+    let bar_labels = fields
+        .get("bar_labels")
+        .map(crate::recipe::bar_labels::decode_static)
+        .transpose()?;
+    Ok(Box::new(move |description| {
+        let payload = description.payload_mut();
+        payload.bar_width = bar_width;
+        payload.bar_align = bar_align;
+        if let Some(labels) = bar_labels {
+            payload.bar_labels = Some(labels);
+        }
+        Ok(())
+    }))
+}
+
 fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let prose = read_prose(fields)?;
     let input = input_paint(fields, kind)?;
@@ -920,7 +1000,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
         .transpose()?;
+    let waffle = crate::input::waffle::WaffleSpec::read(fields)?;
     let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
+    let stage_funnel_display = super::StageFunnelDisplayPatch::read(fields)?;
     let legend_composition = field(
         fields,
         "legend_composition",
@@ -934,17 +1016,14 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         "histogram_element",
         Some(HistogramElement::default()),
     )?;
-    let bar_width = fields
-        .get("bar_width")
-        .map(crate::recipe::bar_controls::decode_static_width)
-        .transpose()?;
-    let bar_align = fields
-        .get("bar_align")
-        .map(crate::recipe::bar_controls::decode_static_align)
-        .transpose()?
-        .unwrap_or_default();
+    let apply_bar_style = read_bar_style(fields)?;
     let outline = field(fields, "point_outline_visible", Some(true))?;
-    let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
+    let markers_at = super::intervals::marker_style(fields)?;
+    let markers = field(
+        fields,
+        "markers_visible",
+        Some(kind.markers_visible_by_default()),
+    )?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
     let layouts = field(fields, "text_layouts", Some(TextRoles::default()))?;
@@ -979,16 +1058,23 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
+        payload.waffle.order = waffle.order;
+        payload.waffle.start = waffle.start;
+        payload.waffle.gap = waffle.gap;
         waterfall_display.apply(&mut payload.waterfall_display);
+        stage_funnel_display.apply(&mut payload.stage_funnel_display);
         payload.legend_policy = legend;
         if let Some(style) = content {
             style.apply(&mut payload.legend_content)?;
         }
         payload.bar_spacing = bar_spacing;
         payload.histogram_element = histogram_element;
-        payload.bar_width = bar_width;
-        payload.bar_align = bar_align;
         payload.markers_visible = markers;
+        if markers_at.is_some()
+            || !matches!(&payload.markers_at,Some(crate::elements::MarkerSelection::Slots(s)) if matches!(s.get_rule(),crate::elements::IntervalRule::Mask(_)))
+        {
+            payload.markers_at = markers_at;
+        }
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
         layouts.apply_visual(&mut payload.text_layouts);
@@ -996,6 +1082,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
+        apply_bar_style(description)?;
         description.capture_size_reference();
         description.capture_width_reference();
         description.capture_color_reference();
@@ -1047,14 +1134,18 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "line_width_label"
                     | "series_key" => ctx.reference::<ProseStyle>(),
                     "labels_at" => super::point_labels::style_schema(ctx),
+                    "bar_labels" => crate::recipe::bar_labels::style_schema(ctx),
                     "added_layers" => guide_text::schema(ctx),
                     "color_label_format"
                     | "estimate_label_format"
-                    | "cell_value_format"
+                    | "bar_label_format"
+                    | "cell_value_format" | "proportion_format"
                     | "point_alpha_label_format"
                     | "line_alpha_label_format"
                     | "fill_alpha_label_format"
-                    | "total_format" => NumericFormat::style_schema(ctx),
+                    | "total_format"
+                    | "stage_value_format"
+                    | "stage_percent_format" | "number_format" | "delta_format" => NumericFormat::style_schema(ctx),
                     super::matrix_numbers::FIELD => super::matrix_numbers::style_schema(ctx),
                     "point_alpha" | "line_alpha" | "fill_alpha" => {
                         super::opacity::style_schema(ctx)
@@ -1253,6 +1344,19 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
 
 fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
+    if let Some(channel) = source.get("line_color").and_then(Item::as_table_like) {
+        if matches!(
+            channel
+                .get("vertices")
+                .or_else(|| channel.get("segments"))
+                .and_then(Item::as_table_like)
+                .and_then(|t| t.get("kind"))
+                .and_then(Item::as_str),
+            Some("fixed" | "literal")
+        ) {
+            copy_fields(source, style, &["line_color"])?;
+        }
+    }
     if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         if let Some(pc) = source.get("point_color") {
             if pc
@@ -1335,6 +1439,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "stack_ratio",
             "layout",
             "interaction_connectors",
+            "order",
+            "start",
+            "gap",
             "waterfall_connectors",
             "waterfall_terminal_total",
             "waterfall_direction_cues",
@@ -1348,6 +1455,13 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "zero_line",
         ],
     )?;
+    if !source
+        .get("markers_at")
+        .and_then(Item::as_table_like)
+        .is_some_and(|t| t.contains_key("mask"))
+    {
+        copy_fields(source, &mut style, &["markers_at", "marker_distance"])?;
+    }
     if let Some(item) = source.get("bar_spacing") {
         if crate::recipe::bar_controls::decode_static_spacing(item).is_ok() {
             if let Some(value) = item.as_value().cloned() {
@@ -1359,6 +1473,13 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         if crate::recipe::bar_controls::decode_static_width(item).is_ok() {
             if let Some(value) = item.as_value().cloned() {
                 style.insert("bar_width", value);
+            }
+        }
+    }
+    if let Some(item) = source.get("bar_labels") {
+        if crate::recipe::bar_labels::decode_static(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_labels", value);
             }
         }
     }

@@ -26,6 +26,7 @@ pub(crate) mod measurements;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
+mod path_color;
 mod scale_units;
 mod secondary_units;
 pub(crate) use scale_units::ScalePlan;
@@ -479,7 +480,9 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
     marker: PhantomData<K>,
 }
 
+mod confusion;
 pub(crate) mod data_access;
+mod dependence;
 pub(crate) mod description;
 pub use description::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub(crate) mod recipe;
@@ -599,11 +602,11 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::pair(x.into(), y.into(), false)?))
     }
 
-    /// Construct a scatter plot accepting numeric or exact temporal axes.
+    /// Construct a scatter plot accepting numeric, categorical, or exact temporal axes.
     #[must_use]
     pub fn scatter(
-        x: impl crate::data::QuantitativeAxis,
-        y: impl crate::data::QuantitativeAxis,
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
     ) -> Plot<crate::kind::Scatter> {
         Self::new(PlotInput::Scatter {
             cells: false,
@@ -749,6 +752,26 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an Euler set-intersection plot from an ordered [`crate::data::SetMembership`].
+    #[must_use]
+    pub fn euler(membership: crate::data::SetMembership) -> Plot<crate::kind::Euler> {
+        Self::new(PlotInput::Euler {
+            membership,
+            weights: None,
+            spec: crate::plots::euler::EulerSpec::default(),
+        })
+    }
+
+    /// Construct an UpSet set-intersection plot from an ordered [`crate::data::SetMembership`].
+    #[must_use]
+    pub fn upset(membership: crate::data::SetMembership) -> Plot<crate::kind::Upset> {
+        Self::new(PlotInput::Upset {
+            membership,
+            weights: None,
+            spec: crate::plots::upset::UpsetSpec::default(),
+        })
+    }
+
     /// Construct an OHLC candlestick or tick-bar plot from aligned time and price columns.
     #[must_use]
     pub fn ohlc(
@@ -818,6 +841,11 @@ impl Plot<crate::kind::Any> {
     #[must_use]
     pub fn area(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Area> {
         Self::new(PlotInput::Area { x: x.into(), value })
+    }
+    /// Fold signed deviations into equal-width bands on one strip per group.
+    #[must_use]
+    pub fn horizon(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Horizon> {
+        Self::new(PlotInput::Horizon { x: x.into(), value })
     }
 
     /// Construct an ordered ribbon band between `lower` and `upper` (`lower <= upper`).
@@ -892,10 +920,11 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
     }
 
-    /// Construct an ordered line plot accepting numeric or exact temporal axes.
+    /// Construct an ordered line plot accepting numeric, categorical, or exact temporal x-axis
+    /// and numeric or exact temporal y-axis.
     #[must_use]
     pub fn line(
-        x: impl crate::data::QuantitativeAxis,
+        x: impl Into<AxisValues>,
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Line> {
         Self::new(PlotInput::Line {
@@ -988,6 +1017,14 @@ impl Plot<crate::kind::Any> {
             weights: None,
             sampling_units: None,
         })
+    }
+
+    /// Display supplied individual or population response paths.
+    #[must_use]
+    pub fn partial_dependence(
+        input: crate::plots::DependenceInput,
+    ) -> Plot<crate::kind::PartialDependence> {
+        Self::new(PlotInput::PartialDependence(Box::new(input)))
     }
 
     /// Construct explicit-group repeated trajectories.
@@ -1178,6 +1215,12 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Render a validated classification table with the native heatmap producer.
+    #[must_use]
+    pub fn confusion_matrix(input: crate::ConfusionInput) -> Plot<crate::kind::ConfusionMatrix> {
+        Self::new(input.into_input())
+    }
+
     /// Construct a categorical heatmap.
     #[must_use]
     pub fn heatmap(
@@ -1185,7 +1228,24 @@ impl Plot<crate::kind::Any> {
         y: CategoryValues,
         fill: NumericValues,
     ) -> Plot<crate::kind::Heatmap> {
-        Self::new(PlotInput::Heatmap { x, y, fill })
+        Self::new(PlotInput::Heatmap {
+            x,
+            y,
+            fill,
+            confusion: None,
+        })
+    }
+
+    /// Construct a Gregorian calendar heatmap from civil dates or exact instants and numeric values.
+    #[must_use]
+    pub fn calendar_heatmap(
+        dates: impl Into<AxisValues>,
+        values: NumericValues,
+    ) -> Plot<crate::kind::CalendarHeatmap> {
+        Self::new(PlotInput::CalendarHeatmap {
+            dates: dates.into(),
+            values,
+        })
     }
 
     /// Construct a vertical bar plot.
@@ -1380,6 +1440,49 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Raincloud { input })
     }
 
+    /// Fit an explicitly scaled statistical ellipse or draw a data-distance circle.
+    #[must_use]
+    pub fn data_ellipse(
+        x: NumericValues,
+        y: NumericValues,
+        spec: crate::stats::EllipseSpec,
+    ) -> Plot<crate::kind::DataEllipse> {
+        Self::new(PlotInput::EllipseSamples {
+            x,
+            y,
+            weights: None,
+            mode: crate::plots::ellipse::EllipseMode::Data(spec),
+        })
+    }
+
+    /// Draw n_std multiples of paired sample standard deviations along principal axes.
+    #[must_use]
+    pub fn covariance_ellipse(
+        x: NumericValues,
+        y: NumericValues,
+        n_std: f64,
+    ) -> Plot<crate::kind::CovarianceEllipse> {
+        Self::new(PlotInput::EllipseSamples {
+            x,
+            y,
+            weights: None,
+            mode: crate::plots::ellipse::EllipseMode::Scatter(n_std),
+        })
+    }
+    /// Draw a supplied covariance matrix without fitting observations.
+    #[must_use]
+    pub fn covariance_ellipse_from_covariance(
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+    ) -> Plot<crate::kind::CovarianceEllipse> {
+        Self::new(PlotInput::SuppliedEllipse {
+            center,
+            covariance,
+            n_std,
+            weights: None,
+        })
+    }
     /// Construct a regression plot.
     #[must_use]
     pub fn regression(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Regression> {
@@ -1482,6 +1585,11 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an integer grid from exact counts or a mass distribution.
+    #[must_use]
+    pub fn waffle(input: crate::plots::WaffleInput) -> Plot<crate::kind::Waffle> {
+        Self::new(PlotInput::Waffle(input))
+    }
     /// Construct a cumulative signed-delta waterfall plot.
     #[must_use]
     pub fn waterfall(
@@ -1518,10 +1626,112 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a standalone ordered stage funnel plot.
+    ///
+    /// Preserves supplied stage order, nonnegative quantities, and optional `.series(...)`
+    /// grouping without merging distinct raw keys by display text. Use
+    /// `.encoding(StageFunnelEncoding::Area)` for polygon-area proportionality,
+    /// `.connectors(true)` for adjacent stage bridges, `.show_values(true)` for quantity labels,
+    /// and `.percent_labels(...)` for per-series retention or share percentages.
+    #[must_use]
+    pub fn stage_funnel(
+        stage: CategoryValues,
+        value: NumericValues,
+    ) -> Plot<crate::kind::StageFunnel> {
+        Self::new(PlotInput::StageFunnel {
+            stage,
+            value,
+            series: None,
+        })
+    }
+
+    /// Draw supplied geometry on a Cartesian pair of trained axes. The
+    /// declaration is the first added layer; there is no statistical primary.
+    pub fn geometry(
+        shapes: crate::elements::Geometry2D,
+    ) -> crate::Result<Plot<crate::kind::Drawing>> {
+        use crate::coordinates::AxisRef;
+        Self::drawing()
+            .axes([AxisRef::X, AxisRef::Y])?
+            .add(crate::Layer::geometry(shapes)?)
+    }
+
     /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
     #[must_use]
     pub fn drawing() -> Plot<crate::kind::Drawing> {
         Self::new(PlotInput::Drawing)
+    }
+
+    /// Construct a single-metric `Indicator` plot displaying a scalar primary value.
+    ///
+    /// Accepts `f64`, signed/unsigned integers, [`crate::data::ExactInteger`],
+    /// [`crate::units::Quantity`], or [`crate::plots::IndicatorScalar`].
+    #[must_use]
+    pub fn indicator(
+        value: impl Into<crate::plots::IndicatorScalar>,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::Scalar(value.into()),
+                reference: None,
+                delta: None,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from a precomputed supplied delta.
+    ///
+    /// Renders only `ElementRole::IndicatorDelta` without inventing or inverting a primary value.
+    #[must_use]
+    pub fn indicator_delta(
+        delta: impl Into<crate::plots::IndicatorScalar>,
+        kind: crate::plots::Delta,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::DeltaValue {
+                delta: delta.into(),
+                kind,
+                invalid_delta_edit: false,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from a numeric observation column
+    /// using an explicit [`crate::plots::IndicatorReduction`].
+    #[must_use]
+    pub fn indicator_values(
+        values: NumericValues,
+        reduction: crate::plots::IndicatorReduction,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::NumericColumn {
+                    values,
+                    reduction,
+                },
+                reference: None,
+                delta: None,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from an exact integer observation column
+    /// using an explicit [`crate::plots::IndicatorReduction`].
+    #[must_use]
+    pub fn indicator_integers(
+        values: crate::data::IntegerValues,
+        reduction: crate::plots::IndicatorReduction,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::IntegerColumn {
+                    values,
+                    reduction,
+                },
+                reference: None,
+                delta: None,
+            },
+        ))
     }
 }
 

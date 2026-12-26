@@ -440,6 +440,9 @@ fn format_panel_path(path: &PanelPath) -> String {
             PanelStep::Marginal(region) => {
                 write!(out, "marginal({region:?})").expect("string write");
             }
+            PanelStep::UpsetAttribute(index) => {
+                write!(out, "upset_attribute({index})").expect("string write");
+            }
             PanelStep::Inset(index) => {
                 write!(out, "inset({index})").expect("string write");
             }
@@ -566,6 +569,8 @@ fn entry_index_key(entry: &PreparedGuideEntry) -> Option<EntryIndexKey> {
         },
         GuideEntryIdentity::Authored(_)
         | GuideEntryIdentity::BarSign { .. }
+        | GuideEntryIdentity::Horizon { .. }
+        | GuideEntryIdentity::Dependence { .. }
         | GuideEntryIdentity::DumbbellEndpoint { .. }
         | GuideEntryIdentity::RegressionObservation
         | GuideEntryIdentity::RegressionFit { .. }

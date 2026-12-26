@@ -12,6 +12,12 @@ struct Member<'a> {
     values: &'a NumericValues,
 }
 
+impl Member<'_> {
+    fn unit(&self) -> Option<&Unit> {
+        self.plot.scale_column_unit(&self.key, self.values)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ScalePlan<'a> {
     nodes: Vec<Member<'a>>,
@@ -116,7 +122,7 @@ impl<'a> ScalePlan<'a> {
 fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
     let Some(reference) = members
         .iter()
-        .filter_map(|m| m.values.get_unit())
+        .filter_map(Member::unit)
         .min_by_key(|u| u.expression())
     else {
         return Ok(None);
@@ -124,7 +130,7 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
     let mut policy: Option<&UnitTarget> = None;
     let mut mixed = false;
     for m in members {
-        let source = m.values.get_unit().ok_or_else(|| {
+        let source = m.unit().ok_or_else(|| {
             Error::Data(
                 format!(
                     "full scale_group member {} {:?} has no source unit",
@@ -164,8 +170,7 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
     };
     if let Some(fixed) = policy.fixed_unit() {
         for m in members {
-            m.values
-                .get_unit()
+            m.unit()
                 .expect("checked source")
                 .converter_in(fixed, m.plot.inherited_relation(&m.key))
                 .map_err(|e| {
@@ -181,8 +186,7 @@ fn target(members: &[Member<'_>]) -> Result<Option<Unit>> {
                 .training_bounds(&m.key, m.values, policy, super::TrainingSlots::Resolve)?
         {
             let d = m
-                .values
-                .get_unit()
+                .unit()
                 .expect("checked source")
                 .converter_to(reference)?
                 .convert_interval(d)?;

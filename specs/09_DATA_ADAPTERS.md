@@ -133,6 +133,7 @@ from lengths or a similar upstream plotting signature.
 | Ribbon | x, lower, upper | Ordered filled envelope (`lower <= upper`, no center, `ElementRole::Band`) with optional aligned boolean `where_true(mask)`, `FillInterpolate`, and `Orientation`. |
 | FillBetween | x, first, second | Filled region between two crossing curves (`ElementRole::Area`) with optional `FillCondition::{Above, Below, Mask}`, `FillInterpolate`, and `Orientation`. |
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
+| PartialDependence | grid, individual and individual_ids or average | `individual(grid, ice, ids)` accepts a matrix. `individual_from_data(source, ids, columns, grid)` binds ordered ICE columns. `average_from_data(source, grid, mean)` uses a supplied population alone. Attach independent tables with `with_average_from_data` and `rug_values_from_data`. See the [rendering contract](02_RENDERING_CONTRACT.md) for units and reduction rules. |
 | SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
 | LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
@@ -141,14 +142,20 @@ from lengths or a similar upstream plotting signature.
 | Rugplot | value | Standalone one-dimensional marginal rugplot accepting numeric, temporal, categorical, or raw-key observations; `side` (`bottom`, `top`, `left`, `right`), `length` (theme `sampled_rug_height` or `RelativeSpacing` in `[0, 1]`), and `baseline` (`Edge` or finite `Coordinate`) with readback. |
 | Strip | category, value | Individual-observation strip plot accepting categorical, key, numeric, or temporal positions; default `identity` placement with shared `Position` (`jitter`, `dodge`, `jitter_dodge`, `nudge`, `swarm`), `native_scale`, `orientation` (`vertical` or `horizontal`), and shared observation point channels. |
 | Eventplot | time (or `sets`) | Flat single- or multi-lane (`lane`) event raster or independent ragged keyed `sets` (preserving empty lanes, original keys, and duplicate timestamps); independent per-lane `line_offsets` and `line_lengths` (`DataRole::LineOffsets`, `DataRole::LineLengths`), `orientation` (`horizontal` default or `vertical`), and style `length` with readback. |
+| Indicator | scalar value with optional reference, or supplied delta | Both adapters expose `Indicator::value(v)?.delta(r, Delta::Relative)`, `delta_value(d, kind)?`, `from_values` / `from_data` and exact `from_integers` / `from_integer_data`. Column constructors require an `IndicatorReduction`. |
 | Dotplot | value (or `bins(centers, counts)`, `bin_edges(edges, counts)`, `quantile_dots(probabilities, values)`) | Standalone binned dotplot (`dotdensity` / `histodot`, `bin_scope`, exact integer frequency weights/counts) and equal-probability quantile dotplot (`.quantiles(k)?` or supplied midpoints, `QuantileDotLayout::{Stack, Weave, Swarm}`), with `stack_direction`, `dot_size`, `stack_ratio`, `orientation`, and `position`. |
 | Timeline | start, end (or `durations(start, duration)`) | Horizontal interval spans (`DataRole::Start`, mutually exclusive `DataRole::End` or `DataRole::Duration`) with optional categorical `lane` (`DataRole::Lane`) and `overlap` (`overlay` default or per-lane isolated `pack`), or mutually exclusive paired per-entity `lane_extent(lane_lower, lane_height)` (`DataRole::LaneLower`, `DataRole::LaneHeight`). |
+| Euler | `SetMembership` (`indicators`, `counts`, or `mass`) and optional keyed `Geometry2D` | `Euler::indicators`, `indicators_from_data`, `counts`, and `mass` share the UpSet inputs. `.boundaries(g)?` binds an independent `DataRole::Geometry` domain of one slot per boundary key, even for `[n,2]` centers and semi-axes. `EulerResult` retains original keys, exclusive quantities and members, actual areas, diagnostics and reusable boundaries. |
+| Upset | `SetMembership` (`indicators`, `counts`, or `mass`) | Exact set-membership UpSet plot (`DataRole::SetMembership`) supporting indicator matrices/columns (optional nonnegative `weights`), supplied exact integer `counts`, or supplied nonnegative `mass` with `exclusive`/`inclusive` modes, ordered typed `RawKey` set keys, exact `UpsetResult`, and `PanelDraw` attribute sub-panels. |
+| DataEllipse | x, y, optional group and weights, explicit EllipseSpec | Weighted t, norm, or Euclidean data radius with optional Center[2] |
+| CovarianceEllipse | x, y, optional group and weights; or center and covariance | Paired scatter or a supplied matrix with positive n_std |
 | Ohlc | time, open, high, low, close | Open-high-low-close candlesticks (`OhlcStyle::Candle`) or tick bars (`OhlcStyle::Ticks`) on continuous numeric or exact temporal `time`, with raw-unit price validation and scalar or column `bar_width` (`px`, `data`, or `duration`). |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
 | Dumbbell | category, left, right, endpoints | Native DumbbellEndpoints policy. |
 | Heatmap | grid / selected columns | Rectangle; records(x, y, fill) explicitly binds categorical cell records. |
+| CalendarHeatmap | dates, values | Exact proleptic Gregorian year-by-week calendar heatmap (`DataRole::Time` as `DateValues`/`TimeValues`, `DataRole::Value`), with `week_start` (`monday`/`sunday`), `month_borders`, `aggregate` (`sum`/`mean`/`min`/`max`/`count`), `timezone`, `locale`, and `show_values`. |
 | Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below, including `heights`, `spans`, matrix and extent controls. |
 | HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
@@ -163,6 +170,7 @@ from lengths or a similar upstream plotting signature.
 | Matrix | variables / selected x and y columns | Ordered square columns or rectangular `pairs_from_data(source, x_columns, y_columns)`; explicit numeric discovery for the square; `corner(bool)`; no generic facets. |
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
+| StageFunnel | stage, value | Standalone ordered stage retention/volume funnel (`StageFunnelEncoding::{Width, Area}`, discrete raw keys on `stage` and optional `.series(...)`, opt-in `.connectors(...)`, `.show_values(...)`, `.percent_labels(...)`, independent `value_format` / `percent_format`, and `StageFunnelResult`). |
 
 For `Line` and `PointInterval`, the order of the lower and upper column lists
 matches the supplied probability vector. `Line::band_levels_from_data` binds
@@ -1053,6 +1061,16 @@ adapter before splitting again so its policy caches stay synchronized.
   explicit Labels/CategoryOrder remain native presentation policies. Ordinary
   `CategoryInput` text-category roles keep rejecting numeric and Boolean inputs;
   no implicit numeric-to-category formatting or continuous hue is introduced.
+- Scatter (`nd::Scatter`, `pl::Scatter`, Python `scatter`) admits numeric, exact
+  temporal, or categorical / explicit `RawKeyValues` coordinates independently
+  on `x` and `y` (via `AxisInput` and `AxisSeriesInput` in Rust adapters;
+  preserving wide multi-column numeric `y` expansion and keeping `scatter_cells`
+  numeric). Ordinary Line (`nd::Line`, `pl::Line`, Python `line`) admits
+  numeric, exact temporal, or categorical / explicit `RawKeyValues` `x` while
+  keeping `y` quantitative (`LinePath`, matrix, and cell-paired inputs remain
+  unchanged). Numeric columns still default to numeric axes; explicit
+  categorical large integers (such as `2^53` and `2^53 + 1`) stay exact
+  `RawKeyValues` without passing through `f64`.
 - Discrete `group` and `hue` roles (`PlotAdapter::{group, hue, group_cells,
   hue_cells}`, `LayerAdapter::{group, hue}`, Python optional `group`/`hue` plot
   channels, and Python `Layer` `group`/`hue`) use `binding::DiscreteKeyInput`.
@@ -1913,6 +1931,11 @@ with a path or reference. Look up and capture
 coordinates through that layer's own source, never the primary plot table.
 Binding or attachment failure leaves the plot reusable. The same explicit
 template can be grouped or used for replacement inside a bound layer.
+
+Both ndarray and Polars `LayerAdapter` also provide `middle`, atomic
+`notches(lower, upper)`, `body_width(MarkWidth)`, and `position(Positions)`
+alongside `x`, `lower`, and `upper` for binding `Element::crossbar_template()`
+layers from column indices, column names, or direct typed arrays.
 
 Binding returns standard `Result<_, AdapterError>`, without a public result alias.
 AdapterError retains structural/lookup/dtype/shape/slot context and original native
@@ -3892,6 +3915,17 @@ flags `waterfall_connectors`, `waterfall_terminal_total`, and
 `value` in difference units and `baseline` in position units, and preserves
 original keys and per-series accumulation.
 
+Stage funnels bind through `nd::StageFunnel::new` / `from_data` and
+`pl::StageFunnel::new` / `from_data` with `DiscreteKeyInput` on both `stage`
+and `.series(...)` (preserving distinct raw keys without merging by display
+text) and `NumericInput` on `value`. Full recipes serialize `kind = "stage_funnel"`
+solely through `plot.input.stages` (`stage`, `value`, optional `series`),
+rejecting top-level `series`, ambiguous `kind = "funnel"`, and diagnostic
+`effect`/`se`/`variance` fields, while supporting `encoding`,
+`stage_funnel_connectors`, `stage_funnel_show_values`,
+`stage_funnel_percent_labels`, `stage_value_format`, and `stage_percent_format`
+in both Full and Style recipes.
+
 For a Heatmap style:
 
 ```toml
@@ -4548,3 +4582,94 @@ All commands report actual failures to stderr with a nonzero exit status.
 Recipe input I/O failures retain the actual local path, consuming declaration
 context and original OS error; Python preserves its OSError classification,
 errno and filename. Image publication uses the common atomic native terminal.
+
+## Bar Label Bindings
+
+`lichtung-plot-ndarray`, `lichtung-plot-polars`, and Python expose
+`bar_labels`, `get_bar_labels`, `clear_bar_labels`, and `bar_label_format`
+across `Bar`, `HorizontalBar`, `StackedBar`, and `StackedHorizontalBar`.
+Each frontend accepts both native `BarLabels` configurations and local bindings
+(arrays, `Series`/`Column` values, bound column selectors, `TextValues`,
+`NumericValues`, and keyed `CellValues`) for authored text (`DataRole::Text`)
+and per-entity CSS pixel padding (`DataRole::Padding`).
+
+Text and padding bindings align to the prepared bar entity domain (by entity
+slot or `(facet..., position[, series])` raw keys), never requiring the
+pre-aggregation observation count on sample or stacked bars. Picked
+`DataLabel` marks retain original observation or aggregate member provenance
+alongside bound `DataRole::Text` and `DataRole::Padding` slots.
+
+## Horizon observations
+
+`Plot::horizon(x, value)`, adapter `Horizon::new` / `Horizon::from_data` and
+Python `horizon` share the original predictor, numeric response and optional
+group. Preserve original column and row identities through grouping and
+composition. The full `horizon` recipe uses `input.observations` for `x`,
+`value` and optional `group`. Derive row panels from that group on each bind.
+Keep `baseline`, `interpolate`, `bands`, optional `band_width` and its unit,
+`negative` and `saturate` on the plot. Recompute automatic width on rebind.
+
+`stat_result()` returns all complete observations in source order;
+a panel selection and individual rendered results restrict rows while
+retaining full-source training. `HorizonResult` exposes the original x axis,
+width, units, source relations and observations with group, source slot,
+row identity, value, baseline, signed deviation, layer thicknesses and
+saturation status. Missing responses or baselines have no contribution.
+
+## Single indicators
+
+`Plot::indicator(v)` owns a rank-zero `Value`. An explicitly supplied
+`Reference` has its own original domain. `delta_kind(kind)` with no reference
+compares the current value to itself. The effective reference is available
+in the result; its source, members and reduction are absent.
+`Plot::indicator_delta(d, kind)` owns only `DeltaValue`. Scalar payloads are
+`NumericScalar` or `IntegerScalar`, shape `[]`; direct scalars have no row IDs.
+A length-one vector still requires a reduction.
+
+For columns, retain the original vector, validity and selection. Use
+`last_valid` for the last non-null input in observation order, or an explicit
+summary over all non-null observations. Reject nonfinite observations and
+empty samples. Preserve the contributing original slots and any assigned
+row IDs. Two columns must align. Python uses `reduction` and
+`reference_reduction`; a number selects the type-7 quantile probability,
+and `value_type="integer"` or `reference_type="integer"` requests exact
+integer binding. A supplied delta is scalar only.
+
+Full recipes use `input.value`, `input.delta`, `input.records` (value column)
+or `input.reference_records` (scalar value and reference column).
+Preserve the actual selectors, scalar declarations, reductions, delta mode,
+unit declarations and numeric formats. Rebinding prepares the new inputs
+and verifies measurement compatibility again. Process-local callbacks
+follow the common recipe restrictions.
+
+### Waffle
+
+Pair ordered unique Category keys with exact Count integers or finite Mass
+in one additive unit or without units. Require nonempty, complete, equal-length
+inputs and nonnegative values. Retain zero allocations and original source
+members. Cells never expand the observation domain.
+
+Supply at least one positive dimension. Infer a missing dimension by ceiling
+division of occupied cells, with minimum one. Reject insufficient capacity,
+overflow and grids exceeding 1,000,000 cells. Exact counts occupy their
+original number of cells, including an empty grid for total zero (missing
+shares). They accept neither rounding nor a declared amount per block.
+
+Mass requires positive total. Without a declared amount, require both dimensions
+and allocate full capacity K by largest remainder using quotas K times each
+original share. With finite positive `unit_value`, divide each mass by that
+amount. Largest remainder then targets the sum of quotas rounded to nearest
+with ties to even. In either case take floors and award remaining cells in
+descending exact fractional order, breaking ties by input order. With a
+declared amount, nearest (ties to even), floor and ceil can instead round
+each category independently. Compute using exact ratios of supplied binary64
+values, including when the sum exceeds binary64 range.
+
+WaffleResult retains keys, counts or mass, unit, totals, proportions, quotas,
+integer blocks, errors (blocks minus quota), effective block value,
+dimensions, capacity, occupancy and placements. A total mass or fixed-grid
+block value outside positive finite binary64 range may be absent. Original
+shares always use the source total. Recipes bind input.counts (category,
+count) or input.mass (category, mass) and retain grid policies and the
+declared amount's unit. Convert that amount on compatible measured rebind
+and recompute allocations. Reject incompatible dimensions.

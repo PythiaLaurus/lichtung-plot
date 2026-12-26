@@ -21,6 +21,7 @@ mod labels;
 pub(crate) mod layout_report;
 pub(crate) mod layout_values;
 pub(crate) mod moves;
+pub(crate) mod normal_metric;
 pub(crate) mod numeric;
 pub(crate) mod object_model;
 pub(crate) mod placement;
@@ -140,6 +141,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     text::register_components(m)?;
     text_owners::register(m)?;
     numeric::register(m)?;
+    normal_metric::register(m)?;
     curve::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;

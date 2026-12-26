@@ -1009,7 +1009,44 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-两个 Rust 适配器同样转发该设置；离散 `group` 与 `hue` 通道除精确字符串外，
+**三段颜色，两个标记。** 四个节点组成三条连接。`markers_at` 选中第一个和
+第三个观测。隐藏再显示，仍只标这两点；独立点层始终保留。
+
+```python
+from lichtung_plot import line_path
+
+p = line_path(x=[0., 1., 2., 3.], y=[1., 3., 2., 4.])
+p.line_color(segments=["#b63b32", "#198264", "#2359ad"]).markers_at([0, 2])
+p.show_markers(False).show_markers(True)
+assert p.line_segments() == ((0, 1), (1, 2), (2, 3))
+p.render()
+```
+
+```rust
+use lichtung_plot::{elements::IntervalSelection, scales::ColorChannel, NumericValues, Plot};
+
+let path = Plot::line_path(
+    NumericValues::new("x", [0., 1., 2., 3.]),
+    NumericValues::new("y", [1., 3., 2., 4.]),
+)
+.line_color(ColorChannel::vertices(NumericValues::new("T", [7., 4., 5., 9.])))
+.markers_at(IntervalSelection::every(2)?);
+path.render()?;
+```
+
+用 `vertices=` 给每个原始行赋值，节点颜色沿两侧连接延伸至中点。
+用 `segments=` 时，可先读 `line_segments()`，查看分组、分面、排序和处理
+缺口后实际连接的有序端点对。段色按起点的原始槽号排列。也可选表中一列，
+把所有没有出段的行留空。数值与分类通道生成对应的标尺指南，直接颜色不生成指南。
+
+`markers_at(mask=...)`、`markers_at(source_rows=...)` 和 `markers_at(every=2)`
+按观测选择标记。`markers_at(distance=30.)` 将相距 30 个 CSS 像素的目标位置
+吸附到最近的投影节点。路径和原始数据仍保留全部节点。调用 `markers_at()`
+可恢复所有标记。
+
+两个 Rust 适配器同样转发该设置。普通 `Scatter` 的 `x` 与 `y` 各自支持分类或显式
+`RawKeyValues` 坐标，普通 `Line` 的 `x` 也支持分类或显式 `RawKeyValues`（按真实离散轴顺序
+排序并保留同组唯一性与投影、拾取及配方换源原键）。离散 `group` 与 `hue` 通道除精确字符串外，
 也直接接收同表的无单位有限浮点、精确整数或布尔列作为离散原键，不经字符串格式化合并，
 也不放宽普通文字分类角色的类型边界：
 

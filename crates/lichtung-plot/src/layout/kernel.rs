@@ -215,6 +215,8 @@ pub enum AddressRole {
     WaterfallBaseLabel,
     /// Waterfall terminal label component.
     WaterfallTerminalLabel,
+    /// Stage funnel data label component.
+    StageFunnelLabel,
     /// Legend section component.
     LegendSection,
     /// Legend title component.

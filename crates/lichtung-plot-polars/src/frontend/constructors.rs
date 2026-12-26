@@ -9,7 +9,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput, NumericInput,
+        AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, DiscreteKeyInput, MeasureInput,
+        NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -61,6 +62,41 @@ macro_rules! records {
         }
     };
 }
+records!(DataEllipse,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric),(spec:crate::stats::EllipseSpec),Plot::data_ellipse(x,y,spec));
+impl PlotAdapter<'_, kind::DataEllipse> {
+    /// Bind reliability weights to the paired observations.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let weights = self
+            .capture()
+            .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights);
+        Ok(self)
+    }
+}
+records!(CovarianceEllipse,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric),(n_std:f64),Plot::covariance_ellipse(x,y,n_std));
+impl PlotAdapter<'_, kind::CovarianceEllipse> {
+    /// Use a supplied covariance matrix without a sample table.
+    pub fn from_covariance(
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+    ) -> BindingResult<Self> {
+        Ok(Self::bound(
+            Plot::covariance_ellipse_from_covariance(center, covariance, n_std),
+            None,
+            None,
+            None,
+        ))
+    }
+    /// Bind reliability weights to the original pairs.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let weights = self
+            .capture()
+            .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights);
+        Ok(self)
+    }
+}
 records!(Regression, new, from_data, bind_xy_coords,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (), Plot::regression(x, y));
 records!(Marginal, new, from_data, bind_xy_coords,
@@ -91,7 +127,14 @@ records!(Ohlc, new, from_data, ohlc_input,
         high: NumericInput => bind_numeric, low: NumericInput => bind_numeric,
         close: NumericInput => bind_numeric), (),
     Plot::ohlc(time, open, high, low, close));
+records!(CalendarHeatmap, new, from_data, calendar_heatmap_input,
+    (dates: AxisInput => bind_axis, values: NumericInput => bind_numeric), (),
+    Plot::calendar_heatmap(dates, values));
+records!(StageFunnel, new, from_data, stage_funnel_input,
+    (stage: DiscreteKeyInput => bind_discrete_key, value: NumericInput => bind_numeric), (),
+    Plot::stage_funnel(stage, value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
+records!(Horizon,new,from_data,horizon_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::horizon(x,value));
 records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
 records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));
 records!(FillBetween,new,from_data,fill_between_input,(x:AxisInput=>bind_axis,first:NumericInput=>bind_numeric,second:NumericInput=>bind_numeric),(),Plot::fill_between(x,first,second));
@@ -108,17 +151,115 @@ records!(SummaryLine, new, from_data, summary_line_input,
     (x: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
     Plot::summary_line(x, value));
 records!(Trajectory, new, from_data, bind_xy_coords,
-    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
+    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: DiscreteKeyInput => bind_discrete_key), (),
     Plot::trajectory(x, y, group));
 records!(Trajectory, new_numeric_x, from_data_numeric_x, numeric_coordinates,
-    (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
+    (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric, group: DiscreteKeyInput => bind_discrete_key), (),
     Plot::trajectory(x, y, group));
 records!(Trajectory, new_categorical_x, from_data_categorical_x, category_coordinates,
-    (x: CategoryInput => bind_category, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
+    (x: CategoryInput => bind_category, y: NumericInput => bind_numeric, group: DiscreteKeyInput => bind_discrete_key), (),
     Plot::trajectory(x, y, group));
 records!(LinePath, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis), (),
     Plot::line_path(x, y));
+
+impl<'source> PlotAdapter<'source, kind::Indicator> {
+    /// Construct a single-metric `Indicator` from a direct scalar value.
+    pub fn value(
+        value: impl Into<lichtung_plot::plots::IndicatorScalar>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let scalar = value.into();
+        scalar.validate().map_err(AdapterError::from)?;
+        Ok(Self::bound(Plot::indicator(scalar), None, None, None))
+    }
+
+    /// Construct a single-metric `Indicator` from a precomputed supplied delta.
+    pub fn delta_value(
+        delta: impl Into<lichtung_plot::plots::IndicatorScalar>,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, AdapterError> {
+        let scalar = delta.into();
+        scalar.validate().map_err(AdapterError::from)?;
+        Ok(Self::bound(
+            Plot::indicator_delta(scalar, kind),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Bind a direct Polars numeric column/series with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`].
+    pub fn from_values(
+        values: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_numeric_input(None, values, reduction)
+    }
+
+    /// Bind a direct Polars exact integer column/series (`Int8..Int128`, `UInt8..UInt128`)
+    /// with an explicit [`lichtung_plot::plots::IndicatorReduction`], preserving full precision.
+    pub fn from_integers(
+        values: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_integer_input(None, values, reduction)
+    }
+
+    /// Bind a numeric column from `source` with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`].
+    pub fn from_data(
+        source: &'source DataFrame,
+        value: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_numeric_input(Some(source), value, reduction)
+    }
+
+    /// Bind an exact integer column from `source` (`Int8..Int128`, `UInt8..UInt128`) with an
+    /// explicit [`lichtung_plot::plots::IndicatorReduction`], preserving full precision.
+    pub fn from_integer_data(
+        source: &'source DataFrame,
+        value: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_integer_input(Some(source), value, reduction)
+    }
+
+    fn indicator_numeric_input(
+        source: Option<&'source DataFrame>,
+        value: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let values = capture.bind(value, 1, |input, src| input.bind_numeric(src, "value"))?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::indicator_values(values, reduction),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+
+    fn indicator_integer_input(
+        source: Option<&'source DataFrame>,
+        value: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let values = capture.bind(value, 1, |input, source| {
+            input.bind_integer(source, "value")
+        })?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::indicator_integers(values, reduction),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+}
 
 impl<'source> PlotAdapter<'source, kind::Stairs> {
     /// Bind direct `n + 1` monotonic edges and `n` interval values.
@@ -181,7 +322,7 @@ impl<'source> PlotAdapter<'source, kind::Stairs> {
     }
 }
 records!(LinePath, grouped, grouped_from_data, grouped_coordinates,
-    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
+    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: DiscreteKeyInput => bind_discrete_key), (),
     Plot::line_path_grouped(x, y, group));
 records!(Stem, new, from_data, stem_input,
     (position: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
@@ -193,7 +334,7 @@ records!(Ridgeline, new, from_data, ridgeline_input,
     (category: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
     Plot::ridgeline(category, value));
 records!(Interaction, new, from_data, estimates_input,
-    (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,
+    (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: DiscreteKeyInput => bind_discrete_key,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
     Plot::interaction(condition, estimate, group, Bounds::new(lower, upper)));
 records!(Coefficient, new, from_data, estimates_input,
@@ -269,6 +410,50 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
 }
 records!(Waterfall, new, from_data, deltas_input,
     (category: CategoryInput => bind_category, delta: NumericInput => bind_numeric), (base: f64), Plot::waterfall(category, delta, base));
+records!(
+    Waffle, mass, mass_from_data, mass_input,
+    (category: DiscreteKeyInput => bind_discrete_key, mass: NumericInput => bind_numeric),
+    (),
+    Plot::waffle(crate::plots::WaffleInput::mass(category, mass))
+);
+impl<'source> PlotAdapter<'source, kind::Waffle> {
+    /// Construct a waffle from supplied category keys and exact integer counts.
+    pub fn counts(
+        category: impl DiscreteKeyInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::counts_input(None, category, counts)
+    }
+
+    /// Construct a waffle from category keys and exact integer counts in `source`.
+    pub fn counts_from_data(
+        source: &'source DataFrame,
+        category: impl DiscreteKeyInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::counts_input(Some(source), category, counts)
+    }
+
+    fn counts_input(
+        source: Option<&'source DataFrame>,
+        category: impl DiscreteKeyInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let category = capture.bind(category, 1, |input, src| {
+            input.bind_discrete_key(src, "category")
+        })?;
+        let counts = capture.bind(counts, 1, super::weights::WeightInput::frequency)?;
+        length("counts", counts.name(), category.len(), counts.len())?;
+        let len = counts.len();
+        Ok(Self::bound(
+            Plot::waffle(crate::plots::WaffleInput::counts(category, counts)),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+}
 impl<'source> PlotAdapter<'source, kind::Waterfall> {
     /// Bind direct variables for staged waterfall mode.
     pub fn stages(
@@ -348,6 +533,12 @@ macro_rules! bar_modes {
             (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
                 lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates_with_intervals(estimate, lower, upper)));
+        records!($kind, counts, counts_from_data, counts_input,
+            (category: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::counts()));
+        records!($kind, counts_weighted, counts_weighted_from_data, counts_weighted_input,
+            (category: AxisInput => bind_axis, weights: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::counts().weights(weights)));
         records!($kind, heights, heights_from_data, heights_input,
             (category: AxisInput => bind_axis, height: AxisInput => bind_axis), (),
             Plot::$native(category, BarInput::heights(height)));
@@ -1610,5 +1801,262 @@ impl<'source> PlotAdapter<'source, kind::Errorbar> {
             Some(len),
             reference,
         ))
+    }
+}
+
+macro_rules! set_constructors {
+    ($family:ident,$constructor:ident) => {
+        impl<'source> PlotAdapter<'source, kind::$family> {
+            /// Construct a set diagram from an already-validated [`crate::data::SetMembership`].
+            pub fn new(membership: crate::data::SetMembership) -> BindingResult<Self> {
+                let len = membership
+                    .observation_count()
+                    .or_else(|| membership.entry_count());
+                Ok(Self::bound(Plot::$constructor(membership), None, len, None))
+            }
+
+            /// Construct an indicator-mode set diagram from ordered set keys and a `[n, k]` boolean array.
+            pub fn indicators<K>(
+                set_keys: impl IntoIterator<Item = K>,
+                flags: crate::data::NdArray<bool, 2>,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::indicators(set_keys, flags)?;
+                Self::new(membership)
+            }
+
+            /// Construct an indicator-mode set diagram by selecting named boolean columns from a Polars `DataFrame`.
+            pub fn indicators_from_data<S>(
+                source: &'source DataFrame,
+                sets: impl IntoIterator<Item = S>,
+            ) -> BindingResult<Self>
+            where
+                S: Into<String>,
+            {
+                use crate::binding::BooleanInput;
+                let capture = Capture::new(Some(source));
+                let names: Vec<String> = sets.into_iter().map(Into::into).collect();
+                let mut keys = Vec::with_capacity(names.len());
+                let mut columns = Vec::with_capacity(names.len());
+                for name in names {
+                    let col =
+                        capture.bind(name.as_str(), 1, |input, s| input.bind_boolean(s, "sets"))?;
+                    let key = col.field_key().cloned().unwrap_or(RawKey::String(name));
+                    keys.push(key);
+                    columns.push(col);
+                }
+                let len = columns.first().map(crate::BooleanValues::len);
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership =
+                    crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
+                Ok(Self::bound(
+                    Plot::$constructor(membership),
+                    Some(source),
+                    len,
+                    capture.reference(),
+                ))
+            }
+
+            /// Construct a set diagram from supplied exact integer intersection counts.
+            pub fn counts<K, I, S, V>(
+                set_keys: impl IntoIterator<Item = K>,
+                entries: I,
+                count_mode: crate::data::CountMode,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+                I: IntoIterator<Item = (S, V)>,
+                S: IntoIterator<Item = RawKey>,
+                V: Into<crate::data::ExactInteger>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
+                Self::new(membership)
+            }
+
+            /// Construct a set diagram from supplied nonnegative intersection masses.
+            pub fn mass<K, I, S>(
+                set_keys: impl IntoIterator<Item = K>,
+                entries: I,
+                count_mode: crate::data::CountMode,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+                I: IntoIterator<Item = (S, f64)>,
+                S: IntoIterator<Item = RawKey>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
+                Self::new(membership)
+            }
+        }
+    };
+}
+set_constructors!(Upset, upset);
+set_constructors!(Euler, euler);
+impl<'source> PlotAdapter<'source, kind::PartialDependence> {
+    /// Supply ordered ICE columns or a direct matrix.
+    pub fn individual(
+        grid: impl AxisInput,
+        ice: impl ColumnsInput,
+        ids: impl AxisInput,
+    ) -> BindingResult<Self> {
+        Self::ice_input(None, ids, ice, grid)
+    }
+    /// Bind row identities and explicit ICE columns, in grid order.
+    pub fn individual_from_data(
+        source: &'source DataFrame,
+        ids: impl AxisInput,
+        columns: impl ColumnsInput,
+        grid: impl AxisInput,
+    ) -> BindingResult<Self> {
+        Self::ice_input(Some(source), ids, columns, grid)
+    }
+    fn ice_input(
+        source: Option<&'source DataFrame>,
+        ids: impl AxisInput,
+        columns: impl ColumnsInput,
+        grid: impl AxisInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let ids = capture.bind(ids, 1, |i, s| i.bind_key_axis(s, "individual_ids", true))?;
+        let grid = capture.bind(grid, 1, |i, s| i.bind_axis(s, "grid"))?;
+        let axis = matrix_axis(&capture, columns)?;
+        let (columns, _) = MatrixPairBuilder::new().axis_values(axis, source)?;
+        let reference = capture.reference();
+        let n = grid.len();
+        let input = crate::plots::DependenceInput::individual_columns(grid, columns, ids)?;
+        Ok(Self::bound(
+            Plot::partial_dependence(input),
+            source,
+            Some(n),
+            reference,
+        ))
+    }
+    /// Bind a supplied mean and grid without individual records.
+    pub fn average_from_data(
+        source: &'source DataFrame,
+        grid: impl AxisInput,
+        mean: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::mean_input(Some(source), grid, mean)
+    }
+    /// Direct population-only response.
+    pub fn average(grid: impl AxisInput, mean: impl NumericInput) -> BindingResult<Self> {
+        Self::mean_input(None, grid, mean)
+    }
+    fn mean_input(
+        source: Option<&'source DataFrame>,
+        grid: impl AxisInput,
+        mean: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let grid = capture.bind(grid, 1, |i, s| i.bind_axis(s, "grid"))?;
+        let values = capture.bind(mean, 1, |i, s| i.bind_numeric(s, "average"))?;
+        let reference = capture.reference();
+        let n = grid.len();
+        let input = crate::plots::DependenceInput::average(grid, values)?;
+        Ok(Self::bound(
+            Plot::partial_dependence(input),
+            source,
+            Some(n),
+            reference,
+        ))
+    }
+    /// Attach a separate supplied response to an individual plot.
+    pub fn with_average(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_numeric(s, "average"))?;
+        self.plot = self.plot.average(values)?;
+        Ok(self)
+    }
+    /// Attach a population response from a separate table.
+    pub fn with_average_from_data(
+        mut self,
+        source: &DataFrame,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let source = Some(source);
+        let values = Capture::new(source).bind(values, 1, |i, s| i.bind_numeric(s, "average"))?;
+        self.plot = self.plot.average(values)?;
+        Ok(self)
+    }
+    /// Attach observed feature values from a separate table.
+    pub fn rug_values_from_data(
+        mut self,
+        source: &DataFrame,
+        values: impl AxisInput,
+    ) -> BindingResult<Self> {
+        let source = Some(source);
+        let values = Capture::new(source).bind(values, 1, |i, s| i.bind_axis(s, "rug_values"))?;
+        self.plot = self.plot.rug_values(values);
+        Ok(self)
+    }
+    /// Attach independent feature samples.
+    pub fn rug_values(mut self, values: impl AxisInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_axis(s, "rug_values"))?;
+        self.plot = self.plot.rug_values(values);
+        Ok(self)
+    }
+    /// Bind raw nonnegative individual masses.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(values)?;
+        Ok(self)
+    }
+    /// Set the native `centered` option.
+    pub fn centered(mut self, value: bool) -> BindingResult<Self> {
+        self.plot = self.plot.centered(value)?;
+        Ok(self)
+    }
+    /// Set the native `average_from_individual` option.
+    pub fn average_from_individual(mut self, value: bool) -> BindingResult<Self> {
+        self.plot = self.plot.average_from_individual(value)?;
+        Ok(self)
+    }
+    /// Set the native `display_mode` option.
+    #[must_use]
+    pub fn display_mode(mut self, value: crate::plots::DependenceDisplay) -> Self {
+        self.plot = self.plot.display_mode(value);
+        self
+    }
+    /// Set the native `omit_null` option.
+    #[must_use]
+    pub fn omit_null(mut self, value: bool) -> Self {
+        self.plot = self.plot.omit_null(value);
+        self
+    }
+    /// Set the native `reference` option.
+    pub fn reference(mut self, value: usize) -> BindingResult<Self> {
+        self.plot = self.plot.reference(value)?;
+        Ok(self)
+    }
+    /// Set the native `rug_quantiles` option.
+    pub fn rug_quantiles(mut self, value: impl IntoIterator<Item = f64>) -> BindingResult<Self> {
+        self.plot = self.plot.rug_quantiles(value)?;
+        Ok(self)
+    }
+    /// Set the native `average_name` option.
+    #[must_use]
+    pub fn average_name(mut self, value: impl Into<String>) -> Self {
+        self.plot = self.plot.average_name(value);
+        self
+    }
+    /// Set the native `individual_name` option.
+    #[must_use]
+    pub fn individual_name(mut self, value: impl Into<String>) -> Self {
+        self.plot = self.plot.individual_name(value);
+        self
     }
 }

@@ -56,9 +56,20 @@ impl<T, const D: usize> NdArray<T, D> {
     }
 
     /// Attach a captured source description matching this array's logical shape.
-    pub(crate) fn with_source(mut self, source: DataSourceInfo) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
         self.source = source;
         self
+    }
+
+    /// Retain a captured adapter selection with the exact logical array shape.
+    #[doc(hidden)]
+    pub fn with_array_source(self, source: DataSourceInfo) -> Result<Self> {
+        if source.selected_shape() != self.shape {
+            return Err(Error::Data("array source shape mismatch".into()));
+        }
+        Ok(self.with_source(source))
     }
 
     /// Whether any logical slot is null.

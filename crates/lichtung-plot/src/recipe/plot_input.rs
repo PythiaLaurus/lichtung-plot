@@ -27,6 +27,8 @@ use super::{
 
 mod cf_time;
 mod collection;
+mod confusion;
+mod dependence;
 pub(crate) mod errorbar;
 mod function;
 pub(crate) mod position;
@@ -47,6 +49,146 @@ choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
 choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
 choice!(crate::spec::EcdfStat {Proportion=>"proportion",Count=>"count",Percent=>"percent"});
 choice!(crate::spec::EcdfTail {AtOrBelow=>"at_or_below",Above=>"above",AtOrAbove=>"at_or_above"});
+choice!(crate::plots::Delta {Absolute=>"absolute", Relative=>"relative"});
+
+impl TryEncode for crate::plots::IndicatorReduction {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        match self {
+            Self::LastValid => Ok(Value::from("last_valid")),
+            Self::Summary(summary) => summary.try_encode(writer),
+        }
+    }
+}
+
+impl Codec for crate::plots::IndicatorReduction {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let quantile = grammar::record(
+            ctx,
+            &[grammar::custom(
+                "quantile",
+                true,
+                |_| serde_json::json!({"type":"number","minimum":0.0,"maximum":1.0}),
+            )],
+        );
+        grammar::one_of([
+            grammar::choices(&["last_valid", "mean", "median", "sum"]),
+            quantile,
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("last_valid") {
+            return Ok(Self::LastValid);
+        }
+        Summary::decode(item, None).map(Self::Summary)
+    }
+}
+
+fn decode_exact_int_item(item: &Item) -> Result<crate::data::ExactInteger> {
+    if let Some(s) = item.as_str() {
+        return super::keys::decode_integer(s);
+    }
+    crate::data::ExactInteger::decode(item, None)
+}
+
+impl TryEncode for crate::plots::IndicatorScalar {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        self.validate()?;
+        match (self.value(), self.get_unit()) {
+            (crate::plots::IndicatorNumberValue::Float(v), None) => Ok(v.encode()),
+            (crate::plots::IndicatorNumberValue::Integer(int), None) => int.try_encode(writer),
+            (crate::plots::IndicatorNumberValue::Float(v), Some(unit)) => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("value", v.encode());
+                tbl.insert("unit", super::units::encode_unit(unit)?);
+                Ok(tbl.into())
+            }
+            (crate::plots::IndicatorNumberValue::Integer(int), Some(unit)) => {
+                let mut tbl = InlineTable::new();
+                if let Some(i) = int.to_i128().and_then(|v| i64::try_from(v).ok()) {
+                    tbl.insert("integer", Value::from(i));
+                } else {
+                    tbl.insert("integer", Value::from(int.to_bigint().to_string()));
+                }
+                tbl.insert("unit", super::units::encode_unit(unit)?);
+                Ok(tbl.into())
+            }
+        }
+    }
+}
+
+impl Codec for crate::plots::IndicatorScalar {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let measured_float = grammar::record(
+            ctx,
+            &[
+                grammar::mandatory::<f64>("value"),
+                grammar::custom("unit", true, super::units::unit_schema),
+            ],
+        );
+        let measured_int = grammar::record(
+            ctx,
+            &[
+                grammar::custom("integer", true, |_| {
+                    grammar::any_of([
+                        serde_json::json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}),
+                        serde_json::json!({"type":"string","pattern":"^-?[0-9]+$"}),
+                    ])
+                }),
+                grammar::custom("unit", true, super::units::unit_schema),
+            ],
+        );
+        grammar::any_of([
+            serde_json::json!({"type":"number"}),
+            crate::data::ExactInteger::schema(ctx),
+            measured_float,
+            measured_int,
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(v) = item.as_integer() {
+            return Ok(Self::integer(v));
+        }
+        if let Some(v) = item.as_float() {
+            return Self::new(v);
+        }
+        let tbl = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected numeric scalar or measured scalar table"))?;
+        if tbl.contains_key("value") {
+            let fields = table(item, &["value", "unit"])?;
+            let val: f64 = field(fields, "value", None)?;
+            let unit = super::units::decode_unit(required(fields, "unit")?)?;
+            return Self::new(val)?.with_unit(unit);
+        }
+        if tbl.contains_key("integer") {
+            let fields = table(item, &["integer", "unit"])?;
+            let int = decode_exact_int_item(required(fields, "integer")?)?;
+            let scalar = Self::integer(int);
+            if let Some(unit_item) = fields.get("unit") {
+                return scalar.with_unit(super::units::decode_unit(unit_item)?);
+            }
+            return Ok(scalar);
+        }
+        Err(invalid(
+            "expected indicator scalar number, integer, {value, unit}, or {integer, unit?}",
+        ))
+    }
+}
+
+fn read_indicator_column_kind(fields: &dyn toml_edit::TableLike, name: &str) -> Result<bool> {
+    match fields.get(name) {
+        None => Ok(false),
+        Some(item) => match item.as_str() {
+            Some("numeric") => Ok(false),
+            Some("integer") => Ok(true),
+            _ => Err(invalid(format!(
+                "{name} must be \"numeric\" or \"integer\""
+            ))),
+        },
+    }
+}
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
     item.get(name)
@@ -122,6 +264,7 @@ pub(crate) fn read(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
     axes: [&crate::layout::AuthoredAxisSpec; 2],
+    horizon_group: &mut Option<crate::recipe::collection::CategoryRequest>,
 ) -> Result<BuildInput> {
     let input = input
         .as_table_like()
@@ -130,6 +273,22 @@ pub(crate) fn read(
         return Err(invalid("exactly one plot input mode is required"));
     }
     let (mode, item) = input.iter().next().expect("one mode");
+    if kind == PlotKind::StageFunnel && mode != "stages" {
+        return Err(invalid(format!(
+            "stage_funnel accepts only input.stages (stage, value, optional series), not input.{mode}; effect/standard-error diagnostic funnels are not provided"
+        )));
+    }
+    if kind == PlotKind::StageFunnel {
+        if let Some(fields) = item.as_table_like() {
+            for forbidden in ["effect", "se", "variance"] {
+                if fields.contains_key(forbidden) {
+                    return Err(invalid(format!(
+                        "stage_funnel input.stages does not accept {forbidden:?}; stage_funnel models ordered stage quantities (stage, value, optional series), not effect/standard-error diagnostic funnels"
+                    )));
+                }
+            }
+        }
+    }
     let declaration = modes::select(kind, mode)?;
     let allowed = grammar::names(declaration.fields);
     let prefix = format!("{path}.input.{mode}");
@@ -174,6 +333,9 @@ pub(crate) fn read(
         return collection::read(group, kind, mode);
     }
     match (kind, mode) {
+        (PlotKind::ConfusionMatrix, "predictions" | "counts" | "mass" | "proportions") => {
+            confusion::read(group!()?, mode)
+        }
         (PlotKind::Table, _) => super::table::read_input(item, mode, path, fallback, requirements),
         (PlotKind::Scatter, "xy") => {
             let mut group = group!()?;
@@ -181,8 +343,8 @@ pub(crate) fn read(
             let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
             let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
             let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
-            let x_bt = axis_binding_type(&x_type, false)?;
-            let y_bt = axis_binding_type(&y_type, false)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let y_bt = axis_binding_type(&y_type, true)?;
             let x = group.required("x", x_bt)?;
             let y = group.required("y", y_bt)?;
             Ok(Box::new(move |resolver| {
@@ -190,6 +352,63 @@ pub(crate) fn read(
                     cells: false,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
+                })
+            }))
+        }
+        (PlotKind::CovarianceEllipse, "samples")
+        | (PlotKind::DataEllipse, "t" | "norm" | "euclid") => {
+            use crate::plots::ellipse::{EllipseMode, EllipseSpec};
+            let mut group = group!()?;
+            let fields = group.fields;
+            let policy = match mode {
+                "samples" => EllipseMode::Scatter(field(fields, "n_std", None)?),
+                "norm" => EllipseMode::Data(EllipseSpec::norm(field(fields, "level", None)?)?),
+                "t" => EllipseMode::Data(
+                    EllipseSpec::student_t(field(fields, "level", None)?)?
+                        .nu(field(fields, "nu", Some(5.))?)?
+                        .tolerance(field(fields, "tolerance", Some(0.01))?)?
+                        .max_iterations(field(fields, "max_iterations", Some(25))?)?,
+                ),
+                _ => {
+                    let mut spec = EllipseSpec::euclid(field(fields, "radius", None)?)?;
+                    let center: Option<Vec<f64>> = field(fields, "center", Some(None))?;
+                    let unit: Option<String> = field(fields, "radius_unit", Some(None))?;
+                    if let Some(c) = center {
+                        spec =
+                            spec.center(c.try_into().map_err(|_| invalid("expected center[2]"))?)?;
+                    }
+                    if let Some(u) = unit {
+                        spec = spec.radius_unit(crate::units::Unit::parse(&u)?)?;
+                    }
+                    EllipseMode::Data(spec)
+                }
+            };
+            let x = group.required("x", Numeric)?;
+            let y = group.required("y", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::EllipseSamples {
+                    x: x.numeric(resolver)?,
+                    y: y.numeric(resolver)?,
+                    weights: weights.map(|v| v.numeric(resolver)).transpose()?,
+                    mode: policy,
+                })
+            }))
+        }
+        (PlotKind::CovarianceEllipse, "supplied") => {
+            let fields = crate::recipe::codec::table(item, &allowed)?;
+            let n_std = field(fields, "n_std", None)?;
+            let c: Vec<f64> = field(fields, "center", None)?;
+            let s: Vec<Vec<f64>> = field(fields, "covariance", None)?;
+            if c.len() != 2 || s.len() != 2 || s.iter().any(|r| r.len() != 2) {
+                return Err(invalid("expected center[2] and covariance[2,2]"));
+            }
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::SuppliedEllipse {
+                    center: [c[0], c[1]],
+                    covariance: [[s[0][0], s[0][1]], [s[1][0], s[1][1]]],
+                    n_std,
+                    weights: None,
                 })
             }))
         }
@@ -348,7 +567,18 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Heatmap, "cells") => {
-            simple!(Heatmap,x:Category=>category,y:Category=>category,fill:Numeric=>numeric)
+            let mut group = group!()?;
+            let x = group.required("x", Category)?;
+            let y = group.required("y", Category)?;
+            let fill = group.required("fill", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Heatmap {
+                    x: x.category(resolver)?,
+                    y: y.category(resolver)?,
+                    fill: fill.numeric(resolver)?,
+                    confusion: None,
+                })
+            }))
         }
         (PlotKind::StackedBar | PlotKind::StackedHorizontalBar, "estimates") => {
             let mut group = group!()?;
@@ -415,7 +645,7 @@ pub(crate) fn read(
                     PlotInput::Trajectory {
                         x,
                         y,
-                        group: group.category(resolver)?,
+                        group: group.discrete_keys(resolver)?,
                     }
                 } else {
                     PlotInput::Line { x, y }
@@ -424,6 +654,22 @@ pub(crate) fn read(
         }
         (PlotKind::Stackplot, _) => {
             stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
+        }
+        (PlotKind::Horizon, "observations") => {
+            let mut group = group!()?;
+            *horizon_group =
+                crate::recipe::collection::CategoryRequest::optional(&mut group, "group")?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Horizon {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                })
+            }))
         }
         (PlotKind::Area, "records") => {
             let mut group = group!()?;
@@ -493,6 +739,9 @@ pub(crate) fn read(
                     y: y.numeric(resolver)?,
                 })
             }))
+        }
+        (PlotKind::PartialDependence, "individual" | "average") => {
+            dependence::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
         }
         (PlotKind::SummaryLine, "samples") => {
             let mut group = group!()?;
@@ -642,7 +891,7 @@ pub(crate) fn read(
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
                         .as_ref()
-                        .map(|value| value.category(resolver))
+                        .map(|value| value.discrete_keys(resolver))
                         .transpose()?,
                 })
             }))
@@ -973,6 +1222,124 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Euler | PlotKind::Upset, "indicators") => {
+            let mut group = group!()?;
+            let set_refs = group.required_list("sets", BindingValueType::Boolean)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let mut columns = Vec::with_capacity(set_refs.len());
+                let mut keys = Vec::with_capacity(set_refs.len());
+                for req in &set_refs {
+                    let col = req.boolean(resolver)?;
+                    let key = col
+                        .field_key()
+                        .cloned()
+                        .unwrap_or_else(|| crate::data::RawKey::String(col.name().to_owned()));
+                    keys.push(key);
+                    columns.push(col);
+                }
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership =
+                    crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
+                let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
+                Ok(set_input(kind, membership, weights))
+            }))
+        }
+        (PlotKind::Euler | PlotKind::Upset, "indicator_matrix") => {
+            let mut group = group!()?;
+            let family = kind.name();
+            let set_keys_raw: Vec<crate::data::RawKey> = field(group.fields, "set_keys", None)?;
+            let flags_item = group.fields.get("flags").ok_or_else(|| {
+                invalid(format!("{family}.input.indicator_matrix.flags is required"))
+            })?;
+            let rows = super::codec::array_items(flags_item)?;
+            let n = rows.len();
+            let k = set_keys_raw.len();
+            if kind == PlotKind::Euler && !(1..=10).contains(&k) {
+                return Err(invalid("Euler requires 1 to 10 sets"));
+            }
+            // Only allocate for validated rows, not the product of two unchecked lengths.
+            let mut flat = Vec::new();
+            for (r_idx, row_item) in rows.enumerate() {
+                crate::operation::check()?;
+                let cells = super::codec::array_items(row_item)?;
+                if cells.len() != k {
+                    return Err(invalid(format!(
+                        "{family}.input.indicator_matrix.flags[{r_idx}] has {} entries, expected {k}",
+                        cells.len()
+                    )));
+                }
+                crate::data::source::reserve_source(&mut flat, k)?;
+                for (column, cell) in cells.enumerate() {
+                    let value = if let Some(flag) = cell.as_bool() {
+                        Some(flag)
+                    } else if cell.is_table_like()
+                        && table(cell, &["null"])?.get("null").and_then(Item::as_bool) == Some(true)
+                    {
+                        None
+                    } else {
+                        return Err(invalid(format!(
+                            "{family}.input.indicator_matrix.flags[{r_idx}][{column}] expects boolean or {{ null = true }}"
+                        )));
+                    };
+                    flat.push(value);
+                }
+            }
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let flags = crate::data::NdArray::nullable([n, k], flat)?;
+            let membership = crate::data::SetMembership::indicators(set_keys, flags)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
+                Ok(set_input(kind, membership.clone(), weights))
+            }))
+        }
+        (PlotKind::Euler | PlotKind::Upset, "counts") => {
+            let fields = table(item, &["set_keys", "count_mode", "intersections"])?;
+            let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
+            let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
+            let count_mode = crate::data::CountMode::parse(&count_mode_str)?;
+            let inter_item = fields
+                .get("intersections")
+                .ok_or_else(|| invalid("upset.input.counts.intersections is required"))?;
+            let mut entries = Vec::new();
+            for entry in super::codec::array_items(inter_item)? {
+                let entry_fields = table(entry, &["keys", "count"])?;
+                let keys: Vec<crate::data::RawKey> = field(entry_fields, "keys", None)?;
+                let count: crate::data::ExactInteger = field(entry_fields, "count", None)?;
+                entries.push((keys, count));
+            }
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
+            Ok(Box::new(move |_| {
+                Ok(set_input(kind, membership.clone(), None))
+            }))
+        }
+        (PlotKind::Euler | PlotKind::Upset, "mass") => {
+            let fields = table(item, &["set_keys", "count_mode", "unit", "intersections"])?;
+            let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
+            let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
+            let count_mode = crate::data::CountMode::parse(&count_mode_str)?;
+            let unit_expr: Option<String> = field(fields, "unit", Some(None))?;
+            let inter_item = fields
+                .get("intersections")
+                .ok_or_else(|| invalid("upset.input.mass.intersections is required"))?;
+            let mut entries = Vec::new();
+            for entry in super::codec::array_items(inter_item)? {
+                let entry_fields = table(entry, &["keys", "mass"])?;
+                let keys: Vec<crate::data::RawKey> = field(entry_fields, "keys", None)?;
+                let mass: f64 = field(entry_fields, "mass", None)?;
+                entries.push((keys, mass));
+            }
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let mut membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
+            if let Some(u) = unit_expr {
+                membership = membership.unit(u)?;
+            }
+            Ok(Box::new(move |_| {
+                Ok(set_input(kind, membership.clone(), None))
+            }))
+        }
         (PlotKind::Ohlc, "records") => {
             let mut rows = group!()?;
             let (time, time_type, time_dur) = read_axis_role(&mut rows, "time", false)?;
@@ -995,6 +1362,28 @@ pub(crate) fn read(
                     close,
                     style: crate::plots::OhlcStyle::Candle,
                 })
+            }))
+        }
+        (PlotKind::CalendarHeatmap, "observations") => {
+            let mut rows = group!()?;
+            let dates_type: String = field(rows.fields, "dates_type", Some("date".to_owned()))?;
+            if !matches!(dates_type.as_str(), "date" | "instant") {
+                return Err(invalid(format!(
+                    "calendar_heatmap dates_type must be \"date\" or \"instant\"; got {dates_type:?}"
+                )));
+            }
+            let dates_req = rows.required("dates", axis_binding_type(&dates_type, false)?)?;
+            let values_req = rows.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let dates = resolve_axis(
+                    &dates_req,
+                    &dates_type,
+                    crate::data::DurationUnit::Nanosecond,
+                    resolver,
+                )?;
+                let values = values_req.numeric(resolver)?;
+                crate::input::calendar::validate_calendar_heatmap_input(&dates, &values)?;
+                Ok(PlotInput::CalendarHeatmap { dates, values })
             }))
         }
         (
@@ -1051,7 +1440,7 @@ pub(crate) fn read(
                         condition: category,
                         estimate,
                         bounds: bounds.expect("required bounds"),
-                        group: groups.expect("required group").category(resolver)?,
+                        group: groups.expect("required group").discrete_keys(resolver)?,
                     },
                     _ => unreachable!("interval kind"),
                 })
@@ -1251,6 +1640,24 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "counts") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let mut counts = BarInput::counts();
+                if let Some(weights) = weights {
+                    counts = counts.weights(weights.numeric(resolver)?);
+                }
+                let input: BarInput = counts.into();
+                let category = Positions::new(category.resolve(resolver)?);
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
         (
             PlotKind::Bar | PlotKind::HorizontalBar,
             "samples" | "estimates" | "estimates_with_intervals",
@@ -1440,6 +1847,29 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Waffle, "counts") => {
+            let mut group = group!()?;
+            let category = group.required("category", BindingValueType::Key)?;
+            let count = group.required("count", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let c = category.discrete_keys(resolver)?;
+                let n = resolver
+                    .integer(&count.reference)
+                    .map_err(|e| count.context(e))?;
+                Ok(PlotInput::Waffle(crate::plots::WaffleInput::counts(c, n)))
+            }))
+        }
+        (PlotKind::Waffle, "mass") => {
+            let mut group = group!()?;
+            let category = group.required("category", BindingValueType::Key)?;
+            let mass = group.required("mass", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Waffle(crate::plots::WaffleInput::mass(
+                    category.discrete_keys(resolver)?,
+                    mass.numeric(resolver)?,
+                )))
+            }))
+        }
         (PlotKind::Waterfall, "deltas") => {
             let mut group = group!()?;
             let labels = group.required("labels", Category)?;
@@ -1511,6 +1941,172 @@ pub(crate) fn read(
                         base,
                     },
                 })
+            }))
+        }
+        (PlotKind::StageFunnel, "stages") => {
+            let mut group = group!()?;
+            let stage = group.required("stage", Category)?;
+            let value = group.required("value", Numeric)?;
+            let series = group.optional("series", Category)?;
+            Ok(Box::new(move |resolver| {
+                let stage = stage.discrete_keys(resolver)?;
+                let value = value.numeric(resolver)?;
+                let series = series.map(|col| col.discrete_keys(resolver)).transpose()?;
+                crate::input::stage_funnel::validate_stage_funnel_input(
+                    &stage,
+                    &value,
+                    series.as_ref(),
+                )?;
+                Ok(PlotInput::StageFunnel {
+                    stage,
+                    value,
+                    series,
+                })
+            }))
+        }
+        (PlotKind::Indicator, "value") => {
+            let fields = table(item, &allowed)?;
+            let value: crate::plots::IndicatorScalar = field(fields, "value", None)?;
+            let reference: Option<crate::plots::IndicatorScalar> =
+                field(fields, "reference", Some(None))?;
+            let delta: Option<crate::plots::Delta> = field(fields, "delta", Some(None))?;
+            if reference.is_some() && delta.is_none() {
+                return Err(invalid(
+                    "indicator value mode with reference also requires delta (\"absolute\" or \"relative\")",
+                ));
+            }
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value: crate::input::indicator::IndicatorSource::Scalar(value),
+                        reference: reference.map(crate::input::indicator::IndicatorSource::Scalar),
+                        delta,
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "records") => {
+            let mut rows = group!()?;
+            let value_col = rows.required("value", Numeric)?;
+            let value_is_int = read_indicator_column_kind(rows.fields, "value_type")?;
+            let reduction: crate::plots::IndicatorReduction =
+                field(rows.fields, "reduction", None)?;
+            let ref_col = rows.optional("reference", Numeric)?;
+            let ref_is_int = read_indicator_column_kind(rows.fields, "reference_type")?;
+            let ref_reduction: Option<crate::plots::IndicatorReduction> =
+                field(rows.fields, "reference_reduction", Some(None))?;
+            let ref_scalar: Option<crate::plots::IndicatorScalar> =
+                field(rows.fields, "reference_scalar", Some(None))?;
+            let delta: Option<crate::plots::Delta> = field(rows.fields, "delta", Some(None))?;
+            if ref_col.is_some() && ref_scalar.is_some() {
+                return Err(invalid(
+                    "indicator records input accepts either reference column or reference_scalar, not both",
+                ));
+            }
+            if ref_col.is_some() && ref_reduction.is_none() {
+                return Err(invalid(
+                    "indicator reference column requires an explicit reference_reduction",
+                ));
+            }
+            if ref_col.is_none()
+                && (ref_reduction.is_some() || rows.fields.contains_key("reference_type"))
+            {
+                return Err(invalid(
+                    "indicator reference_reduction and reference_type require a reference column",
+                ));
+            }
+            if (ref_col.is_some() || ref_scalar.is_some()) && delta.is_none() {
+                return Err(invalid(
+                    "indicator reference requires an explicit delta (\"absolute\" or \"relative\")",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let value = if value_is_int {
+                    let ints = resolver
+                        .integer(&value_col.reference)
+                        .map_err(|error| value_col.context(error))?;
+                    crate::input::indicator::IndicatorSource::IntegerColumn {
+                        values: ints,
+                        reduction,
+                    }
+                } else {
+                    crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: value_col.numeric(resolver)?,
+                        reduction,
+                    }
+                };
+                let reference = if let Some(col) = ref_col {
+                    let r_red = ref_reduction.expect("validated reference_reduction");
+                    if ref_is_int {
+                        let ints = resolver
+                            .integer(&col.reference)
+                            .map_err(|error| col.context(error))?;
+                        Some(crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values: ints,
+                            reduction: r_red,
+                        })
+                    } else {
+                        Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                            values: col.numeric(resolver)?,
+                            reduction: r_red,
+                        })
+                    }
+                } else {
+                    ref_scalar.map(crate::input::indicator::IndicatorSource::Scalar)
+                };
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value,
+                        reference,
+                        delta,
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "reference_records") => {
+            let mut rows = group!()?;
+            let value: crate::plots::IndicatorScalar = field(rows.fields, "value", None)?;
+            let ref_col = rows.required("reference", Numeric)?;
+            let ref_is_int = read_indicator_column_kind(rows.fields, "reference_type")?;
+            let ref_reduction: crate::plots::IndicatorReduction =
+                field(rows.fields, "reference_reduction", None)?;
+            let delta: crate::plots::Delta = field(rows.fields, "delta", None)?;
+            Ok(Box::new(move |resolver| {
+                let reference = if ref_is_int {
+                    let ints = resolver
+                        .integer(&ref_col.reference)
+                        .map_err(|error| ref_col.context(error))?;
+                    crate::input::indicator::IndicatorSource::IntegerColumn {
+                        values: ints,
+                        reduction: ref_reduction,
+                    }
+                } else {
+                    crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: ref_col.numeric(resolver)?,
+                        reduction: ref_reduction,
+                    }
+                };
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value: crate::input::indicator::IndicatorSource::Scalar(value),
+                        reference: Some(reference),
+                        delta: Some(delta),
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "delta") => {
+            let fields = table(item, &allowed)?;
+            let delta_value: crate::plots::IndicatorScalar = field(fields, "delta_value", None)?;
+            let delta_kind: crate::plots::Delta = field(fields, "delta_kind", None)?;
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::DeltaValue {
+                        delta: delta_value,
+                        kind: delta_kind,
+                        invalid_delta_edit: false,
+                    },
+                ))
             }))
         }
         (PlotKind::Drawing, "blank") => Ok(Box::new(|_| Ok(PlotInput::Drawing))),
@@ -1953,6 +2549,7 @@ pub(crate) fn capture(
     input: &PlotInput,
     context: &mut Capture,
     path: &str,
+    horizon_group: Option<&crate::CategoryValues>,
     errorbar_source_units: [Option<&crate::units::Unit>; 2],
 ) -> Result<Value> {
     if let Some(sets) = input.sample_sets() {
@@ -2033,6 +2630,75 @@ pub(crate) fn capture(
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             Ok(group_record("xy", fields))
         }
+        PlotInput::EllipseSamples {
+            x,
+            y,
+            weights,
+            mode,
+        } => {
+            use crate::plots::ellipse::{EllipseMode, Policy};
+            let name = match mode {
+                EllipseMode::Scatter(k) => {
+                    fields.insert("n_std", k.encode());
+                    "samples"
+                }
+                EllipseMode::Data(spec) => {
+                    match &spec.0 {
+                        Policy::Student {
+                            level,
+                            nu,
+                            tolerance,
+                            max_iterations,
+                        } => {
+                            fields.insert("level", level.encode());
+                            fields.insert("nu", nu.encode());
+                            fields.insert("tolerance", tolerance.encode());
+                            fields.insert("max_iterations", max_iterations.encode());
+                        }
+                        Policy::Normal(level) => {
+                            fields.insert("level", level.encode());
+                        }
+                        Policy::Distance {
+                            radius,
+                            unit,
+                            center,
+                        } => {
+                            fields.insert("radius", radius.encode());
+                            if let Some(unit) = unit {
+                                fields.insert("radius_unit", Value::from(unit.expression()));
+                            }
+                            if let Some(c) = center {
+                                fields.insert("center", c.to_vec().encode());
+                            }
+                        }
+                    }
+                    spec.method().name()
+                }
+            };
+            put!(name, "x", x, numeric);
+            put!(name, "y", y, numeric);
+            if let Some(w) = weights {
+                put!(name, "weights", w, numeric);
+            }
+            Ok(group_record(name, fields))
+        }
+        PlotInput::SuppliedEllipse {
+            center,
+            covariance,
+            n_std,
+            weights,
+        } => {
+            if weights.is_some() {
+                return Err(invalid("supplied covariance cannot take weights"));
+            }
+            fields.insert("center", center.to_vec().encode());
+            fields.insert(
+                "covariance",
+                covariance.map(|row| row.to_vec()).to_vec().encode(),
+            );
+            fields.insert("n_std", n_std.encode());
+            Ok(group_record("supplied", fields))
+        }
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)
         }
@@ -2100,8 +2766,32 @@ pub(crate) fn capture(
         PlotInput::ViolinCurves { profiles, .. } | PlotInput::RidgelineCurves { profiles, .. } => {
             capture_density_profiles(profiles, context, path)
         }
-        PlotInput::Heatmap { x, y, fill } => {
+        PlotInput::Heatmap {
+            confusion: Some(input),
+            ..
+        } => confusion::capture(input, context, path),
+        PlotInput::Heatmap {
+            x,
+            y,
+            fill,
+            confusion: None,
+        } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
+        }
+        PlotInput::CalendarHeatmap { dates, values } => {
+            let mut fields = InlineTable::new();
+            let dates_path = format!("{path}.observations.dates");
+            capture_axis_at(
+                dates,
+                "dates",
+                "dates_type",
+                &dates_path,
+                &mut fields,
+                context,
+            )?;
+            let values_path = format!("{path}.observations.values");
+            fields.insert("values", context.numeric(values, "values", &values_path)?);
+            Ok(group_record("observations", fields))
         }
         PlotInput::StackedBar {
             category,
@@ -2141,6 +2831,7 @@ pub(crate) fn capture(
             put!("xy", "y", y, numeric);
             Ok(group_record("xy", fields))
         }
+        PlotInput::PartialDependence(input) => dependence::capture(input, context, path),
         PlotInput::SummaryLine {
             x,
             value,
@@ -2204,6 +2895,22 @@ pub(crate) fn capture(
             )?;
             put!("records", "value", value, numeric);
             Ok(group_record("records", fields))
+        }
+        PlotInput::Horizon { x, value } => {
+            let field_path = format!("{path}.input.observations.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("observations", "value", value, numeric);
+            if let Some(group) = horizon_group {
+                fields.insert(
+                    "group",
+                    context.category(
+                        group,
+                        "group",
+                        &format!("{path}.input.observations.group"),
+                    )?,
+                );
+            }
+            Ok(group_record("observations", fields))
         }
         PlotInput::Area { x, value } => {
             let field_path = format!("{path}.input.records.x");
@@ -2394,6 +3101,107 @@ pub(crate) fn capture(
             }
             Ok(group_record(mode, fields))
         }
+        PlotInput::Euler {
+            membership,
+            weights,
+            ..
+        }
+        | PlotInput::Upset {
+            membership,
+            weights,
+            ..
+        } => match membership.kind() {
+            crate::data::SetMembershipKind::Indicators => {
+                if let Some(cols) = membership.indicator_columns() {
+                    let mut sets_arr = toml_edit::Array::new();
+                    for (i, col) in cols.iter().enumerate() {
+                        sets_arr.push(context.boolean(
+                            col,
+                            "sets",
+                            &format!("{path}.input.indicators.sets[{i}]"),
+                        )?);
+                    }
+                    fields.insert("sets", sets_arr.into());
+                    if let Some(w) = weights {
+                        put!("indicators", "weights", w, numeric);
+                    }
+                    Ok(group_record("indicators", fields))
+                } else {
+                    let mut keys_arr = toml_edit::Array::new();
+                    for k in membership.set_keys().iter().flatten() {
+                        keys_arr.push(k.encode());
+                    }
+                    fields.insert("set_keys", keys_arr.into());
+                    let flags = membership.get_indicators().expect("indicators");
+                    let [n, k] = flags.shape();
+                    let mut rows_arr = toml_edit::Array::new();
+                    for r in 0..n {
+                        let mut cells_arr = toml_edit::Array::new();
+                        for c in 0..k {
+                            if let Some(b) = flags.get([r, c]).expect("in-bounds") {
+                                cells_arr.push(Value::from(*b));
+                            } else {
+                                let mut null_tbl = InlineTable::new();
+                                null_tbl.insert("null", Value::from(true));
+                                cells_arr.push(Value::from(null_tbl));
+                            }
+                        }
+                        rows_arr.push(cells_arr);
+                    }
+                    fields.insert("flags", rows_arr.into());
+                    if let Some(w) = weights {
+                        put!("indicator_matrix", "weights", w, numeric);
+                    }
+                    Ok(group_record("indicator_matrix", fields))
+                }
+            }
+            crate::data::SetMembershipKind::Counts | crate::data::SetMembershipKind::Mass => {
+                let keys = membership
+                    .set_keys()
+                    .iter()
+                    .flatten()
+                    .map(Encode::encode)
+                    .collect::<toml_edit::Array>();
+                fields.insert("set_keys", keys.into());
+                let mode = membership.count_mode().expect("supplied intersections");
+                if mode != crate::data::CountMode::Exclusive {
+                    fields.insert("count_mode", Value::from(mode.as_str()));
+                }
+                if let Some(u) = membership.get_unit() {
+                    fields.insert("unit", Value::from(u.expression()));
+                }
+                let counts = membership.get_counts();
+                let mut entries = toml_edit::Array::new();
+                for (slot, key) in membership
+                    .intersection_keys()
+                    .expect("supplied combinations")
+                    .iter()
+                    .enumerate()
+                {
+                    crate::operation::check()?;
+                    let mut entry = InlineTable::new();
+                    entry.insert("keys", key.expect("complete combination").encode());
+                    if let Some(values) = counts {
+                        entry.insert(
+                            "count",
+                            values.get(slot).flatten().expect("non-null count").encode(),
+                        );
+                    } else {
+                        let values = membership.get_mass().expect("supplied mass");
+                        entry.insert(
+                            "mass",
+                            values.get(slot).flatten().expect("non-null mass").encode(),
+                        );
+                    }
+                    entries.push(entry);
+                }
+                fields.insert("intersections", entries.into());
+                Ok(group_record(
+                    if counts.is_some() { "counts" } else { "mass" },
+                    fields,
+                ))
+            }
+        },
         PlotInput::Timeline {
             start,
             span,
@@ -2609,6 +3417,8 @@ pub(crate) fn capture(
             }
             let mode = if input.is_samples() {
                 "samples"
+            } else if input.is_counts() {
+                "counts"
             } else if input.has_independent_intervals() {
                 "estimates_with_intervals"
             } else if input.is_heights() {
@@ -2620,6 +3430,11 @@ pub(crate) fn capture(
             };
             put_position!(mode, category);
             match &input.source {
+                crate::spec::BarSource::Counts { .. } => {
+                    if let Some(weights) = input.count_weights() {
+                        put!(mode, "weights", weights, numeric);
+                    }
+                }
                 crate::spec::BarSource::Heights { values, error } => {
                     put_axis!(mode, "height", values);
                     match error {
@@ -2736,6 +3551,18 @@ pub(crate) fn capture(
             }
             Ok(group_record("samples", fields))
         }
+        PlotInput::Waffle(input) => match input {
+            crate::plots::WaffleInput::Counts { categories, counts } => {
+                put!("counts", "category", categories, category);
+                put!("counts", "count", counts, integer);
+                Ok(group_record("counts", fields))
+            }
+            crate::plots::WaffleInput::Mass { categories, mass } => {
+                put!("mass", "category", categories, category);
+                put!("mass", "mass", mass, numeric);
+                Ok(group_record("mass", fields))
+            }
+        },
         PlotInput::Waterfall { input } => match input {
             crate::input::WaterfallInput::Deltas {
                 labels,
@@ -2774,9 +3601,138 @@ pub(crate) fn capture(
                 Ok(group_record("stages", fields))
             }
         },
+        PlotInput::StageFunnel {
+            stage,
+            value,
+            series,
+        } => {
+            put!("stages", "stage", stage, category);
+            put!("stages", "value", value, numeric);
+            if let Some(series) = series {
+                put!("stages", "series", series, category);
+            }
+            Ok(group_record("stages", fields))
+        }
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::LineFunction(input) => function::capture_line(input, context, path),
         PlotInput::LinePathFunction(input) => function::capture_line_path(input, context, path),
+        PlotInput::Indicator(ind) => match ind {
+            crate::input::indicator::IndicatorInput::DeltaValue {
+                delta,
+                kind,
+                invalid_delta_edit,
+            } => {
+                if *invalid_delta_edit {
+                    return Err(invalid(
+                        "cannot export a supplied-delta indicator with an invalid reference/delta edit",
+                    ));
+                }
+                fields.insert("delta_value", delta.try_encode(None)?);
+                fields.insert("delta_kind", kind.encode());
+                Ok(group_record("delta", fields))
+            }
+            crate::input::indicator::IndicatorInput::Value {
+                value,
+                reference,
+                delta,
+            } => match (value, reference) {
+                (
+                    crate::input::indicator::IndicatorSource::Scalar(v),
+                    None | Some(crate::input::indicator::IndicatorSource::Scalar(_)),
+                ) => {
+                    fields.insert("value", v.try_encode(None)?);
+                    if let Some(crate::input::indicator::IndicatorSource::Scalar(r)) = reference {
+                        fields.insert("reference", r.try_encode(None)?);
+                    }
+                    if let Some(d) = delta {
+                        fields.insert("delta", d.encode());
+                    }
+                    Ok(group_record("value", fields))
+                }
+                (
+                    crate::input::indicator::IndicatorSource::Scalar(v),
+                    Some(
+                        ref_col @ (crate::input::indicator::IndicatorSource::NumericColumn {
+                            ..
+                        }
+                        | crate::input::indicator::IndicatorSource::IntegerColumn {
+                            ..
+                        }),
+                    ),
+                ) => {
+                    fields.insert("value", v.try_encode(None)?);
+                    match ref_col {
+                        crate::input::indicator::IndicatorSource::NumericColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("reference_records", "reference", values, numeric);
+                            fields.insert("reference_reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("reference_records", "reference", values, integer);
+                            fields.insert("reference_type", Value::from("integer"));
+                            fields.insert("reference_reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::Scalar(_) => unreachable!(),
+                    }
+                    let d = delta.ok_or_else(|| {
+                        invalid("indicator reference column requires a delta mode")
+                    })?;
+                    fields.insert("delta", d.encode());
+                    Ok(group_record("reference_records", fields))
+                }
+                (val_col, reference) => {
+                    match val_col {
+                        crate::input::indicator::IndicatorSource::NumericColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("records", "value", values, numeric);
+                            fields.insert("reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("records", "value", values, integer);
+                            fields.insert("value_type", Value::from("integer"));
+                            fields.insert("reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::Scalar(_) => unreachable!(),
+                    }
+                    if let Some(reference) = reference {
+                        match reference {
+                            crate::input::indicator::IndicatorSource::Scalar(r) => {
+                                fields.insert("reference_scalar", r.try_encode(None)?);
+                            }
+                            crate::input::indicator::IndicatorSource::NumericColumn {
+                                values,
+                                reduction,
+                            } => {
+                                put!("records", "reference", values, numeric);
+                                fields.insert("reference_reduction", reduction.try_encode(None)?);
+                            }
+                            crate::input::indicator::IndicatorSource::IntegerColumn {
+                                values,
+                                reduction,
+                            } => {
+                                put!("records", "reference", values, integer);
+                                fields.insert("reference_type", Value::from("integer"));
+                                fields.insert("reference_reduction", reduction.try_encode(None)?);
+                            }
+                        }
+                    }
+                    if let Some(d) = delta {
+                        fields.insert("delta", d.encode());
+                    }
+                    Ok(group_record("records", fields))
+                }
+            },
+        },
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }
@@ -3982,4 +4938,24 @@ fn capture_density_profiles(
         })?;
     }
     Ok(group_record("curves", outer))
+}
+
+fn set_input(
+    kind: PlotKind,
+    membership: crate::data::SetMembership,
+    weights: Option<crate::NumericValues>,
+) -> PlotInput {
+    if kind == PlotKind::Euler {
+        PlotInput::Euler {
+            membership,
+            weights,
+            spec: crate::plots::euler::EulerSpec::default(),
+        }
+    } else {
+        PlotInput::Upset {
+            membership,
+            weights,
+            spec: crate::plots::upset::UpsetSpec::default(),
+        }
+    }
 }

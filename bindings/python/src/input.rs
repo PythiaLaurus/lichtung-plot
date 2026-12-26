@@ -10,6 +10,7 @@ pub(crate) use binding::defaults;
 mod cells;
 mod channels;
 pub(crate) use cells::{annotation_values, display_mask, PyCellValues};
+pub(crate) use channels::Booleans;
 mod columns;
 mod facets;
 mod families;
@@ -42,9 +43,9 @@ pub(crate) fn independent_rows(
 pub(crate) use channels::{
     bound_numeric, column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
-    hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
-    point_color_numeric, point_radius, point_size, series, series_cells, series_columns,
-    waterfall_base, x_labels, y_labels, LayerBinder,
+    hue_cells, hue_columns, line_color, line_width, normal_band, normals, point_color_categorical,
+    point_color_components, point_color_numeric, point_radius, point_size, series, series_cells,
+    series_columns, stage_funnel_series, waterfall_base, x_labels, y_labels, LayerBinder,
 };
 pub(crate) use columns::{
     bootstrap_units, direct_axis, direct_group_axis, direct_profile_axis, direct_profile_numeric,
@@ -60,22 +61,27 @@ pub(crate) use facets::{
     facet_wrap_cells,
 };
 pub(crate) use families::{
-    area, bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
-    dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
-    eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
-    horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
-    marginal, ohlc, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
-    ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
-    stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
-    timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
-    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
-    BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
-    DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
-    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
-    RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs,
-    StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs,
-    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    area, bar, bar_counts, bar_heights, bar_matrix, bar_spans, beeswarm, calendar_heatmap,
+    coefficient, covariance_ellipse, data_ellipse, density, density_curve, dotplot, dumbbell, ecdf,
+    errorbar, eventplot, eventplot_lane, eventplot_line_lengths, eventplot_line_offsets,
+    fill_between, fill_between_where, forest, horizon, horizontal_bar, horizontal_bar_counts,
+    horizontal_bar_heights, horizontal_bar_spans, indicator, interaction, line_path,
+    line_path_columns, marginal, membership_plot, membership_weights, ohlc,
+    parse_calendar_timezone, partial_dependence, point_interval, point_interval_levels, qq,
+    regression, ribbon, ribbon_where, ridgeline, rugplot, sample_sets, scatter_cells, set_weights,
+    stacked_bar, stacked_horizontal_bar, stackplot, stage_funnel, stairs, stem, step, strip,
+    summary_line, timeline, timeline_lane, timeline_lane_extent, trajectory, waffle, waterfall,
+    AreaArgs, BarArgs, BarCountsArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs,
+    BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, CalendarHeatmapArgs,
+    CoefficientArgs, CoordinatePairArgs, CovarianceEllipseArgs, DataEllipseArgs, DensityArgs,
+    DensityCurveArgs, DependenceArgs, DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs,
+    EventplotArgs, FillBetweenArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizonArgs,
+    HorizontalBarArgs, IndicatorArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs,
+    MatrixArgs, MembershipArgs, OhlcArgs, PointIntervalArgs, PreparedWeights, QqArgs,
+    RaincloudArgs, RegressionArgs, RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs,
+    StackedHorizontalBarArgs, StackplotArgs, StageFunnelArgs, StairsArgs, StemArgs, StepArgs,
+    StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs,
+    WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
@@ -92,6 +98,8 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
+pub(crate) mod confusion;
+pub(crate) use confusion::{confusion_matrix, ConfusionArgs};
 pub(crate) use wide::{
     boxenplot, boxenplot_summary_data, boxplot, boxplot_summary_data, heatmap, line, line_band,
     line_band_levels, matrix, ridgeline_curves_data, violin, violin_curves_data,
@@ -198,6 +206,7 @@ impl<K: kind::Marker> Config<K> {
 /// it contains no Labels, cached observations or native configuration.
 #[derive(Default)]
 pub(crate) struct InputRoots {
+    auxiliary: Vec<Self>,
     source: Option<Py<PyAny>>,
     keys: Option<Py<PyDict>>,
     source_ref: Option<DataSourceRef>,
@@ -218,6 +227,7 @@ impl InputRoots {
 
     pub(crate) fn clone_ref(&self, py: Python<'_>) -> Self {
         Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.clone_ref(py)).collect(),
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
             keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
             source_ref: self.source_ref.clone(),
@@ -228,6 +238,7 @@ impl InputRoots {
     /// Clone the Python key registry without retaining the source table.
     pub(crate) fn detached(&self, py: Python<'_>) -> Self {
         Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.detached(py)).collect(),
             source: None,
             keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
             source_ref: self.source_ref.clone(),
@@ -238,6 +249,9 @@ impl InputRoots {
     /// Canvas panels keep native selectors and display labels for readback,
     /// without the foreign lookup table or its original Python key objects.
     pub(crate) fn into_panel(mut self) -> Self {
+        for root in self.auxiliary.drain(..) {
+            self.field_keys.extend(root.field_keys);
+        }
         self.source = None;
         self.keys = None;
         self
@@ -248,6 +262,7 @@ impl InputRoots {
         source_ref: Option<DataSourceRef>,
     ) -> Self {
         Self {
+            auxiliary: Vec::new(),
             source: data.map(|d| d.clone().unbind()),
             keys: None,
             source_ref,
@@ -381,6 +396,9 @@ impl InputRoots {
     }
 
     pub(crate) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.auxiliary {
+            root.traverse(visit)?;
+        }
         if let Some(source) = &self.source {
             visit.call(source)?;
         }
@@ -398,6 +416,7 @@ impl InputRoots {
     fn stage_capture(&self, py: Python<'_>, recapture: bool) -> PyResult<Self> {
         // This is deliberately separate from the borrow-safe INCREF-only snapshot.
         Ok(Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.clone_ref(py)).collect(),
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
             keys: self
                 .keys

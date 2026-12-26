@@ -105,6 +105,7 @@ class AddressRole(_Enum):
     WATERFALL_CONNECTOR = "waterfall_connector"
     WATERFALL_BASE_LABEL = "waterfall_base_label"
     WATERFALL_TERMINAL_LABEL = "waterfall_terminal_label"
+    STAGE_FUNNEL_LABEL = "stage_funnel_label"
     LEGEND_SECTION = "legend_section"
     LEGEND_TITLE = "legend_title"
     LEGEND_ENTRY = "legend_entry"

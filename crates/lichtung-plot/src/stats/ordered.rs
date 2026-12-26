@@ -53,7 +53,7 @@ impl OrderedSample {
         })
     }
 
-    pub(super) fn quantile(&self, p: f64) -> Result<f64> {
+    pub(crate) fn quantile(&self, p: f64) -> Result<f64> {
         if let Some(cumulative) = &self.cumulative {
             let target = required_mass(&cumulative[cumulative.len() - 1], p)?;
             let index = cumulative.partition_point(|w| w < &target);

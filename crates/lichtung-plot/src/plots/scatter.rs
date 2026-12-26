@@ -48,6 +48,12 @@ type PreparedRowsResult = (
     Vec<crate::data::category::CategoryKey>,
 );
 
+type PreparedScatterWithCategories = (
+    PreparedScatter,
+    [(f64, f64); 2],
+    [Option<crate::orchestrator::registration::PreparedCategorySource>; 2],
+);
+
 pub(crate) type PreparedStripResult = (
     PreparedScatter,
     [(f64, f64); 2],
@@ -549,7 +555,7 @@ impl PreparedScatter {
     pub(crate) fn new(
         chart: &crate::builder::PlotDescription,
         data: crate::data::PlotData<'_, '_>,
-    ) -> Result<(Self, [(f64, f64); 2]), Error> {
+    ) -> Result<PreparedScatterWithCategories, Error> {
         data.validate_row_source()?;
         let x_col = chart
             .x_col()
@@ -557,17 +563,36 @@ impl PreparedScatter {
         let y_col = chart
             .y_col()
             .ok_or_else(|| Error::Data("scatter: y column not set".into()))?;
-        let mut rows = crate::data::aligned_finite_rows(data, x_col, y_col, "scatter")?;
+        let crate::input::PlotInput::Scatter {
+            x: x_axis,
+            y: y_axis,
+            ..
+        } = chart.input_ref()
+        else {
+            return Err(Error::Render("scatter: mismatched plot input".into()));
+        };
+        let (xs, x_cats) = scatter_axis_positions(chart, data, x_axis, x_col, true)?;
+        let (ys, y_cats) = scatter_axis_positions(chart, data, y_axis, y_col, false)?;
+        let mut rows = crate::data::aligned_positions(xs, ys, "scatter")?;
+        let mut cats = [x_cats, y_cats];
         if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
             for (_, x, y) in &mut rows {
                 std::mem::swap(x, y);
             }
+            cats.swap(0, 1);
         }
         if rows.is_empty() {
             return Err(Error::Data("scatter: no rows".into()));
         }
-        let (prepared, ranges, _hues) = Self::from_rows(chart, data, &rows, "scatter")?;
-        Ok((prepared, ranges))
+        let (mut prepared, mut ranges, _hues) = Self::from_rows(chart, data, &rows, "scatter")?;
+        for side in 0..2 {
+            if let Some(cat_source) = &cats[side] {
+                let upper = super::shared_x::prepared::categorical_index(cat_source.raw.len())?;
+                ranges[side] = (ranges[side].0.min(0.0), ranges[side].1.max(upper));
+            }
+        }
+        prepared.ranges = ranges;
+        Ok((prepared, ranges, cats))
     }
 
     pub(crate) fn new_strip(
@@ -1965,4 +1990,32 @@ pub(crate) fn measure_overlay_marks(
             geometry,
         })?,
     ))
+}
+
+type ScatterAxisPositions = (
+    Vec<Option<f64>>,
+    Option<crate::orchestrator::registration::PreparedCategorySource>,
+);
+
+fn scatter_axis_positions(
+    chart: &crate::builder::PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    axis: &crate::data::AxisValues,
+    col_name: &str,
+    is_x: bool,
+) -> Result<ScatterAxisPositions, Error> {
+    use crate::data::AxisValues;
+    match axis {
+        AxisValues::Category(_) | AxisValues::Keys(_) => {
+            let role = if is_x { "scatter x" } else { "scatter y" };
+            let (positions, source) = super::shared_x::prepared::categorical_positions(
+                chart, data, axis, is_x, role, Some,
+            )?;
+            Ok((positions, Some(source)))
+        }
+        _ => Ok((
+            crate::data::optional_finite_f64(data, col_name, "scatter")?,
+            None,
+        )),
+    }
 }

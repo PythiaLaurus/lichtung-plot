@@ -763,6 +763,7 @@ fn address_object(py: Python<'_>, value: AddressRole) -> PyResult<Py<PyAny>> {
         AddressRole::WaterfallConnector => "waterfall_connector",
         AddressRole::WaterfallBaseLabel => "waterfall_base_label",
         AddressRole::WaterfallTerminalLabel => "waterfall_terminal_label",
+        AddressRole::StageFunnelLabel => "stage_funnel_label",
         AddressRole::LegendSection => "legend_section",
         AddressRole::LegendTitle => "legend_title",
         AddressRole::LegendEntry => "legend_entry",

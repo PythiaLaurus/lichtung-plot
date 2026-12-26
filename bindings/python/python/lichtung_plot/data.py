@@ -33,6 +33,7 @@ from ._native import (
     BooleanBinding,
     ErrorArms,
     IntervalBands,
+    SetMembership,
     RangeErrors,
     VariableValues,
     NamedNumericValues,
@@ -51,6 +52,7 @@ from ._native import (
     CfTimeReference,
     TimeValues,
     DurationValues,
+    LabeledMatrix,
     NdArray,
     ArrayValueType,
     Bounds,
@@ -303,7 +305,11 @@ class DataRole(_Enum):
 
 
 class DataValueType(_Enum):
+    COLORS = "colors"
+    LABELED_MATRIX = "labeled_matrix"
     TEXT_VALUES = "text_values"
+    NUMERIC_SCALAR = "numeric_scalar"
+    INTEGER_SCALAR = "integer_scalar"
     NUMERIC = "numeric"
     CATEGORY = "category"
     RAW_KEYS = "raw_keys"
@@ -319,6 +325,9 @@ class DataValueType(_Enum):
     EVALUATION_GRID = "evaluation_grid"
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
+    GEOMETRY_2D = "geometry_2d"
+    PATH_2D = "path_2d"
+    MULTI_POLYGON = "multi_polygon"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
     BOX_SUMMARY = "box_summary"
     LETTER_VALUES = "letter_values"
@@ -330,7 +339,19 @@ class DataValueType(_Enum):
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
     INTERVAL_BANDS = "interval_bands"
+    SET_MEMBERSHIP = "set_membership"
     ERROR_ARMS = "error_arms"
+
+
+class SetMembershipKind(_Enum):
+    INDICATORS = "indicators"
+    COUNTS = "counts"
+    MASS = "mass"
+
+
+class CountMode(_Enum):
+    EXCLUSIVE = "exclusive"
+    INCLUSIVE = "inclusive"
 
 
 class AxisValueType(_Enum):
@@ -413,14 +434,18 @@ if _TYPE_CHECKING:
     from .scales import Alpha
     from .plots import BarSpacing, Baseline, BoxSummary, DensityProfiles, HistogramGeometry, HistogramKde, LetterValues, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
+    from .elements import Geometry2D, MultiPolygon, Path2D
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
+    "tuple[Color, ...]",
+    float, int,
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
-    DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
+    DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar], LabeledMatrix,
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
+    "Geometry2D", "MultiPolygon", "Path2D",
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
-    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
+    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, SetMembership, ErrorArms,
 ]
 
 _UNSET: object = object()
@@ -554,6 +579,7 @@ __all__ = [
     "TimeValues",
     "DurationValues",
     "DurationUnit",
+    "LabeledMatrix",
     "NdArray",
     "ArrayElementType",
     "ArrayValueType",
@@ -561,6 +587,9 @@ __all__ = [
     "BooleanBinding",
     "ErrorArms",
     "IntervalBands",
+    "SetMembership",
+    "SetMembershipKind",
+    "CountMode",
     "RangeErrors",
     "NamedKeyValues",
     "KeyColumns",

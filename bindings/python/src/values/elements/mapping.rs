@@ -631,6 +631,34 @@ pub(super) fn template<const N: usize>(
     Ok(Some(super::PyElement::from_parts(element, roots)))
 }
 
+pub(super) fn template_crossbar(
+    mut element: Element,
+    values: [Option<&Bound<'_, PyAny>>; 6],
+) -> PyResult<Option<super::PyElement>> {
+    if !values
+        .iter()
+        .flatten()
+        .any(|v| v.is_instance_of::<PyMappingExpression>())
+    {
+        return Ok(None);
+    }
+    let mut roots = Vec::new();
+    for (i, value) in values.into_iter().enumerate() {
+        let Some(value) = value else { continue };
+        let expr = coordinate(value, &mut roots)?;
+        element = match i {
+            0 => element.x(expr),
+            1 => element.lower(expr),
+            2 => element.middle(expr),
+            3 => element.upper(expr),
+            4 => element.notch_lower(expr),
+            5 => element.notch_upper(expr),
+            _ => unreachable!("crossbar template"),
+        };
+    }
+    Ok(Some(super::PyElement::from_parts(element, roots)))
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(select_field, module)?)?;
     module.add_function(wrap_pyfunction!(select_property, module)?)?;

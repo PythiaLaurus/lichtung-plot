@@ -940,6 +940,28 @@ impl<'a> Resolver<'a> {
         self.project_rows(reference, values)
     }
 
+    pub(crate) fn integer_matrix_2d(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::NdArray<crate::data::ExactInteger, 2>> {
+        let (selection, info) = self.selected(reference, true)?;
+        let (_, fields) = selection.value.table_fields()?;
+        for field in fields {
+            crate::operation::check()?;
+            if field.object().has_declared_unit()? {
+                return Err(invalid("confusion counts require unitless integers"));
+            }
+        }
+        let rectangle = Rectangle::new(&selection, info.clone())?;
+        let (rows, cols) = rectangle.shape();
+        let values = rectangle.integer(&selection.value, "counts")?;
+        Ok(crate::data::NdArray::nullable(
+            [rows, cols],
+            crate::data::source::collect_source(values.iter().map(|v| Ok(v.cloned())))?,
+        )?
+        .with_source(info))
+    }
+
     /// Resolve a two-dimensional `[rows, cols]` numeric matrix binding
     /// (rejecting 1D vectors, non-numeric columns, or ragged tables) while
     /// retaining its bound `DataSourceInfo`.

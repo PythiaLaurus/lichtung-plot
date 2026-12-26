@@ -181,10 +181,47 @@ macro_rules! category_channel {
 }
 category_channel!(hue, hue, Hue, hue, Rows, Discrete);
 category_channel!(group, group, Group, group, Rows, Discrete);
-category_channel!(series, series, Series, series, Rows, Text);
 category_channel!(hue_cells, hue_cells, Hue, hue, Cells, Discrete);
 category_channel!(group_cells, group_cells, Group, group, Cells, Discrete);
 category_channel!(series_cells, series_cells, Series, series, Cells, Text);
+
+pub(crate) fn series<K: kind::Series<SeriesMode = ()>>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<K>> {
+    one_category_named(
+        config,
+        roots,
+        value,
+        "series",
+        "series",
+        CategoryScope::Rows,
+        CategoryKind::Text,
+        |plot, values| Ok(plot.series(values)),
+        lichtung_plot_ndarray::PlotAdapter::<K>::series,
+        lichtung_plot_polars::PlotAdapter::<K>::series,
+    )
+}
+
+pub(crate) fn stage_funnel_series(
+    config: &Config<kind::StageFunnel>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::StageFunnel>> {
+    one_category_named(
+        config,
+        roots,
+        value,
+        "series",
+        "series",
+        CategoryScope::Rows,
+        CategoryKind::Discrete,
+        |plot, values| Ok(plot.series(values)),
+        lichtung_plot_ndarray::PlotAdapter::<kind::StageFunnel>::series,
+        lichtung_plot_polars::PlotAdapter::<kind::StageFunnel>::series,
+    )
+}
 
 // Constructor channels are part of the same pinned source capture as the
 // required variables. Do not reopen or recapture that table during attachment.
@@ -224,7 +261,37 @@ macro_rules! initial_category {
 }
 initial_category!(initial_hue, Hue, hue, Discrete);
 initial_category!(initial_group, Group, group, Discrete);
-initial_category!(initial_series, Series, series, Text);
+
+pub(super) fn initial_series<K: kind::Series<SeriesMode = ()>>(
+    config: Config<K>,
+    source: Option<&binding::Source<'_>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Config<K>> {
+    let Some(value) = value.filter(|value| !value.is_none()) else {
+        return Ok(config);
+    };
+    let role = "series";
+    let kind = CategoryKind::Text;
+    let scalar = Scalar::prepare(source, value, kind.role(), role, roots, aliases)?;
+    let values = scalar.adopt_rows(
+        kind.values(
+            &scalar,
+            role,
+            config.row_copies(),
+            matches!(&config.origin, Origin::Polars(_)),
+        )?,
+        config.has_cell_domain(),
+    );
+    apply_category(
+        config,
+        values,
+        |plot, values| Ok(plot.series(values)),
+        lichtung_plot_ndarray::PlotAdapter::<K>::series,
+        lichtung_plot_polars::PlotAdapter::<K>::series,
+    )
+}
 
 pub(super) fn no_input<K: kind::Marker>(
     config: &Config<K>,
@@ -396,7 +463,7 @@ pub(crate) fn y_labels(
 
 /// Strict Boolean preparation without extending the frozen importer's Role enum.
 /// Native lists get the one explicit Boolean role; typed arrays retain their dtype.
-pub(super) struct Booleans {
+pub(crate) struct Booleans {
     values: Scratch,
     rank: usize,
     name: String,
@@ -650,6 +717,28 @@ impl Booleans {
 
     pub(super) fn grid_shape(&self) -> Option<(usize, usize)> {
         (self.rank == 2).then(|| self.bools().dim())
+    }
+
+    pub(crate) fn matrix(&self) -> &Array2<Option<bool>> {
+        self.bools()
+    }
+
+    pub(crate) fn origin(&self) -> &core::data::DataSourceInfo {
+        &self.origin
+    }
+
+    pub(crate) fn prepare_matrix(
+        roots: &mut InputRoots,
+        value: &Bound<'_, PyAny>,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
+        let booleans = Self::prepare(roots, value, false, aliases)?;
+        if booleans.rank != 2 {
+            return Err(PyTypeError::new_err(
+                "SetMembership indicators require a 2D boolean matrix",
+            ));
+        }
+        Ok(booleans)
     }
 
     fn bools(&self) -> &Array2<Option<bool>> {
@@ -992,6 +1081,72 @@ pub(crate) fn point_radius<K: kind::ObservationPoints>(
     Ok(families::finish(config, staged, Vec::new()))
 }
 
+pub(crate) fn line_color<K: kind::PathStroke>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    segments: bool,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<K>> {
+    use core::scales::ColorChannel;
+    let py = value.py();
+    let mut staged = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    if value.is_none() {
+        next.native = next.native.clear_line_color();
+        return Ok(families::finish(next, staged, aliases));
+    }
+    let channel =
+        if let Ok(ch) = value.extract::<PyRef<'_, crate::values::object_model::PyColorChannel>>() {
+            let native = ch.live_native(py)?;
+            if matches!(native, ColorChannel::Components { .. }) {
+                return Err(PyTypeError::new_err(
+                    "line_color requires one scalar, categorical or literal color channel",
+                ));
+            }
+            native.clone()
+        } else {
+            let copies = if segments { 1 } else { config.row_copies() };
+            let rows = !segments && config.has_cell_domain();
+            let polars = matches!(&config.origin, Origin::Polars(_));
+            match prepare_numeric_batch(
+                py,
+                &mut staged,
+                &[(value, "line_color")],
+                "line color",
+                copies,
+                rows,
+                polars,
+                &mut aliases,
+            ) {
+                Ok(mut values) => ColorChannel::numeric(values.pop().expect("one color input")),
+                Err(numeric) => {
+                    staged = roots.stage(py)?;
+                    aliases.clear();
+                    let scalar = Scalar::fresh(
+                        &mut staged,
+                        value,
+                        Role::Category,
+                        "line_color",
+                        &mut aliases,
+                    )
+                    .map_err(|_| numeric)?;
+                    let cats = scalar.adopt_rows(
+                        scalar.category_on_route("line color", copies, polars)?,
+                        rows,
+                    );
+                    ColorChannel::categorical(cats)
+                }
+            }
+        };
+    next.native = next.native.line_color(if segments {
+        ColorChannel::segments(channel)
+    } else {
+        ColorChannel::vertices(channel)
+    });
+    Ok(families::finish(next, staged, aliases))
+}
+
 pub(crate) fn point_color_numeric<K: kind::ObservationPoints>(
     config: &Config<K>,
     roots: &InputRoots,
@@ -1153,6 +1308,159 @@ pub(crate) fn line_width(
                 .line_width(nv, scale)
                 .map_err(super::pl_error)?,
         ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+fn prepare_normals_array(
+    py: Python<'_>,
+    staged: &mut InputRoots,
+    value: &Bound<'_, PyAny>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::NdArray<f64, 2>> {
+    use core::data::BindingSelector as S;
+    if let Ok(array) = value.extract::<PyRef<'_, crate::values::data::PyNdArray>>() {
+        return match &array.native {
+            core::data::ArrayValues::F64D2(values) => Ok(values.clone()),
+            _ => Err(PyTypeError::new_err(
+                "normals requires a rank-two numeric NdArray of shape [n, 2]",
+            )),
+        };
+    }
+    let is_ndarray = super::instance(value, "numpy", "ndarray")?;
+    if !is_ndarray && super::native_sequence(value) {
+        let entries = super::entries(value, "normals")?;
+        let looks_like_2d = entries.first().is_some_and(|entry| {
+            super::native_sequence(entry)
+                || super::instance(entry, "numpy", "ndarray").unwrap_or(false)
+        });
+        if !looks_like_2d {
+            if entries.len() != 2 {
+                return Err(crate::native_error(core::Error::Data(
+                    format!(
+                        "line path normals: expected 2 column selectors [nx, ny], got {}",
+                        entries.len()
+                    )
+                    .into(),
+                )));
+            }
+            let retained = staged
+                .source
+                .as_ref()
+                .ok_or_else(|| PyTypeError::new_err("normal column selectors require a table"))?;
+            let source = binding::Source::new(retained.bind(py))?;
+            let column = |item: &Bound<'_, PyAny>| {
+                source
+                    .resolve(item)?
+                    .filter(|s| !s.collection)
+                    .ok_or_else(|| {
+                        PyTypeError::new_err(
+                            "each normal component must select one original column",
+                        )
+                    })
+            };
+            let x = column(&entries[0])?;
+            let y = column(&entries[1])?;
+            let query = match (x.selector, y.selector) {
+                (S::Key(a), S::Key(b)) => S::Keys(vec![a, b]),
+                (S::Index(a), S::Index(b)) => S::Indices(vec![a, b]),
+                _ => {
+                    return Err(PyTypeError::new_err(
+                        "expected two normal component selectors",
+                    ))
+                }
+            };
+            let selection = binding::Selected::collection(vec![x.indices[0], y.indices[0]], query);
+            let bound = binding::selected_series(&source, selection, false, staged, aliases)?;
+            let matrix = bound.numeric_matrix()?;
+            source.verify()?;
+            return Ok(core::data::NdArray::nullable(
+                [matrix.nrows(), matrix.ncols()],
+                matrix.iter().copied().collect(),
+            )
+            .map_err(crate::native_error)?
+            .with_source(bound.origin().clone()));
+        }
+    }
+    let mut direct = binding::Direct::new(
+        value,
+        super::array::Role::Numeric,
+        "normals",
+        staged,
+        aliases,
+    )?;
+    if direct.rank != 2 {
+        return Err(PyTypeError::new_err(
+            "normals requires a two-dimensional [n, 2] numeric array or two column selectors",
+        ));
+    }
+    direct.bind_name(py, staged, aliases)?;
+    let matrix = direct.numeric()?;
+    let shape = [matrix.nrows(), matrix.ncols()];
+    let values = matrix.iter().copied().collect::<Vec<_>>();
+    let source = direct.origin(staged)?;
+    Ok(core::data::NdArray::nullable(shape, values)
+        .map_err(crate::native_error)?
+        .with_source(source))
+}
+
+pub(crate) fn normal_band(
+    config: &Config<kind::LinePath>,
+    roots: &InputRoots,
+    error: &Bound<'_, PyAny>,
+    metric: core::plots::NormalMetric,
+    normals_arg: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    let py = error.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let err = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(error, "normal_error")],
+        "normal_band",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single normal_error input");
+    let resolved_normals = normals_arg
+        .filter(|value| !value.is_none())
+        .map(|value| prepare_normals_array(py, &mut staged, value, &mut aliases))
+        .transpose()?;
+    let mut native = config.native.clone().normal_band(err, metric);
+    if let Some(arr) = resolved_normals {
+        native = native.normals(arr).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: config.origin.clone(),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+pub(crate) fn normals(
+    config: &Config<kind::LinePath>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    let py = value.py();
+    let mut staged = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let arr = prepare_normals_array(py, &mut staged, value, &mut aliases)?;
+    let native = config
+        .native
+        .clone()
+        .normals(arr)
+        .map_err(crate::native_error)?;
+    let config = Config {
+        native,
+        origin: config.origin.clone(),
     };
     Ok(families::finish(config, staged, aliases))
 }

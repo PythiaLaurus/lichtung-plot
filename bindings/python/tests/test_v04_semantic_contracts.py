@@ -145,9 +145,20 @@ def test_guide_formatters_receive_layer_slots_and_release_on_removal() -> None:
     assert any(t.startswith("P:") for t in labels)
     assert any(t.startswith("S:") for t in labels)
     assert not any(t.startswith("A:") for t in labels)
+    concrete = ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.POINT_COLOR)
+    held = plot.get_numeric_format(target="color_label", owner=concrete)
+    assert held is not None
     plot.remove_elements([plot.element_ref("other")])
     gc.collect()
-    assert attached() is None and override() is None
+    assert attached() is None and override() is not None
+    plot = lp.scatter(x=[0., 1.], y=[0., 1.])
+    plot.overlay(lp.scatter(x=[0., 1.], y=[2., 3.]).point_color(numeric=[0., 1.]))
+    plot.numeric_format(held, target="color_label", owner=concrete)
+    del held
+    assert any(t.startswith("S:") for t in _svg_texts(plot.render()))
+    plot.numeric_format(None, target="color_label", owner=concrete)
+    gc.collect()
+    assert override() is None
 
 
 def test_color_callback_lifetime_across_element_edits_and_readback() -> None:

@@ -271,10 +271,7 @@ pub(super) fn native_parent(
         let registered = root.plot(&panels[index].1)?;
         let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
         let measured = super::rendering::strip_requirement(
-            probes[index]
-                .axes
-                .as_ref()
-                .ok_or_else(|| Error::Render("facet probe is missing its measured axes".into()))?,
+            &probes[index],
             registered,
             registered
                 .scope
@@ -450,28 +447,25 @@ pub(super) fn native_parent(
         if result.legend.is_some() {
             legend_owner = false;
         }
-        let requirement =
-            match fit::outcome(super::rendering::strip_requirement(
-                result.result.axes.as_ref().ok_or_else(|| {
-                    Error::Render("facet panel is missing its measured axes".into())
-                })?,
-                registered,
-                registered
-                    .scope
-                    .numeric_owner
-                    .facet
-                    .as_ref()
-                    .expect("prepared facet occurrence"),
-                theme,
-                cell,
-                &cell_scope,
-            ))? {
-                FitOutcome::Measured(requirement) => requirement,
-                FitOutcome::Miss(failure) => {
-                    fit::FitFailure::retain_least(&mut child_miss, failure);
-                    continue;
-                }
-            };
+        let requirement = match fit::outcome(super::rendering::strip_requirement(
+            &result.result,
+            registered,
+            registered
+                .scope
+                .numeric_owner
+                .facet
+                .as_ref()
+                .expect("prepared facet occurrence"),
+            theme,
+            cell,
+            &cell_scope,
+        ))? {
+            FitOutcome::Measured(requirement) => requirement,
+            FitOutcome::Miss(failure) => {
+                fit::FitFailure::retain_least(&mut child_miss, failure);
+                continue;
+            }
+        };
         let address = grid_owner.child(
             AddressRole::FacetCell,
             u32::try_from(index).map_err(|_| Error::Render("facet address overflowed".into()))?,

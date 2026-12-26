@@ -753,6 +753,19 @@ fn validate_host_panel_path(host: &PlotDescription, path: &PanelPath, context: &
                 .into(),
             )),
         },
+        PlotKind::Upset => match rest {
+            [PanelStep::UpsetAttribute(index)]
+                if *index < host.payload.upset_attributes.len() =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                format!(
+                    "{context}: UpSet host expects a valid UpsetAttribute step, got {path:?}"
+                )
+                .into(),
+            )),
+        },
         PlotKind::Matrix => match rest {
             [PanelStep::Matrix(x_key, y_key)] => {
                 let vars = host.matrix_variables().ok_or_else(|| {
@@ -850,11 +863,16 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         return domains;
     }
     match desc.input_ref() {
+        PlotInput::PartialDependence(input) => [
+            AxisDomainKind::from_axis_values(&input.grid),
+            AxisDomainKind::Numeric,
+        ],
         PlotInput::Stackplot(input) => [
             AxisDomainKind::from_axis_values(&input.x),
             AxisDomainKind::Numeric,
         ],
-        PlotInput::Area { x, .. }
+        PlotInput::Horizon { x, .. }
+        | PlotInput::Area { x, .. }
         | PlotInput::Ribbon { x, .. }
         | PlotInput::FillBetween { x, .. } => match desc.fill_orientation_spec() {
             crate::coordinates::Orientation::Vertical => {
@@ -962,9 +980,13 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         | PlotInput::DensityCurve { .. }
         | PlotInput::Ecdf { .. }
         | PlotInput::Qq { .. }
+        | PlotInput::EllipseSamples { .. }
+        | PlotInput::SuppliedEllipse { .. }
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }
-        | PlotInput::Matrix { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
+        | PlotInput::Matrix { .. }
+        | PlotInput::Euler { .. }
+        | PlotInput::Upset { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }
@@ -1001,15 +1023,18 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         PlotInput::PointInterval { .. }
         | PlotInput::Coefficient { .. }
         | PlotInput::Forest { .. }
-        | PlotInput::Dumbbell { .. } => [
+        | PlotInput::Dumbbell { .. }
+        | PlotInput::StageFunnel { .. } => [
             AxisDomainKind::Numeric,
             AxisDomainKind::Categorical { reversed: true },
         ],
-        PlotInput::Heatmap { .. } => [
+        PlotInput::Heatmap { .. } | PlotInput::CalendarHeatmap { .. } => [
             AxisDomainKind::Categorical { reversed: false },
             AxisDomainKind::Categorical { reversed: true },
         ],
-        PlotInput::Table(_) => [AxisDomainKind::None; 2],
+        PlotInput::Waffle(_) | PlotInput::Table(_) | PlotInput::Indicator(_) => {
+            [AxisDomainKind::None; 2]
+        }
         PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => {
             [AxisDomainKind::Numeric, AxisDomainKind::Numeric]
         }

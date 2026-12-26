@@ -1151,7 +1151,49 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-Both Rust adapters forward the same setting, and discrete `group` / `hue`
+**Three stroke colors and two markers.** Four vertices make three connections.
+`markers_at` selects the first and third observations. Hiding and restoring
+the markers keeps that choice. A separate point layer stays visible throughout.
+
+```python
+from lichtung_plot import line_path
+
+p = line_path(x=[0., 1., 2., 3.], y=[1., 3., 2., 4.])
+p.line_color(segments=["#b63b32", "#198264", "#2359ad"]).markers_at([0, 2])
+p.show_markers(False).show_markers(True)
+assert p.line_segments() == ((0, 1), (1, 2), (2, 3))
+p.render()
+```
+
+```rust
+use lichtung_plot::{elements::IntervalSelection, scales::ColorChannel, NumericValues, Plot};
+
+let path = Plot::line_path(
+    NumericValues::new("x", [0., 1., 2., 3.]),
+    NumericValues::new("y", [1., 3., 2., 4.]),
+)
+.line_color(ColorChannel::vertices(NumericValues::new("T", [7., 4., 5., 9.])))
+.markers_at(IntervalSelection::every(2)?);
+path.render()?;
+```
+
+Use `vertices=` for a value at each original row. Its color reaches halfway
+along each neighboring stroke. For `segments=`, read `line_segments()` to
+see the exact ordered pairs after grouping, faceting, ordering and handling
+gaps. Colors follow the original slot of the outgoing endpoint. A table
+column can supply segment values with nulls at every unused slot. Numeric
+and categorical channels have scale guides; literal colors have none.
+
+`markers_at(mask=...)`, `markers_at(source_rows=...)` and `markers_at(every=2)`
+select observations. `markers_at(distance=30.)` snaps targets spaced 30 CSS
+pixels apart to projected vertices. The path and its data keep every vertex.
+Call `markers_at()` to restore all markers.
+
+Both Rust adapters forward the same setting. Ordinary `Scatter` also accepts
+categorical or explicit `RawKeyValues` coordinates on `x` and `y` independently,
+and ordinary `Line` accepts categorical or explicit `RawKeyValues` `x` while
+ordering each series along the real discrete axis order and preserving exact
+keys on projection, picking, and recipe rebinding. Discrete `group` / `hue`
 channels accept exact strings as well as unitless finite numeric, exact integer,
 or Boolean columns from the same table without formatting keys into strings or
 widening text-only category roles:

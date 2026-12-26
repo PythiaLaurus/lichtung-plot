@@ -411,6 +411,57 @@ fn repeat_source_rows(column: &Column, copies: usize) -> BindingResult<SourceRow
 
 pub(crate) type SeriesBinding = (NumericValues, Option<(usize, Vec<String>, bool)>);
 
+pub(crate) type AxisSeriesBinding = (AxisValues, Option<(usize, Vec<String>, bool)>);
+
+/// One axis variable (numeric, temporal, or categorical/raw-key) or an explicit
+/// ordered many-variable numeric collection.
+pub trait AxisSeriesInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_axis_series(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding>;
+}
+
+macro_rules! single_axis_series {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl AxisSeriesInput for $ty {
+            fn bind_axis_series(
+                self,
+                source: Option<&DataFrame>,
+                role: &'static str,
+            ) -> BindingResult<AxisSeriesBinding> {
+                Ok((self.bind_axis(source, role)?, None))
+            }
+        }
+    )+};
+}
+single_axis_series!(
+    &str,
+    &String,
+    &Column,
+    &Series,
+    AxisValues,
+    NumericValues,
+    CategoryValues,
+    crate::data::RawKeyValues,
+    lichtung_plot::data::DateValues,
+    lichtung_plot::data::TimeValues,
+    lichtung_plot::data::DurationValues,
+);
+impl<T: ColumnsInput> AxisSeriesInput for T {
+    fn bind_axis_series(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding> {
+        let local = self.local_identities();
+        let (values, shape) = multiple(&self.bind_columns(source)?, local, role)?;
+        Ok((AxisValues::Numeric(values), shape))
+    }
+}
+
 /// One numeric variable or an explicit ordered many-variable collection.
 pub trait NumericSeriesInput: sealed::Sealed {
     #[doc(hidden)]
@@ -932,14 +983,6 @@ impl AxisInput for CategoryValues {
 }
 impl AxisInput for crate::data::RawKeyValues {
     fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
-        Ok(AxisValues::Keys(self))
-    }
-    fn bind_axis_repeated(
-        self,
-        _: Option<&DataFrame>,
-        _: &'static str,
-        _: usize,
-    ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Keys(self))
     }
 }

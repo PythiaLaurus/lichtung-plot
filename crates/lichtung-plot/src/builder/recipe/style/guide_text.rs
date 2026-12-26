@@ -78,7 +78,7 @@ impl Title {
             Self::Color => {
                 plot.color_col().is_some()
                     || matches!(
-                        plot.point_color_spec(),
+                        plot.primary_color_spec(),
                         Some(
                             ColorChannel::Numeric { .. }
                                 | ColorChannel::Categorical(_)

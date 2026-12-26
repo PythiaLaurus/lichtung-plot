@@ -1507,11 +1507,14 @@ impl SharedPayload {
         self.bar_width.clone_from(&src.bar_width);
         self.bar_align = src.bar_align;
         self.bar_baseline.clone_from(&src.bar_baseline);
+        self.bar_labels.clone_from(&src.bar_labels);
+        self.bar_label_format.clone_from(&src.bar_label_format);
         self.stairs_orientation = src.stairs_orientation;
         self.stairs_fill = src.stairs_fill;
         self.stairs_close_chord = src.stairs_close_chord;
         self.fill_orientation = src.fill_orientation;
         self.fill_interpolate = src.fill_interpolate;
+        self.horizon.clone_from(&src.horizon);
     }
 
     fn inherit_distribution_settings(&mut self, src: &Self) {
@@ -1880,6 +1883,7 @@ pub(crate) struct SharedPayload {
     pub(crate) insets: Vec<PlotInset>,
     pub(crate) matrix_regions: Option<Box<crate::plots::matrix::regions::Regions>>,
     pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 3],
+    pub(crate) upset_attributes: Vec<crate::plots::upset::mount::UpsetAttributePanel>,
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<crate::elements::overlay::RetainedRows>,
@@ -1901,10 +1905,16 @@ pub(crate) struct SharedPayload {
     pub(crate) bar_width: Option<crate::plots::MarkWidth>,
     pub(crate) bar_align: crate::plots::BarAlign,
     pub(crate) bar_baseline: Option<crate::plots::Baseline>,
+    pub(crate) bar_labels: Option<crate::plots::BarLabels>,
+    pub(super) bar_label_format: Option<Arc<NumericFormat>>,
+    pub(crate) bar_source_values: Option<crate::NumericValues>,
+    pub(crate) bar_source_span_start: Option<crate::NumericValues>,
+    pub(crate) bar_source_span_end: Option<crate::NumericValues>,
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
     pub(crate) fill_orientation: crate::coordinates::Orientation,
+    pub(crate) horizon: crate::plots::fills::HorizonSpec,
     pub(crate) fill_interpolate: crate::plots::FillInterpolate,
     pub(crate) stem_head: crate::plots::StemHead,
     pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
@@ -1947,6 +1957,15 @@ pub(crate) struct SharedPayload {
     pub(super) continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     pub(super) heatmap_layout: HeatmapLayout,
     pub(crate) heatmap_annotations: bool,
+    pub(super) calendar_week_start: crate::spec::WeekStart,
+    pub(crate) calendar_month_borders: bool,
+    pub(super) calendar_aggregate: Option<crate::spec::CalendarAggregate>,
+    pub(super) calendar_timezone: Option<crate::data::TimeZone>,
+    pub(super) calendar_locale: Option<String>,
+    pub(crate) calendar_show_values: bool,
+    /// Mounted only on a measured copy. Day statistics keep their original unit.
+    pub(crate) calendar_color_map: Option<crate::units::Converter>,
+    pub(crate) proportion_format: Option<Arc<NumericFormat>>,
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
@@ -1959,8 +1978,10 @@ pub(crate) struct SharedPayload {
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
     pub(crate) line_band: Option<crate::input::SuppliedIntervals>,
+    pub(crate) normal_band: Option<crate::input::NormalBandInput>,
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
+    pub(crate) markers_at: Option<crate::elements::MarkerSelection>,
     pub(crate) coefficient_reference_line: Option<f64>,
     pub(crate) interval_selection: Option<crate::elements::IntervalSelection>,
     pub(crate) axis_interval_selections: [Option<crate::elements::IntervalSelection>; 2],
@@ -1985,6 +2006,7 @@ pub(crate) struct SharedPayload {
     pub(super) point_size_label: crate::Text,
     pub(super) point_size_label_format: Option<Arc<NumericFormat>>,
     pub(crate) point_color: Option<crate::scales::ColorChannel>,
+    pub(crate) path_color: Option<crate::scales::PathColor>,
     pub(crate) line_width: Option<LineWidthDeclaration>,
     pub(super) line_width_legend: bool,
     pub(super) line_width_label: crate::Text,
@@ -1999,11 +2021,16 @@ pub(crate) struct SharedPayload {
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
+    pub(crate) waffle: crate::input::waffle::WaffleSpec,
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
     pub(crate) waterfall_invalid_base_column: bool,
+    pub(crate) stage_funnel_display: crate::spec::StageFunnelDisplayOptions,
+    pub(super) stage_value_format: Option<Arc<NumericFormat>>,
+    pub(super) stage_percent_format: Option<Arc<NumericFormat>>,
     pub(crate) invalid_function_option: Option<&'static str>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
+    pub(crate) indicator: crate::plots::indicator::IndicatorSpec,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) position: crate::plots::Positions,
     /// Original coordinate columns before operation-local measurement filtering.
@@ -2067,6 +2094,14 @@ impl SharedPayload {
         self.total_format.clone_from(&src.total_format);
     }
 
+    fn inherit_stage_funnel_settings(&mut self, src: &Self) {
+        self.stage_funnel_display
+            .clone_from(&src.stage_funnel_display);
+        self.stage_value_format.clone_from(&src.stage_value_format);
+        self.stage_percent_format
+            .clone_from(&src.stage_percent_format);
+    }
+
     fn inherit_primary_bindings(&mut self, src: &Self) {
         self.binding_revisions.clone_from(&src.binding_revisions);
         self.domain_revisions.clone_from(&src.domain_revisions);
@@ -2075,6 +2110,7 @@ impl SharedPayload {
         self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
+        self.upset_attributes.clone_from(&src.upset_attributes);
     }
 
     pub(crate) fn joint_panel(&self) -> Option<&crate::plots::marginal::StripPanel> {
@@ -2086,7 +2122,9 @@ impl SharedPayload {
     }
 
     pub(crate) fn has_mounted_panels(&self) -> bool {
-        self.has_mounted_strips() || self.matrix_regions.is_some()
+        self.has_mounted_strips()
+            || self.matrix_regions.is_some()
+            || !self.upset_attributes.is_empty()
     }
 
     pub(crate) fn has_recursive_contents(&self) -> bool {
@@ -2110,6 +2148,9 @@ impl SharedPayload {
             regions.take_recursive_contents(pending);
         }
         for panel in self.strips.iter_mut().filter_map(Option::take) {
+            panel.take_recursive_contents(pending);
+        }
+        for panel in std::mem::take(&mut self.upset_attributes) {
             panel.take_recursive_contents(pending);
         }
         for inset in std::mem::take(&mut self.insets) {
@@ -2191,6 +2232,14 @@ impl PlotDescription {
             .clone_from(&src.continuous_color_scale);
         dst.heatmap_layout = src.heatmap_layout;
         dst.heatmap_annotations = src.heatmap_annotations;
+        dst.calendar_week_start = src.calendar_week_start;
+        dst.calendar_month_borders = src.calendar_month_borders;
+        dst.calendar_aggregate = src.calendar_aggregate;
+        dst.calendar_timezone.clone_from(&src.calendar_timezone);
+        dst.calendar_locale.clone_from(&src.calendar_locale);
+        dst.calendar_show_values = src.calendar_show_values;
+        dst.calendar_color_map.clone_from(&src.calendar_color_map);
+        dst.proportion_format.clone_from(&src.proportion_format);
         dst.cell_value_format.clone_from(&src.cell_value_format);
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
@@ -2200,11 +2249,15 @@ impl PlotDescription {
         dst.estimate_labels = src.estimate_labels;
         dst.estimate_label_format
             .clone_from(&src.estimate_label_format);
+        dst.bar_labels.clone_from(&src.bar_labels);
+        dst.bar_label_format.clone_from(&src.bar_label_format);
         dst.color_by_sign = src.color_by_sign;
         dst.zero_line = src.zero_line;
         dst.line_band.clone_from(&src.line_band);
+        dst.normal_band.clone_from(&src.normal_band);
         dst.estimate_status.clone_from(&src.estimate_status);
         dst.markers_visible = src.markers_visible;
+        dst.markers_at.clone_from(&src.markers_at);
         dst.coefficient_reference_line = src.coefficient_reference_line;
         dst.point_size.clone_from(&src.point_size);
         dst.point_size_legend = src.point_size_legend;
@@ -2212,6 +2265,7 @@ impl PlotDescription {
             .clone_from(&src.point_size_legend_values);
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
+        dst.path_color.clone_from(&src.path_color);
         dst.scale_targets.extend(
             src.scale_targets
                 .iter()
@@ -2224,7 +2278,10 @@ impl PlotDescription {
         dst.interaction_styles.clone_from(&src.interaction_styles);
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
+        dst.waffle.clone_from(&src.waffle);
         dst.inherit_waterfall_settings(src);
+        dst.inherit_stage_funnel_settings(src);
+        dst.indicator.clone_from(&src.indicator);
         dst.series_key.clone_from(&src.series_key);
         dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);
@@ -2386,6 +2443,7 @@ impl PlotDescription {
                 insets: Vec::new(),
                 matrix_regions: None,
                 strips: [None, None, None],
+                upset_attributes: Vec::new(),
                 axis_order: super::AxisOrder::Direct,
                 overlay_row_mask: None,
                 series: None,
@@ -2406,10 +2464,16 @@ impl PlotDescription {
                 bar_width: None,
                 bar_align: crate::plots::BarAlign::default(),
                 bar_baseline: None,
+                bar_labels: None,
+                bar_label_format: None,
+                bar_source_values: None,
+                bar_source_span_start: None,
+                bar_source_span_end: None,
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,
                 fill_orientation: crate::coordinates::Orientation::Vertical,
+                horizon: crate::plots::fills::HorizonSpec::default(),
                 fill_interpolate: crate::plots::FillInterpolate::default(),
                 stem_head: crate::plots::StemHead::default(),
                 rug_length: None,
@@ -2452,6 +2516,14 @@ impl PlotDescription {
                 continuous_color_scale: None,
                 heatmap_layout: HeatmapLayout::default(),
                 heatmap_annotations: false,
+                calendar_week_start: crate::spec::WeekStart::default(),
+                calendar_month_borders: true,
+                calendar_aggregate: None,
+                calendar_timezone: None,
+                calendar_locale: None,
+                calendar_show_values: false,
+                calendar_color_map: None,
+                proportion_format: None,
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
@@ -2464,8 +2536,10 @@ impl PlotDescription {
                 color_by_sign: false,
                 zero_line: false,
                 line_band: None,
+                normal_band: None,
                 estimate_status: None,
-                markers_visible: kind != PlotKind::Step,
+                markers_visible: kind.markers_visible_by_default(),
+                markers_at: None,
                 coefficient_reference_line: None,
                 interval_selection: None,
                 axis_interval_selections: [None, None],
@@ -2489,6 +2563,7 @@ impl PlotDescription {
                 point_size_label: crate::Text::UNSET,
                 point_size_label_format: None,
                 point_color: None,
+                path_color: None,
                 line_width: None,
                 line_width_legend: true,
                 line_width_label: crate::Text::UNSET,
@@ -2501,11 +2576,16 @@ impl PlotDescription {
                 facet: None,
                 interaction_styles: None,
                 categorical_color_scale: None,
+                waffle: crate::input::waffle::WaffleSpec::default(),
                 waterfall_labels: None,
                 waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
                 waterfall_invalid_base_column: false,
+                stage_funnel_display: crate::spec::StageFunnelDisplayOptions::default(),
+                stage_value_format: None,
+                stage_percent_format: None,
                 invalid_function_option: None,
                 total_format: None,
+                indicator: crate::plots::indicator::IndicatorSpec::default(),
                 series_key: crate::elements::LayerKey::Auto,
                 position: crate::plots::Positions::default(),
                 position_input: None,
@@ -3236,6 +3316,24 @@ impl PlotDescription {
         });
     }
 
+    pub(crate) fn prune_horizon_levels(&mut self, reset: bool) {
+        use crate::elements::{ElementRole, ElementSelection, MemberKeyValue};
+        let payload = self.payload_mut();
+        let Some(area) = payload.primary_child_ids.get(ElementRole::Area, None, 0) else {
+            return;
+        };
+        payload.element_overrides.retain(|key, _| {
+            if &key.instance != area {
+                return true;
+            }
+            let Some(ElementSelection::Member(member)) = &key.selection else {
+                return true;
+            };
+            !reset
+                && matches!(member.value(),MemberKeyValue::Level(k) if payload.horizon.contains(k))
+        });
+    }
+
     pub(crate) fn prune_group_overrides(
         &mut self,
         previous: Option<&crate::data::group_key::LineGroupDomain>,
@@ -3244,6 +3342,7 @@ impl PlotDescription {
             return;
         }
         let compatible = previous == self.line_group_domain().as_deref();
+        let horizon = self.kind() == PlotKind::Horizon;
         let valid_groups: std::collections::HashSet<crate::data::GroupKey> =
             crate::elements::ops::primary_group_keys(self)
                 .1
@@ -3273,6 +3372,9 @@ impl PlotDescription {
             match &key.selection {
                 Some(crate::elements::ElementSelection::Group(gk)) => {
                     compatible && valid_groups.contains(gk)
+                }
+                Some(crate::elements::ElementSelection::Member(m)) if horizon => {
+                    compatible && m.group_key().is_some_and(|g| valid_groups.contains(g))
                 }
                 _ => true,
             }
@@ -3733,20 +3835,31 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Rugplot
         | PlotKind::Eventplot
         | PlotKind::Timeline
+        | PlotKind::DataEllipse
+        | PlotKind::CovarianceEllipse
         | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::Heatmap
+        | PlotKind::CalendarHeatmap
+        | PlotKind::ConfusionMatrix
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::Stackplot
+        | PlotKind::Horizon
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
+        | PlotKind::Waffle
         | PlotKind::Waterfall
+        | PlotKind::Euler
+        | PlotKind::Upset
+        | PlotKind::StageFunnel
         | PlotKind::Ridgeline
         | PlotKind::Drawing
+        | PlotKind::Indicator
+        | PlotKind::PartialDependence
         | PlotKind::Table => None,
     }
 }

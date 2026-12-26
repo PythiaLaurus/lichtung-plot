@@ -245,7 +245,7 @@ impl PlotDescription {
     #[must_use]
     #[expect(
         clippy::too_many_lines,
-        reason = "exhaustive plot-family alpha-role ownership dispatch"
+        reason = "exhaustive per-family alpha target ownership"
     )]
     pub(crate) const fn alpha_role_ownership(&self, target: AlphaTarget) -> AlphaRoleOwnership {
         use crate::elements::ElementRole as R;
@@ -290,17 +290,28 @@ impl PlotDescription {
                 | K::Ohlc
                 | K::Stairs
                 | K::Heatmap
+                | K::CalendarHeatmap
+                | K::ConfusionMatrix
                 | K::Bar
                 | K::HorizontalBar
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Waterfall
+                | K::Euler
+                | K::Upset
+                | K::StageFunnel
+                | K::Indicator
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::DataEllipse
+                | K::CovarianceEllipse
+                | K::Waffle
+                | K::PartialDependence
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
@@ -308,6 +319,7 @@ impl PlotDescription {
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
                 K::Ecdf
                 | K::Line
+                | K::PartialDependence
                 | K::SummaryLine
                 | K::Step
                 | K::Stairs
@@ -334,18 +346,28 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::CalendarHeatmap
+                | K::ConfusionMatrix
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::Euler
+                | K::Upset
+                | K::StageFunnel
+                | K::Indicator
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::DataEllipse
+                | K::CovarianceEllipse
+                | K::Waffle
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => self.fill_role_ownership(),
@@ -363,13 +385,18 @@ impl PlotDescription {
             K::Line | K::SummaryLine | K::Regression | K::Ribbon => {
                 AlphaRoleOwnership::SingleRole(R::Band)
             }
-            K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
-            K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
+            K::Stairs | K::Horizon | K::Area | K::FillBetween => {
+                AlphaRoleOwnership::SingleRole(R::Area)
+            }
+            K::Heatmap | K::ConfusionMatrix | K::CalendarHeatmap => {
+                AlphaRoleOwnership::SingleRole(R::Cell)
+            }
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
             K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
             K::Ohlc => AlphaRoleOwnership::SingleRole(R::CandleBody),
+            K::StageFunnel => AlphaRoleOwnership::SingleRole(R::FunnelStage),
             K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
@@ -390,8 +417,15 @@ impl PlotDescription {
             | K::Forest
             | K::Dumbbell
             | K::Beeswarm
+            | K::Euler
+            | K::Upset
+            | K::Indicator
             | K::Drawing
             | K::Stackplot
+            | K::DataEllipse
+            | K::CovarianceEllipse
+            | K::Waffle
+            | K::PartialDependence
             | K::Table => AlphaRoleOwnership::None,
         }
     }
@@ -443,7 +477,7 @@ impl PlotDescription {
                 _ => Some((AlphaUnitKind::Observation, Vec::new())),
             },
             AlphaTarget::Line => match self.kind {
-                K::Histogram | K::Qq | K::Regression | K::Stairs => {
+                K::PartialDependence | K::Histogram | K::Qq | K::Regression | K::Stairs => {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
                 K::PointInterval
@@ -475,26 +509,41 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::CalendarHeatmap
+                | K::ConfusionMatrix
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::Euler
+                | K::Upset
+                | K::StageFunnel
+                | K::Indicator
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
+                | K::Waffle
+                | K::DataEllipse
+                | K::CovarianceEllipse
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall | K::Timeline | K::Ohlc => {
-                    Some((AlphaUnitKind::Observation, Vec::new()))
-                }
+                K::Heatmap
+                | K::ConfusionMatrix
+                | K::CalendarHeatmap
+                | K::Waterfall
+                | K::StageFunnel
+                | K::Timeline
+                | K::Ohlc => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
@@ -529,8 +578,15 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
+                | K::Euler
+                | K::Upset
+                | K::Indicator
                 | K::Drawing
                 | K::Stackplot
+                | K::Waffle
+                | K::PartialDependence
+                | K::DataEllipse
+                | K::CovarianceEllipse
                 | K::Table => None,
             },
         }
@@ -586,6 +642,7 @@ impl PlotDescription {
         if encoding.get_keyed().is_some() {
             let component_present = match (self.kind, target) {
                 (K::Line, AlphaTarget::Fill) => self.payload.line_band.is_some(),
+                (K::LinePath, AlphaTarget::Fill) => self.payload.normal_band.is_some(),
                 (K::Bar, AlphaTarget::Line) => matches!(
                     self.payload.input.as_ref(),
                     PlotInput::Bar { input, .. }
@@ -772,9 +829,10 @@ impl PlotDescription {
             PlotInput::Strip {
                 category, value, ..
             } => axis_ok(category.values()) && num_ok(value),
-            PlotInput::SummaryLine { x, value, .. } | PlotInput::Area { x, value } => {
-                axis_ok(x) && num_ok(value)
-            }
+            PlotInput::PartialDependence(input) => axis_ok(&input.grid),
+            PlotInput::SummaryLine { x, value, .. }
+            | PlotInput::Horizon { x, value }
+            | PlotInput::Area { x, value } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::Eventplot { times, .. } => axis_ok(times),
@@ -799,6 +857,15 @@ impl PlotDescription {
                 close,
                 ..
             } => axis_ok(time) && num_ok(open) && num_ok(high) && num_ok(low) && num_ok(close),
+            PlotInput::StageFunnel {
+                stage,
+                value,
+                series,
+            } => {
+                stage.key_at(row).is_some()
+                    && num_ok(value)
+                    && series.as_ref().is_none_or(|s| s.key_at(row).is_some())
+            }
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Ribbon {

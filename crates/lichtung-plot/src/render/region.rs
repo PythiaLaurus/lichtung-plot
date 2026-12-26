@@ -8,6 +8,7 @@
 
 mod arrange;
 mod curve_ops;
+pub(crate) mod ellipses;
 mod exact;
 mod extract;
 mod reconstruct;
@@ -24,7 +25,7 @@ use crate::{Error, Result};
 
 use self::arrange::{build_arrangement, ComponentId};
 use self::exact::{try_vec_fill, try_vec_with_capacity};
-use self::extract::extract_region_boundary;
+use self::extract::{extract_disjoint_regions, extract_region_boundary};
 use self::reconstruct::reconstruct_verified_bez_path;
 
 /// One geometric input component interpreted under its own fill rule.
@@ -197,6 +198,145 @@ pub(crate) fn union_clipped_regions(
     let arrangement = build_arrangement(&comp_paths)?;
     let boundary_loops = extract_region_boundary(&arrangement, &fill_rules, &target_pairs)?;
     reconstruct_verified_bez_path(&arrangement, &boundary_loops, false)
+}
+
+/// Check each original ring independently before merging its winding with
+/// the other rings of the same set. This prevents a stray exterior "hole"
+/// from silently becoming another filled island under the parity rule.
+pub(crate) fn validate_polygon_set(mp: &crate::elements::MultiPolygon) -> Result<()> {
+    let mut rings = Vec::new();
+    let mut parents = Vec::new();
+    for p in mp.polygons() {
+        let exterior = rings.len();
+        for (i, ring) in std::iter::once(p.exterior())
+            .chain(p.hole_rings().iter().map(Vec::as_slice))
+            .enumerate()
+        {
+            operation::checkpoint()?;
+            let mut path = BezPath::new();
+            path.move_to(ring[0]);
+            for &v in &ring[1..] {
+                path.line_to(v);
+            }
+            path.close_path();
+            parents.push(if i == 0 { None } else { Some(exterior) });
+            rings.push(path);
+        }
+    }
+    if rings.is_empty() {
+        return Ok(());
+    }
+    let inputs = rings
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            Ok((
+                ComponentId(
+                    u32::try_from(i).map_err(|_| Error::Data("too many polygon rings".into()))?,
+                ),
+                i,
+                path,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let arrangement = build_arrangement(&inputs)?;
+    if arrangement
+        .vertices
+        .iter()
+        .any(|v| v.outgoing_ccw.len() != 2)
+        || arrangement.edges.iter().any(|e| e.contributions.len() != 1)
+    {
+        return Err(Error::Data(
+            "each set requires simple, separate polygon rings".into(),
+        ));
+    }
+    extract::validate_ring_nesting(&arrangement, &parents, mp.get_fill_rule())
+}
+
+/// One mutually exclusive region extracted from an exact planar arrangement.
+#[derive(Debug, Clone)]
+pub(crate) struct DisjointRegion {
+    /// Sorted indices into the input `components` slice that contain this region.
+    pub(crate) members: Vec<usize>,
+    /// Verified closed boundary contours (exterior rings and holes) of this region.
+    pub(crate) path: BezPath,
+    /// Original rational face area, rounded once to binary64.
+    pub(crate) area: f64,
+}
+
+/// Decompose `components` into all non-empty mutually exclusive regions
+/// `(∩_{i ∈ S} C_i) \ (∪_{j ∉ S} C_j)` using the exact arrangement and winding
+/// kernel. Empty components are skipped without losing index identity.
+pub(crate) fn decompose_disjoint_regions(
+    components: &[RegionComponent<'_>],
+) -> Result<Vec<DisjointRegion>> {
+    operation::check()?;
+    let mut comp_paths = Vec::new();
+    let mut fill_rules = Vec::new();
+    let mut original_index = Vec::new();
+    for (idx, comp) in components.iter().enumerate() {
+        operation::checkpoint()?;
+        validate_path_finite(idx, comp.path)?;
+        if comp.path.elements().is_empty() {
+            continue;
+        }
+        let local_id = u32::try_from(comp_paths.len())
+            .map_err(|_| Error::Render("too many region components".into()))?;
+        comp_paths.push((ComponentId(local_id), comp_paths.len(), comp.path));
+        fill_rules.push(comp.fill_rule);
+        original_index.push(idx);
+    }
+    if comp_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let arrangement = build_arrangement(&comp_paths)?;
+    let raw_regions = extract_disjoint_regions(&arrangement, &fill_rules)?;
+    let mut regions = Vec::with_capacity(raw_regions.len());
+    for (local_members, loops) in raw_regions {
+        operation::checkpoint()?;
+        let path = reconstruct_verified_bez_path(&arrangement, &loops, false)?;
+        // Use rational vertices before drawing coordinates are rounded.
+        // Opposite orientations subtract holes.
+        let mut twice = exact::BigRat::zero();
+        for id in loops.iter().flatten() {
+            operation::checkpoint()?;
+            let edge = &arrangement.half_edges[id.0 as usize];
+            let (
+                roots::RealRoot::Rational(t),
+                roots::RealRoot::Rational(u),
+                kurbo::PathSeg::Line(_),
+            ) = (&edge.t_origin, &edge.t_dest, edge.curve)
+            else {
+                return Err(Error::Data("expected linear polygon boundaries".into()));
+            };
+            let curve = exact::ExactCurve::from_path_seg(edge.curve)?;
+            let (x0, y0) = curve.eval_point(t);
+            let (x1, y1) = curve.eval_point(u);
+            twice = &twice + &(&(&x0 * &y1) - &(&y0 * &x1));
+            if twice.den().bits() > 65_536 {
+                return Err(Error::Data(
+                    "polygon intersection exceeds rational area budget".into(),
+                ));
+            }
+        }
+        let area = exact::bigrat_to_f64_exact(&exact::scale_rat_pow2(&twice.abs(), -1))
+            .filter(|r| r.value.is_normal())
+            .ok_or_else(|| Error::Data("polygon area outside normal f64 range".into()))?
+            .value;
+        let mut members: Vec<usize> = local_members
+            .into_iter()
+            .map(|local| original_index[local])
+            .collect();
+        members.sort_unstable();
+        regions.push(DisjointRegion {
+            members,
+            path,
+            area,
+        });
+    }
+    regions.sort_by(|a, b| a.members.cmp(&b.members));
+    Ok(regions)
 }
 
 /// Retain separate nonzero paints, but split them at the same exact

@@ -988,18 +988,30 @@ impl StatResult {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ScientificResult {
+    /// Supplied values and integer grid allocation.
+    Waffle(crate::plots::WaffleResult),
+    /// Original and displayed response paths and actual reductions.
+    PartialDependence(crate::plots::DependenceResult),
     /// Actual prepared histogram bins and optional auxiliary geometry.
     Histogram(crate::plots::HistogramResult),
     /// Actual evaluated one-dimensional density.
     Density(crate::plots::DensityResult),
     /// Actual empirical cumulative distribution.
     Ecdf(crate::plots::EcdfResult),
+    /// Signed folded contributions in source units.
+    Horizon(crate::plots::HorizonResult),
     /// Aligned stack contributions and boundaries.
     Stackplot(crate::plots::StackplotResult),
+    /// Actual prepared stage funnel quantities, per-series ratios, and solved geometry.
+    StageFunnel(crate::plots::StageFunnelResult),
     /// Actual probability-plot quantile pairs.
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.
     Fit(crate::stats::FitResult),
+    /// Fitted data ellipse or specified data radius.
+    DataEllipse(Arc<crate::stats::DataEllipseResult>),
+    /// Paired scatter, or supplied covariance.
+    CovarianceEllipse(Arc<crate::stats::CovarianceEllipseResult>),
     /// Actual owning statistical fields.
     Stat(StatResult),
     /// Actual box summaries and outlier relations.
@@ -1016,6 +1028,14 @@ pub enum ScientificResult {
     Dotplot(crate::plots::DotplotResult),
     /// Actual equal-probability quantile dots and member relations.
     QuantileDots(crate::plots::QuantileDotResult),
+    /// Exclusive region measurements and actual diagram boundaries.
+    Euler(crate::plots::EulerResult),
+    /// Actual UpSet set-intersection counts or masses, totals, and member relations.
+    Upset(crate::plots::UpsetResult),
+    /// Actual Gregorian calendar heatmap cells, members, year bounds, and month borders.
+    Calendar(crate::plots::CalendarResult),
+    /// Actual single-metric indicator value, delta, units, and source members.
+    Indicator(crate::plots::IndicatorResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

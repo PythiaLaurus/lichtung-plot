@@ -112,7 +112,9 @@ raw keys never merge by formatted display text, and readback reports
 `DataValueType::Category` for strings and `DataValueType::RawKeys` (with unit
 `None`) for non-string keys through `data(role)`, picking (`GroupKey` /
 `MemberKey`), statistical layers (`Stat::rank` retains `Hue` without subdividing
-the ranking population), and full recipe round-trips. Ordinary text-category
+the ranking population), and full recipe round-trips. The same key rules apply
+to the input group of Trajectory, row-based LinePath and Interaction, including
+when a replacement binding changes the primitive key type. Ordinary text-category
 roles keep rejecting numeric and Boolean inputs.
 
 Interaction cells are unique by `(condition,group,hue)`. Explicit InteractionStyle
@@ -131,8 +133,17 @@ custom path. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 
-Ordinary bars consume one BarInput: samples, one estimate per cell, estimates
+Ordinary bars consume one BarInput: explicit cell counts (`BarInput::counts()`,
+optionally `.weights(values)`), raw samples, one estimate per cell, estimates
 with enclosing error bars, or estimates with independent supplied intervals.
+`BarInput::counts()` counts actual observations per category (and optional
+series/facet cell) without fabricating synthetic sample values; `DataRole::Category`
+and optional `DataRole::Series` are the only bound roles unless `.weights(values)`
+is supplied, which adds `DataRole::Weights` and sums non-negative finite
+additive weights in their declared physical unit while preserving exact row
+counts (`SummaryField::N`) and contributing row provenance. Sample-only policies
+(`statistic`, `error_bar`, sampling units, frequency weights) are rejected on
+count inputs. Recipe `input.counts` stores `category` and optional `weights`.
 `BarInput::estimates_with_error_bars` keeps the Bounds containment rule.
 `BarInput::estimates_with_intervals(value, lower, upper)` requires one aligned
 finite triplet per cell and `lower <= upper` in a common physical unit. A
@@ -223,6 +234,23 @@ validation, rejecting temperature points and logarithmic levels. Stacked bars
 retain separate supplied sum semantics. Picks of a stacked segment or sample
 bar refer to the source members of that cell, including original row IDs when
 available. The aggregate has no individual observation position.
+For `StackedBar` and `StackedHorizontalBar`, sum the additive contributions
+of each observed (category, series) cell in its panel before applying
+`normalization`. The default `none` keeps those sums. `total` divides by
+the category total and requires nonnegative cell sums and a positive total.
+`sign` divides positive sums by their total and negative sums by the sum of
+their magnitudes. Zero contributions stay zero. Missing cells do not create
+segments or members. Neither axis direction nor clipping changes a divisor.
+
+Form signed prefixes and individual thicknesses before rounding. In
+particular a small contribution remains in `SummaryField::Estimate` even
+when two displayed endpoints round to the same value. The original column
+and its unit remain available as `DataRole::Value`. Normalized estimates and
+segment labels use the dimensionless share axis (optionally displayed as
+percent); the common baseline translates endpoints only. Full recipes
+preserve the rule and recompute the sums on rebinding. Style transfer keeps
+the receiver's rule. `alignment` and `stack_baseline` are Stackplot options.
+
 Recipe `input.samples` optionally stores
 `statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
 defaults to mean).
@@ -343,8 +371,20 @@ each closed family input; appearance cannot substitute another source policy.
 
 ### Paths, Layers And Specialized Inputs
 
+Scatter (`Plot::scatter(x, y)`) accepts numeric, exact temporal, or categorical /
+exact `RawKeyValues` coordinates independently on `x` and `y` (including two
+categorical axes). Ordinary Line (`Plot::line(x, y)`) accepts numeric, exact
+temporal, or categorical / exact `RawKeyValues` `x` with numeric or exact
+temporal `y`. Categorical coordinates on Scatter and Line preserve exact `RawKey`
+identities and first-observed axis order without sorting lexicographically,
+coercing large integers through `f64`, or merging distinct keys with identical
+display text. Distinct keys that resolve to one tick label require an explicit
+alias; storage suffixes are not axis labels. Overlays union shared categorical
+axes by `RawKey`, and nonlinear
+numeric `AxisScale` values are rejected on categorical axes with `Error::Data`.
 Ordinary Line sorts each series by x (exact temporal order for dates and
-instants) and rejects repeated x within a series. Step (`Plot::step(x, y)`)
+instants, or the real discrete axis order for categorical x) and rejects
+repeated x within a series. Step (`Plot::step(x, y)`)
 reuses the same sorted-series, grouping, hue, break, picking and line-element
 rendering path as Line, with `StepWhere::{Pre, Post, Mid}` (default `Post`,
 mapped to `ConnectionTemplate::vh`, `hv`, and `mid`), `show_markers` defaulting
@@ -379,6 +419,32 @@ units, so decreasing or nonlinear unit conversions (such as wavelength to
 frequency) preserve original-data order, `Pre`/`vh` vs `Post`/`hv` semantics,
 exact source midpoints, and extrapolated automatic domains; undeclared-template
 Line and LinePath continue to connect projected display vertices directly.
+
+Data-backed `LinePath` accepts `.normal_band(error, metric)` and optional
+`.normals(N)?` (`[n, 2]`), with `DataRole::NormalError` and `DataRole::Normals`
+exposing the authored inputs and `ElementRole::Band` exposing the resulting band
+segments. Tangents (one-sided at run endpoints, central at interior points) and
+unit normals are evaluated in the declared `NormalMetric` (`Isotropic` or
+positive finite `Scaled { x, y }`) in original source coordinates before any
+display-unit conversion, axis reversal, or nonlinear scale projection. Under
+`NormalMetric::Isotropic`, measured axes must have commensurable linear
+difference units (rejecting absolute temperature points as error units and
+requiring explicit error units when X and Y use different units). Supplied
+normals are normalized in the declared metric without computing tangents,
+permitting coincident vertices. Both the path and its band use the same
+retained observations. Missing coordinates or distances split runs under
+`GapPolicy::Break`; `Connect` joins the retained neighbors. A skipped coordinate
+does not exempt a supplied distance or normal from validation. In particular,
+non-finite or negative errors, zero/non-finite tangents or normals,
+incommensurable units, shape mismatches, and precision loss (underflow,
+overflow, or ULP collapse) are rejected with the offending slot and metric.
+Check nonzero offsets against the center in both source and display units.
+The default edges join projected endpoints directly. Explicit templates use
+the same source interpolation, extrapolation and projection as the path.
+The `Normals` domain is rectangular: a segment contributes both cells of each
+endpoint in path order, preserving selected fields or original array indices.
+Band polygons expand both axes' automatic domains and are clipped against
+viewport limits and dual-axis breaks without emitting spurious boundary edges.
 
 Stairs (`Plot::stairs(edges, values)`
 and `Plot::stairs_indexed(values)`) renders `n` supplied constant-height intervals
@@ -451,6 +517,32 @@ original key (including a tuple-valued field), `GroupKey::tuple` for
 multiple dimensions. Carry that key on the prepared route, its strokes,
 band and marker membership for editing, picking and frozen extraction.
 Neither color nor presentation order identifies a route.
+
+**Path colors and primary marker selection.** Observation Line and LinePath
+accept one `line_color` declaration. `ColorChannel::vertices` uses all original
+observation slots, including gaps. A vertex owns half of each incident projected
+connector, measured along the fitted stroke after open breaks are removed and
+before the panel clip. `ColorChannel::segments` uses one value per real ordered
+pair in ascending original start-slot order. Construct pairs within a facet and
+connection identity, after the family's ordering and gap policy. `line_segments`
+reports those original slot pairs. For a row-aligned numeric or categorical
+segment column, only the outgoing rows supply values; every unused row must
+be null. A missing paint follows the scale's missing-color policy or leaves its
+support unpainted. It cannot create a connector. Literal RGBA values bypass
+training. Numeric and categorical values train `ScaleChannel::LineColor`.
+`DataRole::LineColor` exposes the original values. Explicit row IDs identify
+picked endpoints; absent IDs use original slots. A split in paint keeps the same
+ordered endpoint key and group.
+
+`markers_at` applies only to the primary marker group on owners of `show_markers`.
+A stride, original slot list, Boolean mask or explicit source ID selection is
+resolved before clipping. Projected spacing in CSS pixels snaps to the nearest
+vertex along each run of projected observation chords, with earlier vertices
+winning ties. Generated template samples are never markers. Summary and function
+markers use result slots. Visibility preserves the rule, intervals, raw
+observations, connector membership and independent layers. Full recipes bind
+mask and color data. Style recipes carry positional rules, spacing and literal
+paint; mapped inputs and masks stay with their data owner.
 
 Ordinary Line and LinePath default to connecting the actual projected
 vertices by straight screen segments, including on logarithmic axes.
@@ -606,6 +698,29 @@ layout, appearance and offset operate on this anchor. Record the selected
 text once with the same row owner, clip and compositing as the stroke;
 text metrics, outlines, picks and frozen extraction use that occurrence.
 
+A native `Element::crossbar(x, lower, middle, upper)` (or the layer-bound
+`Element::crossbar_template()`) draws supplied box bounds and a supplied
+middle line without estimating medians, whiskers, or outliers. Each entity
+emits a `BoxBody` polygon spanning `[lower, upper]` and an independent
+`MiddleLine` segment at `middle`, with separate fill/stroke styling and
+independent picking and editing. Optional paired notches (`notches(nlo, nhi)`,
+with waist fraction `notch_width_ratio` in `(0, 1]` and toggleable
+`notches_enabled`) indent the box body while keeping `MiddleLine` when
+disabled. `body_width(MarkWidth)` controls entity full width in `slot`,
+`data`, `duration`, or `px` units alongside `Position::dodge()` slots;
+`orientation(Orientation::Horizontal)` swaps display axes while retaining
+original measurement units and row keys. Misordered bounds (`lower > upper`,
+`middle` outside `[lower, upper]`, `notch_lower > notch_upper`), half-set
+notches, or widths incompatible with the axis or dodged slot fail with the
+entity identity and role name. When `middle` falls outside the visible
+window or inside an axis break, `MiddleLine` is omitted rather than moved
+to the window edge. For a data width, apply each side and the notch waist
+to the original position before projecting it, including on nonlinear axes.
+A pixel width requires a projectable center. For a data width the visible
+edges can survive a center inside a break. Clip the fill, the original
+outline segments and the middle line separately. Never stroke a closing
+edge introduced at a break. Every retained piece keeps the original row.
+
 Each `Element::arc()` record is one directed `ArcSegment` in a source
 `Path2D`. Read the centre, radius and angles together. In the declared
 `AngleUnit`, `Layer::arc_stop` travels by stop minus start, whereas
@@ -752,6 +867,67 @@ passes: Normal and Shadow passes inherit the inward highlight outline, while an
 explicit author Stroke or Paint pass keeps its own outward expansion as authored.
 Semantic geometry, picking, frozen extraction, SVG and every other output device
 consume that same ring geometry.
+
+### Partial dependence and individual conditional expectation
+
+`Plot::partial_dependence` consumes predictions. The caller supplies a nonempty
+strictly increasing numeric, date, instant or duration `Grid` and one or both
+of the following:
+
+- `Individual`: a `LabeledMatrix` of shape `[n, k]`. Its row axis contains
+  unique, non-null original individual keys, and its column axis is the grid.
+  The ordered numeric columns retain field identity, validity and source slots.
+  `Weights`, if present, are nonnegative case masses on the individual axis.
+- `Mean`: a supplied vector of length `k` on a separate population domain.
+  Its positions correspond to grid slots. It has no individual members, even
+  when ICE is present or the two populations have equal sizes.
+
+A population-only input defaults to `Average`. With ICE the default is `Both`,
+except that explicitly disabling computation without a supplied mean selects
+`Individual`. A requested average uses the supplied mean whenever present.
+Otherwise the engine computes it from ICE. An explicit `average_from_individual`
+must agree with whether this calculation takes place. A request for unavailable
+paths fails. Weights require an actual reduction.
+
+Strict validity is the default. `omit_null(true)` drops null responses and null
+masses independently at each grid position. Nonfinite values and negative
+masses remain errors. Computation returns the mean, valid record counts, raw
+mass sums and original zero-based individual member slots in grid order.
+Each valid record counts once, including a zero-mass record. Empty and
+zero-mass columns have null means. An unweighted record has unit mass.
+Nulls split paths. No computational counts, sums or member lists accompany a
+supplied mean.
+
+`centered(true)` subtracts the response at the zero-based `reference` grid
+slot (default 0) separately for each displayed path. This includes the
+population path after reduction. An absent reference on any displayed path
+is an error. A reference requires centering. Subtraction precedes conversion
+to the target difference unit, so an offset temperature point yields a
+temperature interval. `DependenceResult` keeps the original grid, ICE and
+population responses alongside `display_individual` and `display_average`
+for the paths actually shown.
+
+Optional `RugValues` form a separate sample in the feature domain. By default
+each observation supplies a tick. `rug_quantiles` selects unweighted sample
+quantiles at distinct finite probabilities strictly between zero and one,
+in request order, on a numeric sample. The result exposes the original sample
+and tick positions. ICE weights never enter this estimate.
+
+The individual and population `Line` declarations have distinct names and
+strokes. The individual declaration admits the original keys as path groups;
+`line_alpha` controls its common opacity. `Rug` owns the feature ticks.
+A path links the same individual to successive grid positions without
+expanding source rows. A window clips geometry after scientific preparation.
+`stat_result` and the same-frame `ScientificResult::PartialDependence`
+use the same calculation.
+
+Recipes use `kind = "partial_dependence"` and one input mode:
+`input.individual` declares `grid`, `individual`, `individual_ids` and optional
+`average` or `weights`; `input.average` declares `grid` and `average`.
+The input table also carries `display_mode`, `average_from_individual`,
+`missing`, `centered`, `reference`, `individual_name`, `average_name`,
+`rug_values` and `rug_quantiles` when applicable. A replacement must satisfy
+the ordered grid, matrix, keys, units and reference constraints again.
 
 ### Stackplot
 
@@ -4159,6 +4335,168 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### Euler and Venn (`Plot::euler`, `data::SetMembership`)
+
+Euler uses the same observation, weight, missing-value and supplied-entry
+algebra as UpSet. `EulerResult` aligns `region_keys`, `region_counts` or
+`region_mass`, `areas`, `region_error` and `members` over every nonempty
+subset in canonical set order, including zero targets. A region includes
+only points inside **exactly** those sets. All-false observations and the
+optional population total never contribute area. `members_for` selects by
+original keys; supplied entries do not create observation rows.
+
+- `EulerMode::Euler` (default) requires a positive union. For exclusive
+  areas `A` and quantities `w`, each error is `abs(Aᵢ/ΣA − wᵢ/Σw)`;
+  `diag_error` is their maximum. With `β = Σ(Aᵢwᵢ)/Σ(wᵢ²)`,
+  `stress = Σ(Aᵢ − βwᵢ)²/Σ(Aᵢ²)`. Diagnostics describe the returned
+  geometry, including unintended intersections.
+- Generated circles (default) or ellipses use a deterministic search
+  (`seed = 0`, `max_iterations = 2000`, including initialization).
+  The positive finite `area_tolerance` defaults to 0.01. The fit passes
+  when `diag_error + geometry_error` meets tolerance. Iteration exhaustion,
+  stalling and a proven region-count obstruction have distinct statuses.
+  A failed fit requires explicit `allow_approximate(true)` and shows the
+  maximum error in the figure. Numerical uncertainty must always be
+  smaller than tolerance.
+- `EulerMode::Venn` is explicitly schematic. Each subset must have a
+  distinguishable positive area even for zero targets. With no positive
+  target the fit diagnostics are undefined. Generated layouts support
+  one to three sets and four with `EulerShape::Ellipse`. Other layouts
+  require complete supplied boundaries. Both modes admit 1–10 sets.
+- `boundaries` associates each set with one unique typed key; only an
+  empty set may lack a record. Supplied geometry bypasses search
+  (`Supplied`, zero iterations). Polygon rings in a set must be simple
+  and separate; holes must lie within their exterior, and filled faces
+  cannot overlap. The polygon input budget is 1024 ring vertices.
+  Exact winding identifies exclusive faces and rational segment
+  parameters determine their areas before rounding.
+- Ellipse area uses analytic vertical sections. On each slab the chord
+  and parallel tangent enclose a branch. The sum of possible backward
+  vertical steps in midpoint order, doubled and multiplied by slab width,
+  bounds area affected by ordering. Subdivision reduces this bound.
+  The accumulated absolute allowance `δ` includes numerical rounding;
+  for measured union `U > δ`, `2δ/(U − δ)` bounds the share error.
+  Unresolvable scales and exhausted integration budgets fail. Display
+  paths do not enter this calculation.
+- Layout applies one common scale. A `Path` represents a set key; a
+  `Polygon` and optional `DataLabel` represent a tuple of region keys.
+  Islands and holes share their original identity. `region_labels(false)`
+  hides quantities while retaining schematic and approximation notices.
+  Recipe capture stores the input and controls, including authored
+  `keyed_ellipses` or `keyed_polygons`. Generated boundaries are captured
+  only when explicitly supplied to another declaration.
+
+### UpSet (`Plot::upset`, `data::SetMembership`)
+
+`Plot::upset(membership)` consumes a `data::SetMembership` (`DataRole::SetMembership`,
+`DataValueType::SetMembership`) in one of three exact domains: individual
+indicator rows (`SetMembership::indicators` / `from_indicator_columns`, with
+optional nonnegative finite `weights` switching counts to mass), supplied exact
+arbitrary-precision integer counts (`SetMembership::counts` / `counts_from_values`),
+or supplied nonnegative finite mass (`SetMembership::mass` / `mass_from_values`).
+
+- **Ordered Typed Keys & Exact Set Algebra.** `set_keys` retain authored order
+  and exact `RawKey` identity (distinguishing same-text different-type keys).
+  Counts use arbitrary-precision exact integers throughout validation, Möbius
+  inversion, aggregation, and `UpsetResult`, never routing through `f64`.
+  Sparse `exclusive` inputs and indicators evaluate only observed combinations
+  without generating an exponential powerset. Complete `inclusive` supplied
+  domains require every non-empty subset (plus optional `()` for total
+  population), enforce combinatorial budgets, and invert via exact superset
+  Möbius inversion, rejecting negative implied exclusive components, duplicates,
+  missing subsets, and non-finite mass overflow.
+  Weighted observations and supplied masses accumulate as exact multiples of
+  `2^-1074`. Inversion, ordering and threshold comparison use these exact
+  values; each public mass rounds to binary64 once, with ties to even. A
+  zero-weight observation remains a member of every retained intersection
+  that it satisfies, including in sparse inclusive mode.
+  Full powersets are limited to 16 sets. Sparse inclusive evaluation permits
+  at most 65,536 distinct combinations and 16,777,216 subset visits. Before
+  copying inclusive members, charge each contributing source field for each
+  row/intersection association, up to 1,048,576. Display filters cannot bypass
+  this limit. Ordinary exclusive evaluation does not expand a powerset.
+  Capture the combination key column once when binding supplied entries.
+  `SetMembership::intersection_keys()` returns the non-null `RawKeyValues`
+  tuples in entry order; each tuple follows the declared set axis.
+  Repeated data access, statistics and picking preserve the same source
+  references for both the key and quantity columns.
+  Supplied results reference entry slots, never invented observations.
+  For a direct combination retain its own slot; when changing conventions,
+  include all supplied supersets in source order, even for zero contributions.
+  Inclusive `()` supplies the population, so the displayed complement uses
+  all entries. A marginal uses the inclusive singleton or every exclusive
+  entry containing that set. The same association limit applies to supplied
+  results, counting both key and value fields. Explicit row IDs on this
+  domain address the original entries. `member_counts` is observation-only.
+  Input order follows matching supplied keys, then the first contributing
+  slot; ties use increasing degree and the ordered set indices. Enabling
+  zero combinations leaves the relative order of existing results intact.
+  Set keys must pass the recursive discrete key checks.
+- **Display Filtering Separated from Domain Totals.** `intersection_mode`
+  (`Exclusive` or `Inclusive`), `sort_by` (`Input`, `Cardinality`, `Degree`),
+  `min_intersection`, `max_intersections`, `include_outside`, and
+  `include_empty_subsets` filter or order displayed intersections only;
+  marginal `set_counts`/`set_mass`, `union_count`/`union_mass`, and
+  `population_count`/`population_mass` in `UpsetResult` remain exact for the
+  unfiltered domain. `SetMissingPolicy::Reject` (default) rejects null
+  indicators or weights; `OmitNull` excludes affected rows and reports
+  `omitted_members` and `omitted_count`.
+- **Native Marks, Attribute Sub-Panels, Composition & Recipes.** UpSet renders
+  upper-right intersection bars (`ElementRole::Bar`, `ElementSide::Upper`),
+  lower-left marginal set bars (`ElementRole::Bar`, `ElementSide::Left`),
+  lower-right matrix dots (`ElementRole::Point`, `MemberKey::cell`), and
+  vertical membership connectors (`ElementRole::Connector`, `MemberKey::aggregate`),
+  all pickable (`PickFrame`), editable (`edit_elements`), and extractable
+  (`Output::drawn_element`). Aligned attribute sub-panels mount via
+  `attribute_panel(PanelDraw)` at `PanelPath::root().upset_attribute(index)`;
+  indicator mode projects `s.category("intersection")` (canonical `RawKey::Tuple`
+  keys) and attached columns, while supplied counts/mass reject projected
+  callbacks or recipes and accept independent `Plot`s. UpSet participates in
+  `Canvas` composition, frozen `Output`, all output devices, and Full/Style
+  recipe capture and source rebinding (`indicators`, `counts`, `mass`).
+
+### Covariance ellipse
+
+`Plot::covariance_ellipse(x,y,n_std)` retains complete pairs per group.
+Weights are nonnegative reliability weights. Normalizing to q, use the
+weighted mean and divide the weighted central second moment by
+`1 - sum(q²)` (ordinary sample covariance for equal weights). Zero mass
+retains the row without contributing to moments. Two positive weights are
+required. The mutually exclusive supplied mode takes Center[2] and
+Covariance[2,2], with separate domains and no observation identities.
+The finite symmetric positive semidefinite matrix gives radii
+`n_std * sqrt(eigenvalue)` for a positive multiplier. Rank one produces
+a segment and rank zero a point. All three geometries use the Ellipse role.
+Scientific results retain the effective coordinates, principal direction,
+radii, shape, actual members and multiplier. The scale describes scatter;
+it carries no coverage or mean confidence claim.
+
+### Data ellipse
+
+`Plot::data_ellipse(x, y, spec)` uses the same paired rows, group keys,
+original members, axis preparation and Ellipse mark as covariance scatter.
+Zero weight counts toward n and F degrees of freedom, with zero contribution
+to estimation. Invalid weights identify the source row. Each group emits a
+separate DataEllipseResult, including only applicable parameters.
+
+* `EllipseSpec::norm(level)` uses the reliability correction above.
+* `EllipseSpec::student_t(level)` begins at the weighted mean with mass
+  uᵢ = nqᵢ(1+2/ν). Compute squared Mahalanobis distances Q using scatter
+  divided by Σu, update uᵢ = nqᵢ(ν+2)/(ν+Qᵢ), then update the center. Stop
+  when the maximum absolute mass change is within tolerance. The reported
+  shape uses final residuals and denominator n. Defaults are ν=5,
+  tolerance 0.01 and 25 iterations. The iteration is interruptible.
+* Both require at least four valid pairs, full rank and level in (0,1).
+  Radii are scaled by sqrt(2 F⁻¹(level;2,n−1)). Rank failure and exhaustion
+  of the iteration limit are errors identifying the group.
+* `EllipseSpec::euclid(radius)` uses the supplied center or weighted mean
+  and positive data distance. It produces no fit, F statistic or shape.
+
+Recipes have separate t, norm and euclid modes. Each preserves its original
+roles and policies. Source replacement recomputes derived fields and retains
+an explicitly supplied center. Projection uses the common adaptive connection
+kernel and its CSS tolerance and work budget, including for degenerate lines.
+
 ### OHLC (`Plot::ohlc`)
 
 `Plot::ohlc(time, open, high, low, close)` constructs financial open-high-low-close
@@ -4201,6 +4539,105 @@ when a per-record width column is bound).
   element and per-row `bar_width`, visibility, and style edits, and participates
   in facets, scientific overlays, Canvas/freezing, and recipe round-tripping
   (`records` input mode, `style`, `bar_width`).
+
+### Calendar Heatmap (`Plot::calendar_heatmap`)
+
+`Plot::calendar_heatmap(dates, values)` (`DataRole::Time`, `DataRole::Value`)
+draws an exact proleptic Gregorian year-by-week calendar heatmap
+(`PlotKind::CalendarHeatmap`). `dates` accepts exact civil `DateValues` or
+timezone-aware `TimeValues` instants (never numeric, duration, or categorical
+values). For `TimeValues`, local civil dates are computed using the explicit
+`.timezone(...)` or the source's default display zone via civil-zone conversion
+rather than UTC day truncation; `.timezone(...)` on `DateValues` is rejected.
+
+- **Exact Gregorian Year Panels & Partial-Week Separation.** Each spanned
+  Gregorian year occupies its own row panel anchored to the nearest
+  `WeekStart` (`Monday` default, or `Sunday`) on or before January 1 (`53` or
+  `54` week columns, e.g. leap year 2012 with Monday start spans 54 columns with
+  `2012-12-31` at column 53, row 0). Partial-week inactive slots outside the
+  year are neither painted nor emitted into `CalendarResult`. Within each year,
+  observed finite values (including true `0.0`), observed-missing (`None`),
+  unobserved calendar days, and empty intermediate years remain distinct states.
+- **Duplicate Aggregation & Units.** Duplicate local civil dates are rejected by
+  default with the conflicting date and source rows. Explicit
+  `.aggregate(CalendarAggregate::{Sum, Mean, Min, Max, Count})` reduces
+  duplicates independently per local date and facet in raw units. `valid_counts`
+  records the number of finite readings per day before reduction, including
+  true zeros. Missing readings retain their row identities. `Count` drops the
+  measurement unit: a day with only missing readings has count zero, while a
+  date with no rows has no value or members. `Sum` requires additive units.
+  Apply display-unit conversion to the daily value for color training and
+  drawing, retaining the original quantity on `CalendarResult` and picks.
+- **Month Borders, Localization, Color Scale & Element Identity.** Stepped
+  month-boundary polylines (`ElementRole::Path`, enabled by default via
+  `.month_borders(true)`) follow actual cell edges between adjacent months.
+  Month and weekday labels are formatted via bundled ICU4X data for the authored
+  BCP 47 `.locale(...)`. Measure the actual year, month and weekday strings
+  in the selected typeface. On narrow panels reduce the frequency of month
+  and weekday labels at a regular interval. Keep day cells square. Explicit
+  `.show_values(true)` formats the display quantities together using the
+  automatic decimal policy. Reserve enough space for the measured labels;
+  fail layout if the requested size would put text on a neighboring date.
+  Calendar labels and borders use the panel typography, and day outlines
+  follow the cell theme. All spanned years share one global continuous color
+  scale and right-hand colorbar guide. Each active cell (`ElementRole::Cell`)
+  and optional value label (`ElementRole::DataLabel`) is keyed by
+  `MemberKey::cell(year, RawKey::Date(date))` (invariant under `week_start`
+  changes) and retains exact `SourceMembers` without fabricating `source_rows`.
+  `CalendarResult` is returned by `render_with_results()` and `stat_result()`.
+  Excessive year spans (`> 100` years), integer/date overflows, and cancellation
+  tokens are guarded.
+
+### Stage Funnel (`Plot::stage_funnel`)
+
+`Plot::stage_funnel(stage, value)` constructs a standalone ordered stage
+retention/volume funnel (`PlotKind::StageFunnel`, recipe `kind = "stage_funnel"`,
+sole input mode `[plot.input.stages]` with `stage`, `value`, and optional
+`series`). It is strictly independent of effect/standard-error diagnostic
+funnels; recipes reject `"funnel"` as ambiguous and reject `"effect"`, `"se"`,
+and `"variance"` fields in `input.stages`.
+
+- **Exact Keys, Order, Nonnegative Quantities & Validation.** Stages and
+  optional `.series(...)` bind discrete raw keys (`DataRole::Stage`,
+  `DataRole::Series`) and never merge distinct raw keys that happen to share
+  display text. Nonnegative finite quantities (`DataRole::Value`) preserve
+  zeros and rebounds without inventing missing entries or counts. Empty input,
+  negative/non-finite/null values, null stage or series keys, duplicate
+  `(series, stage)` pairs, and contradictory per-series stage sequences under
+  `CategoryOrder::Observed` fail explicitly with source-row context.
+  `CategoryOrder::{Observed, Explicit, Value}` reorders stages consistently
+  across geometry, labels, and results (display filtering via `y_limits`,
+  `x_limits`, `y_category_labels`, or element visibility edits leaves ratios
+  and `StageFunnelResult` unchanged).
+- **Geometric Width & Area Encodings.** `StageFunnelEncoding::Width` (default)
+  draws symmetric horizontal bands centered on `0` whose widths are strictly
+  proportional to each stage's quantity (stacked across series in first-seen
+  order). `StageFunnelEncoding::Area` solves exact 2D frustum trapezoid
+  geometry (`W_top = 1`, `W_bot = 1/3`, `w(P) = sqrt((1 - P) W_top^2 + P W_bot^2)`,
+  `h_i = p_i (W_top + W_bot) / (w_i + w_{i+1})`) so each stage polygon's actual
+  2D area is strictly proportional to its quantity, including zero-area stages
+  (`h_i = 0`) and rebounds, with stacked series sub-trapezoids partitioning
+  both edges in exact proportion. Both modes normalize exact binary64 `BigUint`
+  magnitudes before root or coordinate arithmetic so extreme values (e.g.,
+  `1e300`) never overflow.
+- **Per-Series Ratios & On-Demand Marks.** Per-series ratios are computed
+  against each series's own `Initial` (`value / initial`), `Previous`
+  (`value / previous`, absent at the first stage of a series or whenever the
+  immediately preceding stage of that series is `0`), and `Total`
+  (`value / sum(series)`). Adjacent-stage connector lines (`.connectors(bool)`),
+  value labels (`.show_values(bool)`), and percentage labels
+  (`.percent_labels(...)` with `StageFunnelDenominator::{Initial, Previous, Total}`)
+  are opt-in and format values and percentages through independent targets
+  `NumericTarget::STAGE_VALUE` and `NumericTarget::STAGE_PERCENT`.
+- **Elements, Results & Lifecycle.** Emits real `ElementRole::FunnelStage`,
+  `ElementRole::Connector`, and `ElementRole::DataLabel` addressed by
+  `MemberKey::stage(...)` (qualified by series `GroupKey` when series is bound)
+  with full `SourceMembers`, picking, style/visibility/clipping edits,
+  `StageFunnelResult` readback via `stat_result()` / `render_with_results()`,
+  faceting, scientific overlays, Canvas assembly, `Output` freezing, and
+  portable TOML round-tripping (`encoding`, `stage_funnel_connectors`,
+  `stage_funnel_show_values`, `stage_funnel_percent_labels`,
+  `stage_value_format`, `stage_percent_format`).
 
 ### Density results and group selection
 
@@ -4780,3 +5217,54 @@ syscalls: their exact-source claim assumes no external namespace mutation betwee
 final identity check and syscall. Callers exclude independent concurrent output
 namespace mutation. `crates/lichtung-plot/src/orchestrator/artifacts.rs` and `crates/lichtung-plot/src/output.rs` own these
 publication/conversion boundaries.
+
+## Horizon strips
+
+`Horizon` places each original group in a narrow row panel sharing x and a
+common folded scale. Without a group there is one strip. For aligned deviation
+`d = value - baseline`, band `j` (zero based) has magnitude
+`min(w, max(0, abs(d) - j*w))`. Color distinguishes sign and depth. `mirror`
+draws both signs upward; `below` draws negative bands below the zero line.
+The guide identifies direction, width and baseline, including their units.
+
+Train once across complete source rows before panel selection or clipping.
+Automatic `w` is the maximum absolute deviation divided by the band count
+(default 4, accepted range 1–4096). Automatic all-zero input has width zero
+and no bands. A fixed positive finite width rejects excess magnitude unless
+`saturate` is enabled; then mark each excess at the outer edge, retaining its
+original source and value. Equality at the limit is in range.
+
+Use Area ordering, duplicate rejection within a group, gap boundaries and
+temporal interpolation. For linear spans intersect the signed deviation with
+each layer's lower and upper boundaries in source space, including zero,
+before projection. Step modes use the selected one-sided values and original
+midpoints. A face relates to its source pair; crossings add no observations.
+`Area` level members use `(sign, lower, upper)` in declared magnitudes with
+the original group, where sign is `positive` or `negative`. A boundary beyond
+binary64 uses `(width, multiple)`. Inferred levels carry an `automatic` prefix
+and are available only in that rendering. Group edits remain declarative.
+
+### Picking on indicators and waffle plots
+
+Indicators and waffle plots retain their visible marks and source members for
+hit testing. Neither contributes a scientific data projection. A picking
+frame with only these panels rejects projection and inverse projection.
+In a mixed canvas, the implicit panel still resolves when exactly one
+scientific projection exists. Explicitly selecting an indicator or waffle
+panel for either conversion is an error.
+
+### Waffle cells
+
+Center square cells in the assigned body without scientific axes. Traverse
+rows or columns from any corner (default row-major from top left); gap is
+a fraction of pitch in [0, 1). Result coordinates are zero-based from the
+top left. Traversal, theme, DPI and gap preserve allocation. Use categorical
+fills and a legend identifying exact counts or the rounded block amount.
+
+The Cell declaration accepts a category aggregate keyed by the raw category.
+For supplied counts, a repeat of that aggregate with zero-based ordinal
+below the count selects one cell. Apply category edits before repeat edits.
+For mass, only the aggregate persists; placements belong to the particular
+result and pick frame. A new count declaration from the returned blocks
+can freeze that allocation. Picks retain the contributing category and
+amount members without manufacturing source rows.

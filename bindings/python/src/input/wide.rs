@@ -194,10 +194,6 @@ fn mode(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "handles numeric wide-expansion and single-series temporal line binding together"
-)]
 pub(crate) fn line(
     data: Option<&Bound<'_, PyAny>>,
     args: LineArgs<'_, '_>,
@@ -218,26 +214,15 @@ pub(crate) fn line(
         if let Some(y_temporal) =
             columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &mut roots, &mut aliases)?
         {
-            let x_val = if let Some(temporal) = columns::try_temporal_axis(
+            let x_val = columns::bind_axis(
                 source.as_ref(),
                 args.x,
                 "x",
-                1,
+                Some(Role::Numeric),
+                None,
                 &mut roots,
                 &mut aliases,
-            )? {
-                temporal
-            } else {
-                let scalar = Scalar::prepare(
-                    source.as_ref(),
-                    args.x,
-                    Role::Numeric,
-                    "x",
-                    &mut roots,
-                    &mut aliases,
-                )?;
-                AxisValues::Numeric(scalar.adopt_rows(scalar.numeric_repeated("x", 1)?, false))
-            };
+            )?;
             let config = Config {
                 native: Plot::line(x_val, y_temporal),
                 origin: Origin::Core,
@@ -274,29 +259,16 @@ pub(crate) fn line(
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
-    } else if let Some(temporal) = columns::try_temporal_axis_scoped(
-        source.as_ref(),
-        args.x,
-        "x",
-        copies,
-        y.collection(),
-        &mut roots,
-        &mut aliases,
-    )? {
-        Some(temporal)
     } else {
-        let scalar = Scalar::prepare(
+        Some(columns::bind_axis(
             source.as_ref(),
             args.x,
-            Role::Numeric,
             "x",
+            Some(Role::Numeric),
+            y.collection().then_some(copies),
             &mut roots,
             &mut aliases,
-        )?;
-        Some(AxisValues::Numeric(scalar.adopt_rows(
-            scalar.numeric_repeated("x", copies)?,
-            y.collection(),
-        )))
+        )?)
     };
     let config = if args.by_row_position && !y.collection() {
         let values = y.native_numeric("y")?;
@@ -356,7 +328,7 @@ macro_rules! distribution {
     clippy::too_many_arguments,
     reason = "shared sample form keeps both explicit modes"
 )]
-fn distribution_samples<K: kind::Series>(
+fn distribution_samples<K: kind::Series<SeriesMode = ()>>(
     data: Option<&Bound<'_, PyAny>>,
     category: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,

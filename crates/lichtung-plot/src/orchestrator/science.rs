@@ -144,19 +144,28 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
     matches!(
         family,
         PreparedFamily::Histogram(_)
+            | PreparedFamily::CalendarHeatmap(_)
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
             | PreparedFamily::Dotplot(_)
             | PreparedFamily::Stackplot(_)
             | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
+            | PreparedFamily::DataEllipse(_)
+            | PreparedFamily::CovarianceEllipse(_)
             | PreparedFamily::Regression(_)
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
+            | PreparedFamily::Waffle(_)
             | PreparedFamily::Waterfall(_)
+            | PreparedFamily::Euler(_)
+            | PreparedFamily::Upset(_)
+            | PreparedFamily::StageFunnel(_)
+            | PreparedFamily::Indicator(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
+    ) || matches!(family, PreparedFamily::Fills { marks, .. } if marks.horizon.is_some())
+        || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some() || marks.dependence.is_some())
 }
 
 #[expect(
@@ -200,10 +209,40 @@ pub(crate) fn collect_family_results(
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
             }
         }
+        PreparedFamily::Euler(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Euler(marks.scientific_result()),
+            )?;
+        }
+        PreparedFamily::Upset(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Upset(marks.scientific_result()),
+            )?;
+        }
         PreparedFamily::Dotplot(marks) => {
             for (group, value) in marks.scientific_results(registered.source, layer)? {
                 push_result(results, layer.clone(), group, value)?;
             }
+        }
+        PreparedFamily::Fills { marks, .. } if marks.horizon.is_some() => {
+            let value = marks
+                .horizon
+                .as_ref()
+                .expect("checked Horizon training")
+                .bind(registered.source, registered.data(operation)?, layer)?;
+            let group = crate::stats::results::layer_group(layer, value.domains())?;
+            push_result(
+                results,
+                layer.clone(),
+                group,
+                ScientificResult::Horizon(value),
+            )?;
         }
         PreparedFamily::Stackplot(marks) => push_result(
             results,
@@ -224,6 +263,16 @@ pub(crate) fn collect_family_results(
                 None,
                 ScientificResult::ProbabilityPlot(value),
             )?;
+        }
+        PreparedFamily::DataEllipse(marks) | PreparedFamily::CovarianceEllipse(marks) => {
+            for v in &marks.results {
+                push_result(
+                    results,
+                    layer.clone(),
+                    v.geometry.group.clone(),
+                    v.capture(registered.source, layer)?,
+                )?;
+            }
         }
         PreparedFamily::Regression(marks) => {
             let value =
@@ -259,9 +308,33 @@ pub(crate) fn collect_family_results(
             let value = marks.scientific_result(registered.source, layer, conditions)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
+        PreparedFamily::Indicator(marks) => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Indicator(value),
+            )?;
+        }
+        PreparedFamily::Waffle(marks) => push_result(
+            results,
+            layer.clone(),
+            None,
+            ScientificResult::Waffle(marks.build_result(registered.source, layer)?),
+        )?,
         PreparedFamily::Waterfall(marks) => {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::StageFunnel(marks) => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::StageFunnel(value),
+            )?;
         }
         PreparedFamily::Distribution {
             marks: crate::plots::categorical_distribution::PreparedDistribution::Boxplot(marks),
@@ -331,6 +404,14 @@ pub(crate) fn collect_family_results(
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
         PreparedFamily::Line { marks, .. } => {
+            if let Some(result) = &marks.dependence {
+                push_result(
+                    results,
+                    layer.clone(),
+                    None,
+                    ScientificResult::PartialDependence(result.clone()),
+                )?;
+            }
             if let Some(sample) = marks.sample_result() {
                 let bound = sample.bind_owner(layer)?;
                 push_result(
@@ -340,6 +421,14 @@ pub(crate) fn collect_family_results(
                     ScientificResult::Sample(bound),
                 )?;
             }
+        }
+        PreparedFamily::CalendarHeatmap(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Calendar(marks.result().clone()),
+            )?;
         }
         _ => {}
     }
@@ -408,7 +497,10 @@ pub(crate) fn with_scope<T>(
             ));
         }
         let layer = found.remove(0);
-        let (rows, facet) = if leaf.has_facets() {
+        // Horizon strips share one scientific training domain. The root
+        // query returns every group; panel queries retain the common width.
+        let all_strips = leaf.kind() == crate::plots::PlotKind::Horizon && panel.steps().is_empty();
+        let (rows, facet) = if leaf.has_facets() && !all_strips {
             let [PanelStep::Facet(cell)] = panel.steps() else {
                 return Err(Error::Data(
                     "select the actual facet panel for a scientific result".into(),
@@ -493,6 +585,16 @@ macro_rules! stat_result_api {
 }
 pub(crate) use stat_result_api;
 
+stat_result_api!(
+    Indicator,
+    crate::plots::IndicatorResult,
+    |source, data, layer| {
+        let binding = data.numeric_binding()?;
+        let prepared = crate::plots::indicator::prepare(source, data, binding)?;
+        prepared.scientific_result(source, layer)
+    }
+);
+
 macro_rules! sample_result_api {
     ($kind:ident) => {
         impl crate::Plot<crate::kind::$kind> {
@@ -542,6 +644,12 @@ macro_rules! sample_result_api {
 }
 sample_result_api!(Line);
 sample_result_api!(LinePath);
+stat_result_api!(Euler, crate::plots::EulerResult, |source, _data, layer| {
+    Ok(crate::plots::euler::prepare(source, layer)?.scientific_result())
+});
+stat_result_api!(Upset, crate::plots::UpsetResult, |source, _data, layer| {
+    Ok(crate::plots::upset::prepare(source, layer)?.scientific_result())
+});
 
 impl crate::Plot<crate::kind::Drawing> {
     /// Compute the drawing's single unambiguous statistical result without

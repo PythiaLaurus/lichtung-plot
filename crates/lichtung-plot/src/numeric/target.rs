@@ -26,10 +26,16 @@ pub(crate) enum Target {
     ColorLabelFor(ScaleRef),
     PointSizeLabel,
     LineWidthLabel,
+    ConfusionProportion,
     CellValue,
     TableValue(RawKey),
     EstimateLabel,
+    BarLabel,
     Total,
+    StageValue,
+    StagePercent,
+    IndicatorNumber,
+    IndicatorDelta,
     AlphaLabel(AlphaTarget),
     MatrixTick(RawKey),
 }
@@ -51,10 +57,22 @@ impl NumericTarget {
     pub const LINE_WIDTH_LABEL: Self = Self(Target::LineWidthLabel);
     /// Heatmap cell value annotations.
     pub const CELL_VALUE: Self = Self(Target::CellValue);
+    /// Fractions on a confusion matrix, independent of its count or mass format.
+    pub const CONFUSION_PROPORTION: Self = Self(Target::ConfusionProportion);
     /// Point-only Coefficient estimate labels.
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
+    /// Numeric value labels attached to bar entities.
+    pub const BAR_LABEL: Self = Self(Target::BarLabel);
     /// Waterfall base and terminal totals.
     pub const TOTAL: Self = Self(Target::Total);
+    /// Stage funnel value labels.
+    pub const STAGE_VALUE: Self = Self(Target::StageValue);
+    /// Stage funnel percentage labels.
+    pub const STAGE_PERCENT: Self = Self(Target::StagePercent);
+    /// Single-metric indicator primary numeric value display.
+    pub const INDICATOR_NUMBER: Self = Self(Target::IndicatorNumber);
+    /// Single-metric indicator absolute or relative delta display.
+    pub const INDICATOR_DELTA: Self = Self(Target::IndicatorDelta);
     /// Original numeric values of the point-opacity guide.
     pub const POINT_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Point));
     /// Original numeric values of the line-opacity guide.

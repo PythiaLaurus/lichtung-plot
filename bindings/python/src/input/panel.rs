@@ -469,6 +469,66 @@ fn capture_fields(
     Ok(inputs)
 }
 
+pub(crate) fn markers_at<K: lichtung_plot::kind::Markers>(
+    config: &super::Config<K>,
+    roots: &InputRoots,
+    rule: &str,
+    value: &Bound<'_, PyAny>,
+    by_series: bool,
+) -> PyResult<super::Prepared<K>> {
+    use lichtung_plot::elements::{IntervalSelection, MarkerSelection};
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    next.native = match rule {
+        "clear" => next.native.clear_markers_at(),
+        "distance" => next
+            .native
+            .markers_at(MarkerSelection::Distance(value.extract()?)),
+        _ => {
+            let mut selection = match rule {
+                "selection" => value
+                    .extract::<PyRef<'_, crate::values::intervals::PyIntervalSelection>>()?
+                    .native
+                    .clone(),
+                "every" => {
+                    let (step, start) = value.extract::<(usize, usize)>()?;
+                    IntervalSelection::every(step)
+                        .map_err(crate::native_error)?
+                        .start(start)
+                }
+                "slice" => {
+                    let (start, end, step) = value.extract::<(usize, usize, usize)>()?;
+                    IntervalSelection::slice(start, end, step).map_err(crate::native_error)?
+                }
+                "indices" => IntervalSelection::indices(value.extract::<Vec<usize>>()?),
+                "source_rows" => IntervalSelection::source_rows(value.extract::<Vec<usize>>()?),
+                "mask" => {
+                    let source = retained_source(&staged, value.py())?;
+                    IntervalSelection::mask(capture_boolean(
+                        source.as_ref(),
+                        value,
+                        "marker_mask",
+                        "markers_at mask",
+                        &mut staged,
+                        &mut aliases,
+                    )?)
+                }
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "unknown marker selection",
+                    ))
+                }
+            };
+            if by_series {
+                selection = selection.by_series().map_err(crate::native_error)?;
+            }
+            next.native.markers_at(selection)
+        }
+    };
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
     config: &super::Config<K>,
     roots: &InputRoots,

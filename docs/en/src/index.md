@@ -63,6 +63,8 @@ not research results.
 
 {{#include sections/families.md}}
 
+{{#include sections/confusion-matrix.md}}
+
 {{#include sections/scientific-gallery.md}}
 
 {{#include sections/family-gallery.md}}

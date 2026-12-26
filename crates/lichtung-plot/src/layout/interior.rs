@@ -59,16 +59,19 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Ohlc, Stackplot, Horizon, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, ConfusionMatrix, CalendarHeatmap, Matrix, Marginal, Beeswarm, Waffle, Waterfall, StageFunnel, Euler, Upset, Indicator, Drawing, Table },
 }
 
 impl InteriorRoute {
     /// These producers own their tracks but measure a single native axis pair.
     pub(crate) const fn supports_primary_axis_components(self) -> bool {
         self.supports_secondary_axis_components()
-            || matches!(self, Self::SpecializedGrid(SpecializedGrid::Heatmap))
+            || matches!(
+                self,
+                Self::SpecializedGrid(SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix)
+            )
     }
 
     pub(crate) const fn supports_secondary_axis_components(self) -> bool {
@@ -78,6 +81,7 @@ impl InteriorRoute {
                 Self::SpecializedGrid(
                     SpecializedGrid::Beeswarm
                         | SpecializedGrid::Waterfall
+                        | SpecializedGrid::StageFunnel
                         | SpecializedGrid::Drawing
                 )
             )
@@ -134,20 +138,38 @@ pub(crate) fn measure(
         route @ (InteriorRoute::StandardCoordinate(_) | InteriorRoute::OneCategoricalAxis(_)) => {
             route.measure(source, context, request)
         }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Waffle) => {
+            crate::plots::waffle::measure(context, request)
+        }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Matrix) => {
             crate::plots::matrix::measure(source, context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Marginal) => {
             crate::plots::marginal::measure(source, context, request)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
-            crate::plots::heatmap::measure(source, context, request)
+        InteriorRoute::SpecializedGrid(
+            SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix,
+        ) => crate::plots::heatmap::measure(source, context, request),
+        InteriorRoute::SpecializedGrid(SpecializedGrid::CalendarHeatmap) => {
+            crate::plots::calendar_heatmap::measure(source, context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Beeswarm) => {
             crate::plots::beeswarm::measure(source, context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Euler) => {
+            crate::plots::euler::measure(source, context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Upset) => {
+            crate::plots::upset::measure(source, context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::StageFunnel) => {
+            crate::plots::stage_funnel::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Indicator) => {
+            crate::plots::indicator::measure(context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             unreachable!("tables have no scientific registration")
@@ -180,9 +202,11 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Scatter | PlotKind::Strip => {
             crate::plots::scatter::measure_marks(plot, context, request, layout)
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
-            crate::plots::line::measure_marks(plot, context, request, layout)
-        }
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => crate::plots::line::measure_marks(plot, context, request, layout),
         PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
         PlotKind::Errorbar => crate::plots::errorbar::measure_marks(plot, context, request, layout),
         PlotKind::SummaryLine => {
@@ -197,11 +221,14 @@ pub(crate) fn measure_selected_interior(
         }
         PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
         PlotKind::Timeline => crate::plots::timeline::measure_marks(plot, context, request, layout),
+        PlotKind::DataEllipse | PlotKind::CovarianceEllipse => {
+            crate::plots::ellipse::measure_marks(plot, context, request, layout)
+        }
         PlotKind::Ohlc => crate::plots::ohlc::measure_marks(plot, context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             crate::plots::fills::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
@@ -265,7 +292,7 @@ pub(crate) fn measure_for_test(
 pub(crate) fn validate_facet_child(plot: &crate::builder::PlotDescription) -> Result<(), Error> {
     if matches!(
         plot.kind(),
-        PlotKind::Matrix | PlotKind::Marginal | PlotKind::Table
+        PlotKind::Waffle | PlotKind::Matrix | PlotKind::Marginal | PlotKind::Table
     ) {
         return Err(Error::Render(
             format!(
@@ -331,7 +358,11 @@ impl PlotDescription {
         // intrinsics in the specialized mark minimum below.
         if matches!(
             self.kind(),
-            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::Matrix
+            PlotKind::Drawing
+                | PlotKind::Heatmap
+                | PlotKind::ConfusionMatrix
+                | PlotKind::CalendarHeatmap
+                | PlotKind::Matrix
         ) {
             if let Some(registered) = registered {
                 return coordinate::title_minima(registered, theme);
@@ -342,7 +373,7 @@ impl PlotDescription {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "exhaustive per-family intrinsic body minimum dispatch"
+        reason = "exhaustive per-family intrinsic minimum dispatch"
     )]
     fn intrinsic_body_minimum(
         &self,
@@ -354,12 +385,13 @@ impl PlotDescription {
     ) -> Result<(f64, f64), Error> {
         let minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
+            PlotKind::Waffle => Some((48., 48.)),
             PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
             PlotKind::Scatter | PlotKind::Strip => Some(
                 crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Stackplot => None,
-            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
+            PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
                 crate::plots::fills::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(
@@ -368,9 +400,13 @@ impl PlotDescription {
             PlotKind::Regression => Some(crate::plots::regression::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => Some(
-                crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
-            ),
+            PlotKind::PartialDependence
+            | PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::Trajectory
+            | PlotKind::LinePath => Some(crate::plots::line::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
             PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
@@ -398,6 +434,7 @@ impl PlotDescription {
             PlotKind::Timeline => Some(crate::plots::timeline::intrinsic_body_minimum(
                 registered, theme,
             )?),
+            PlotKind::DataEllipse | PlotKind::CovarianceEllipse => Some((4., 4.)),
             PlotKind::Ohlc => Some(crate::plots::ohlc::intrinsic_body_minimum(
                 registered, theme,
             )?),
@@ -434,14 +471,29 @@ impl PlotDescription {
             PlotKind::Interaction => Some(crate::plots::interaction::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Heatmap => Some(crate::plots::heatmap::intrinsic_body_minimum(
-                registered, intrinsic, operation, theme,
-            )?),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
+                Some(crate::plots::heatmap::intrinsic_body_minimum(
+                    registered, intrinsic, operation, theme,
+                )?)
+            }
+            PlotKind::CalendarHeatmap => Some(
+                crate::plots::calendar_heatmap::intrinsic_body_minimum(registered, theme)?,
+            ),
             PlotKind::Beeswarm => Some(crate::plots::beeswarm::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
             )?),
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
+            )?),
+            PlotKind::Euler => Some((180., 160.)),
+            PlotKind::Upset => Some(crate::plots::upset::intrinsic_body_minimum(
+                self, registered, theme,
+            )),
+            PlotKind::StageFunnel => Some(crate::plots::stage_funnel::intrinsic_body_minimum(
+                self, registered, intrinsic, operation, theme, ranges,
+            )?),
+            PlotKind::Indicator => Some(crate::plots::indicator::intrinsic_body_minimum(
+                registered, theme,
             )?),
             PlotKind::Drawing => Some(crate::plots::drawing::intrinsic_body_minimum()),
             PlotKind::Marginal => Some(crate::plots::marginal::intrinsic_body_minimum(
@@ -727,11 +779,17 @@ pub(crate) struct SelectedMarkPlan {
 #[derive(Debug)]
 pub(crate) enum MarkPayload {
     Drawing(crate::plots::drawing::DrawingPayload),
+    Indicator(crate::plots::indicator::IndicatorPayload),
+    Waffle(crate::plots::waffle::WafflePayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
+    Euler(crate::plots::euler::EulerPayload),
+    Upset(crate::plots::upset::UpsetPayload),
+    StageFunnel(crate::plots::stage_funnel::StageFunnelPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
     Marginal(crate::plots::marginal::MarginalPayload),
     Heatmap(crate::plots::heatmap::HeatmapPayload),
+    CalendarHeatmap(crate::plots::calendar_heatmap::CalendarHeatmapPayload),
     Interaction(crate::plots::interaction::InteractionPayload),
     Distribution(crate::plots::categorical_distribution::DistributionPayload),
     Bars(crate::plots::bar_data::BarPayload),
@@ -748,6 +806,7 @@ pub(crate) enum MarkPayload {
     Dotplot(crate::plots::dotplot::DotplotPayload),
     Ticks(crate::plots::ticks::TickPayload),
     Timeline(crate::plots::timeline::TimelinePayload),
+    Ellipse(crate::plots::ellipse::EllipsePayload),
     Ohlc(crate::plots::ohlc::OhlcPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Fills(crate::plots::fills::FillPayload),
@@ -761,6 +820,7 @@ impl MarkPayload {
         match self {
             Self::Matrix(payload) => payload.legend_draw(),
             Self::Heatmap(payload) => payload.legend_draw(),
+            Self::CalendarHeatmap(payload) => payload.legend_draw(),
             Self::Beeswarm(payload) => payload.legend_draw(),
             _ => None,
         }
@@ -781,6 +841,9 @@ impl SelectedMarkPlan {
             MarkPayload::Marginal(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
+            MarkPayload::Euler(payload) => return payload.draw(owner, backend),
+            MarkPayload::Upset(payload) => return payload.draw(owner, backend),
+            MarkPayload::CalendarHeatmap(payload) => return payload.draw(owner, backend),
             _ => {}
         }
         let combined = matches!(self.payload, MarkPayload::Bars(_))
@@ -803,7 +866,13 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
+            MarkPayload::Euler(_) | MarkPayload::Upset(_) => {
+                unreachable!("UpSet draws directly in SelectedMarkPlan::draw")
+            }
+            MarkPayload::Indicator(payload) => payload.draw(backend),
+            MarkPayload::Waffle(payload) => payload.draw(backend),
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
+            MarkPayload::StageFunnel(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),
             MarkPayload::Bars(payload) => payload.draw(source, backend),
@@ -818,6 +887,7 @@ impl SelectedMarkPlan {
             MarkPayload::Dotplot(payload) => payload.draw(backend),
             MarkPayload::Ticks(payload) => payload.draw(backend),
             MarkPayload::Timeline(payload) => payload.draw(backend),
+            MarkPayload::Ellipse(payload) => payload.draw(backend),
             MarkPayload::Ohlc(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Fills(payload) => payload.draw(backend),
@@ -829,7 +899,8 @@ impl SelectedMarkPlan {
             | MarkPayload::Matrix(_)
             | MarkPayload::Marginal(_)
             | MarkPayload::Beeswarm(_)
-            | MarkPayload::Heatmap(_) => {
+            | MarkPayload::Heatmap(_)
+            | MarkPayload::CalendarHeatmap(_) => {
                 unreachable!("individually captured mark batches")
             }
         }

@@ -6,6 +6,7 @@ use crate::NumericValues;
 
 mod bar;
 mod bar_extent;
+mod bar_labels;
 mod boxenplot;
 mod boxplot;
 mod categorical;
@@ -17,12 +18,15 @@ pub(crate) mod ridgeline;
 pub(crate) mod ticks;
 mod violin;
 
-pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar::{
-    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
+    BarCounts, BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
     PercentileInterval, StandardDeviation, StandardError,
 };
+pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
+pub use bar_labels::{
+    BarLabelAnchor, BarLabelPaddingValues, BarLabelText, BarLabelValue, BarLabels,
+};
 pub use boxenplot::{BoxenWidthMethod, KDepth, DEFAULT_OUTLIER_PROPORTION, DEFAULT_TRUST_ALPHA};
 pub(crate) use boxenplot::{BoxenplotSpec, MAX_BOXEN_DEPTH};
 pub(crate) use boxplot::BoxplotSpec;
@@ -49,6 +53,93 @@ pub(crate) use violin::ViolinSpec;
 pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine};
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
+
+/// Starting day of the week for Gregorian calendar heatmaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WeekStart {
+    /// Weeks begin on Monday (row 0 = Monday .. row 6 = Sunday).
+    #[default]
+    Monday,
+    /// Weeks begin on Sunday (row 0 = Sunday .. row 6 = Saturday).
+    Sunday,
+}
+
+impl WeekStart {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Monday => "monday",
+            Self::Sunday => "sunday",
+        }
+    }
+
+    /// Parse a canonical week-start spelling (`"monday"` or `"sunday"`).
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "monday" => Ok(Self::Monday),
+            "sunday" => Ok(Self::Sunday),
+            _ => Err(crate::Error::Data(
+                format!("unknown week_start {name:?}; expected \"monday\" or \"sunday\"").into(),
+            )),
+        }
+    }
+
+    /// Day offset relative to Monday (`0` for Monday, `6` for Sunday).
+    #[must_use]
+    pub const fn offset_from_monday(self) -> i64 {
+        match self {
+            Self::Monday => 0,
+            Self::Sunday => 6,
+        }
+    }
+}
+
+/// Daily aggregation rule when multiple observations share one calendar date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CalendarAggregate {
+    /// Sum finite observations on each date.
+    Sum,
+    /// Arithmetic mean of finite observations on each date.
+    Mean,
+    /// Minimum finite observation on each date.
+    Min,
+    /// Maximum finite observation on each date.
+    Max,
+    /// Count valid (finite) observations on each date (dimensionless).
+    Count,
+}
+
+impl CalendarAggregate {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Mean => "mean",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Count => "count",
+        }
+    }
+
+    /// Parse a canonical daily aggregation spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "sum" => Ok(Self::Sum),
+            "mean" => Ok(Self::Mean),
+            "min" => Ok(Self::Min),
+            "max" => Ok(Self::Max),
+            "count" => Ok(Self::Count),
+            _ => Err(crate::Error::Data(
+                format!(
+                    "unknown calendar aggregate {name:?}; expected \"sum\", \"mean\", \"min\", \"max\", or \"count\""
+                )
+                .into(),
+            )),
+        }
+    }
+}
 
 /// Overlap placement policy for categorical timeline lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -113,6 +204,94 @@ impl OhlcStyle {
             )),
         }
     }
+}
+
+/// Visual geometric encoding for a [`crate::Plot::stage_funnel`] plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StageFunnelEncoding {
+    /// Horizontal stage width is strictly proportional to stage quantity (default).
+    #[default]
+    Width,
+    /// Two-dimensional polygon area is solved geometrically to be proportional to stage quantity.
+    Area,
+}
+
+impl StageFunnelEncoding {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Width => "width",
+            Self::Area => "area",
+        }
+    }
+
+    /// Parse a canonical stage-funnel encoding spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "width" => Ok(Self::Width),
+            "area" => Ok(Self::Area),
+            _ => Err(crate::Error::Data(
+                format!("unknown stage_funnel encoding {name:?}; expected \"width\" or \"area\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// Percentage denominator for [`crate::Plot::stage_funnel`] stage labels, evaluated within the same series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StageFunnelDenominator {
+    /// Share relative to the first (initial) stage of the same series (`value / initial`).
+    Initial,
+    /// Share relative to the immediately preceding stage of the same series (`value / previous`;
+    /// absent at the first stage of a series or when the preceding stage value is zero).
+    Previous,
+    /// Share of the sum of all stage values in the same series (`value / total`).
+    Total,
+}
+
+impl StageFunnelDenominator {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Initial => "initial",
+            Self::Previous => "previous",
+            Self::Total => "total",
+        }
+    }
+
+    pub(crate) const fn short_label(self) -> &'static str {
+        match self {
+            Self::Initial => "initial",
+            Self::Previous => "prev",
+            Self::Total => "total",
+        }
+    }
+
+    /// Parse a canonical stage-funnel denominator spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "initial" => Ok(Self::Initial),
+            "previous" => Ok(Self::Previous),
+            "total" => Ok(Self::Total),
+            _ => Err(crate::Error::Data(
+                format!(
+                    "unknown stage_funnel percent denominator {name:?}; expected \"initial\", \"previous\", or \"total\""
+                )
+                .into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct StageFunnelDisplayOptions {
+    pub(crate) encoding: StageFunnelEncoding,
+    pub(crate) connectors: bool,
+    pub(crate) show_values: bool,
+    pub(crate) percent_labels: Vec<StageFunnelDenominator>,
 }
 
 /// Endpoint marker rendered at each stem value.
@@ -1414,6 +1593,8 @@ define_plot_kinds! {
     Eventplot => "Event raster tick marks placed at observed times across one or more lanes.",
     Dotplot => "Binned dot-stack and equal-probability quantile dotplot.",
     Timeline => "Interval spans across categorical lanes or per-entity horizontal bar extents.",
+    DataEllipse => "Weighted t or normal ellipse, or a data-distance circle.",
+    CovarianceEllipse => "Paired observations or supplied covariance scatter.",
     Ohlc => "Open-high-low-close candlestick or tick bars at observed continuous or temporal coordinates.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
@@ -1421,9 +1602,11 @@ define_plot_kinds! {
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Step => "Ordered observation step plot with pre, post, or mid transitions.",
     Stairs => "Stepped interval plot defined by n+1 monotonic edges and n supplied values.",
+    PartialDependence => "Supplied individual and population response paths.",
     SummaryLine => "Grouped repeated-observation summary series with optional interval bands.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
     Stackplot => "Stacked areas on ordered quantitative support.",
+    Horizon => "Signed, folded bands on shared predictor strips.",
     Area => "Filled area between a curve and a constant or per-observation baseline.",
     Ribbon => "Ordered lower-to-upper filled band with optional endpoint mask and orientation.",
     FillBetween => "Filled region between two potentially crossing curves with optional condition or mask.",
@@ -1434,7 +1617,9 @@ define_plot_kinds! {
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",
     Dumbbell => "Horizontal paired endpoint estimates with optional replicate identity.",
+    ConfusionMatrix => "Actual by predicted classification matrix.",
     Heatmap => "Categorical grid with a continuous numeric fill.",
+    CalendarHeatmap => "Gregorian calendar grid organized by year, week column, and weekday row.",
     Bar => "Bar plot with CI error bars.",
     HorizontalBar => "Horizontal bar plot.",
     StackedBar => "Stacked vertical bar plot using one categorical series.",
@@ -1448,12 +1633,44 @@ define_plot_kinds! {
     Marginal => "Marginal plot (marginal histograms + central scatter).",
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
+    Waffle => "Exact counts or apportioned mass on a grid.",
     Waterfall => "Cumulative changes, resets and totals by stage and series.",
+    Euler => "Area-fitted Euler and schematic Venn diagrams.",
+    Upset => "Set-intersection plot with intersection bars, set-size bars, membership matrix, and optional attribute panels.",
+    StageFunnel => "Ordered stage retention and volume funnel with width or area encoding.",
+    Indicator => "Single-metric indicator displaying a scalar or explicitly reduced value and optional absolute or relative delta.",
     Table => "Native table of independently editable cells.",
     Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
 
 impl PlotKind {
+    pub(crate) const fn markers_visible_by_default(self) -> bool {
+        !matches!(self, Self::Step | Self::PartialDependence)
+    }
+
+    pub(crate) const fn uses_heatmap(self) -> bool {
+        matches!(self, Self::Heatmap | Self::ConfusionMatrix)
+    }
+
+    /// Families whose native continuous guide has its own outside track.
+    pub(crate) const fn has_colorbar_track(self) -> bool {
+        matches!(
+            self,
+            Self::Heatmap | Self::ConfusionMatrix | Self::CalendarHeatmap | Self::Beeswarm
+        )
+    }
+
+    /// Channel used by a scalar primary color guide and its format binding.
+    pub(crate) const fn primary_color_channel(self) -> crate::scales::ScaleChannel {
+        use crate::scales::ScaleChannel;
+        match self {
+            Self::Heatmap | Self::ConfusionMatrix | Self::CalendarHeatmap => {
+                ScaleChannel::FillColor
+            }
+            _ => ScaleChannel::PointColor,
+        }
+    }
+
     /// The canonical name of the actual plot family.
     pub const fn name(self) -> &'static str {
         match self {
@@ -1465,6 +1682,8 @@ impl PlotKind {
             Self::Eventplot => "eventplot",
             Self::Dotplot => "dotplot",
             Self::Timeline => "timeline",
+            Self::DataEllipse => "data_ellipse",
+            Self::CovarianceEllipse => "covariance_ellipse",
             Self::Ohlc => "ohlc",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
@@ -1472,9 +1691,11 @@ impl PlotKind {
             Self::Line => "line",
             Self::Step => "step",
             Self::Stairs => "stairs",
+            Self::PartialDependence => "partial_dependence",
             Self::SummaryLine => "summary_line",
             Self::Trajectory => "trajectory",
             Self::Stackplot => "stackplot",
+            Self::Horizon => "horizon",
             Self::Area => "area",
             Self::Ribbon => "ribbon",
             Self::FillBetween => "fill_between",
@@ -1485,7 +1706,9 @@ impl PlotKind {
             Self::Coefficient => "coefficient",
             Self::Forest => "forest",
             Self::Dumbbell => "dumbbell",
+            Self::ConfusionMatrix => "confusion_matrix",
             Self::Heatmap => "heatmap",
+            Self::CalendarHeatmap => "calendar_heatmap",
             Self::Bar => "bar",
             Self::HorizontalBar => "horizontal_bar",
             Self::StackedBar => "stacked_bar",
@@ -1499,7 +1722,12 @@ impl PlotKind {
             Self::Marginal => "marginal",
             Self::Matrix => "matrix",
             Self::Beeswarm => "beeswarm",
+            Self::Waffle => "waffle",
             Self::Waterfall => "waterfall",
+            Self::Euler => "euler",
+            Self::Upset => "upset",
+            Self::StageFunnel => "stage_funnel",
+            Self::Indicator => "indicator",
             Self::Drawing => "drawing",
             Self::Table => "table",
         }
@@ -1519,6 +1747,7 @@ impl PlotKind {
                 | Self::Ridgeline
                 | Self::Raincloud
                 | Self::Waterfall
+                | Self::StageFunnel
         )
     }
 
@@ -1534,6 +1763,7 @@ impl PlotKind {
             Self::Bar
             | Self::StackedBar
             | Self::Line
+            | Self::PartialDependence
             | Self::SummaryLine
             | Self::Trajectory
             | Self::Stackplot
@@ -1770,6 +2000,7 @@ pub(crate) struct PlotRenderResult {
     pub(crate) frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2],
     pub(crate) secondary_axes:
         Option<std::sync::Arc<Vec<crate::elements::projection::CapturedSecondaryAxis>>>,
+    pub(crate) upset_attribute_rects: Vec<crate::layout::PixelRect>,
 }
 
 /// Semantic kind of one renderer-resolved axis domain.
@@ -1782,6 +2013,8 @@ pub(crate) enum AxisDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecorationMode {
     Standard,
+    /// The panel owns its surface and guides but has no scientific axes.
+    Axisless,
     /// A linked scientific child paints the panel and axes. The parent
     /// still owns guides for its remaining native marks.
     ChildAxes,
@@ -1897,6 +2130,7 @@ impl PlotRenderResult {
             borrowed_axes: None,
             frozen_primary_scaled: [None, None],
             secondary_axes: None,
+            upset_attribute_rects: Vec::new(),
         }
     }
 

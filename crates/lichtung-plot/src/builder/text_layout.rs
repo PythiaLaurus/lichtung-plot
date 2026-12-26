@@ -44,13 +44,15 @@ impl<K: crate::kind::MatrixFamily> Plot<K> {
         self
     }
 }
-impl Plot<crate::kind::Heatmap> {
+impl<K: crate::kind::CellOptions> Plot<K> {
     /// Configure active finite cell value text, retaining independent contrast roles.
     #[must_use]
     pub fn value_text_layout(mut self, layout: TextLayout) -> Self {
         self.description.payload_mut().text_layouts.value = Some(layout);
         self
     }
+}
+impl Plot<crate::kind::Heatmap> {
     /// Configure fully-null row text; authored Text requests replace this default.
     #[must_use]
     pub fn null_row_text_layout(mut self, layout: TextLayout) -> Self {

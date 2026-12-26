@@ -20,6 +20,12 @@ pub enum AccessibilityStatistic {
     Density,
     /// Empirical cumulative distribution with its actual statistic and tail.
     Ecdf(EcdfStat, EcdfTail),
+    /// Folded deviations and signed band contributions.
+    Horizon,
+    /// Stage quantities, ratios and solved dimensions.
+    StageFunnel,
+    /// Allocated cells by input category.
+    Waffle,
     /// Stacked area intervals.
     Stackplot,
     /// Probability plot quantiles.
@@ -42,6 +48,12 @@ pub enum AccessibilityStatistic {
     Dotplot,
     /// Equal-probability quantile dots.
     QuantileDots,
+    /// Exclusive regions of an Euler or Venn diagram.
+    Euler,
+    /// UpSet set-intersection counts or masses.
+    Upset,
+    /// Gregorian calendar heatmap cells and bounds.
+    Calendar,
 }
 
 /// Shape of one independent member domain in a requested scientific result.
@@ -113,8 +125,15 @@ impl Tree {
                 R::Histogram(v) => (S::Histogram(v.bin_stat()), v.domains()),
                 R::Density(v) => (S::Density, v.domains()),
                 R::Ecdf(v) => (S::Ecdf(v.stat(), v.tail()), v.domains()),
+                R::Horizon(v) => (S::Horizon, v.domains()),
+                R::StageFunnel(v) => (S::StageFunnel, v.domains()),
+                R::Waffle(v) => (S::Waffle, v.domains()),
+                // Scalar or path results have no indexed result domains to summarize.
+                R::Indicator(_) | R::PartialDependence(_) => continue,
                 R::Stackplot(v) => (S::Stackplot, v.domains()),
                 R::ProbabilityPlot(v) => (S::ProbabilityPlot, v.domains()),
+                R::DataEllipse(v) => (S::Stat, v.domains()),
+                R::CovarianceEllipse(v) => (S::Stat, v.domains()),
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),
                 R::Box(v) => (S::Box, v.domains()),
@@ -124,6 +143,9 @@ impl Tree {
                 R::Sample(v) => (S::Sample, v.domains()),
                 R::Dotplot(v) => (S::Dotplot, v.domains()),
                 R::QuantileDots(v) => (S::QuantileDots, v.domains()),
+                R::Euler(_) => (S::Euler, &[][..]),
+                R::Upset(_) => (S::Upset, &[][..]),
+                R::Calendar(_) => (S::Calendar, &[][..]),
             };
             for layer in entry.layers() {
                 let Some(slot) = layer.layer_slot() else {

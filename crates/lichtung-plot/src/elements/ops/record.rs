@@ -8,7 +8,10 @@ use super::{
 use crate::{Error, Result};
 
 pub(crate) fn leaf(el: &Element) -> bool {
-    el.get_bracket().is_some() || carrier(el)
+    el.get_bracket().is_some()
+        || carrier(el)
+        || matches!(el.kind, ElementKind::Rects)
+        || matches!(&el.kind,ElementKind::Geometry{geometry} if geometry.independent())
 }
 
 pub(crate) fn carrier(el: &Element) -> bool {
@@ -24,6 +27,8 @@ pub(crate) fn name(el: &Element) -> &'static str {
         ElementKind::Arc { .. } => "arc",
         ElementKind::Curve { .. } => "curve",
         ElementKind::Segment { .. } => "segment",
+        ElementKind::Rects => "rectangle",
+        ElementKind::Geometry { .. } => "geometry",
         _ => unreachable!("independent record"),
     }
 }
@@ -55,20 +60,24 @@ pub(super) fn member_field(el: &Element, field: ElementEditField) -> bool {
             && (bracket_text_field(field)
                 || matches!(field, F::BracketOffsetPx | F::BracketDepthPx)))
         || (carrier(el) && field == F::Arrow)
-        || (matches!(el.kind, ElementKind::Arc { .. })
+        || (matches!(el.kind, ElementKind::Rects | ElementKind::Geometry { .. })
             && matches!(
                 field,
-                F::Fill
-                    | F::FillColor
-                    | F::FillPattern
-                    | F::FillAlpha
-                    | F::HatchSpacing
-                    | F::FillRule
+                F::Outline | F::EdgeWidth | F::EdgeColor | F::EdgeAlpha
             ))
+        || (matches!(
+            el.kind,
+            ElementKind::Arc { .. } | ElementKind::Rects | ElementKind::Geometry { .. }
+        ) && matches!(
+            field,
+            F::Fill | F::FillColor | F::FillPattern | F::FillAlpha | F::HatchSpacing | F::FillRule
+        ))
 }
 
 pub(crate) fn count(el: &Element, layer: Option<&AuthoredLayer>) -> Option<usize> {
     match &el.kind {
+        ElementKind::Geometry { geometry } if geometry.independent() => Some(geometry.len()),
+        ElementKind::Rects => Some(layer?.x0.as_ref()?.len()),
         ElementKind::Bracket { spec } if spec.endpoints.is_some() => Some(1),
         ElementKind::Segment { x0: Some(x), .. } | ElementKind::Curve { x0: Some(x), .. } => {
             Some(x.len())

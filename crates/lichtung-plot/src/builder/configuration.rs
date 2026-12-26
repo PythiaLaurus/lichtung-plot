@@ -74,9 +74,10 @@ impl PlotInput {
             ));
         }
         if identity && source.selected_shape().len() == 2 {
-            let expected = self
+            let square = self.confusion().map(|c| [c.result.labels().len(); 2]);
+            let expected = square.as_ref().map(<[usize; 2]>::as_slice).or(self
                 .grid_primary()?
-                .map(|fill| fill.get_source().selected_shape());
+                .map(|fill| fill.get_source().selected_shape()));
             let actual = source.selected_shape();
             if expected != Some(actual) {
                 return Err(crate::Error::Data(
@@ -211,12 +212,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     )]
     fn with_numeric_format(mut self, target: NumericTarget, format: Option<NumericFormat>) -> Self {
         use crate::numeric::target::Target;
-        let kind = self.description.kind();
-        let primary_color_ch = if kind == crate::spec::PlotKind::Heatmap {
-            crate::scales::ScaleChannel::FillColor
-        } else {
-            crate::scales::ScaleChannel::PointColor
-        };
+        let primary_color_ch = self.description.primary_color_channel();
         if let Target::ColorLabelFor(scale_ref) = target.0 {
             let norm = self.description.normalize_color_scale_ref(&scale_ref);
             let is_root_primary_scalar = norm.panel().steps().is_empty()
@@ -302,9 +298,15 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::ColorLabelFor(_) => unreachable!("handled above"),
             Target::PointSizeLabel => &mut payload.point_size_label_format,
             Target::LineWidthLabel => &mut payload.line_width_label_format,
+            Target::ConfusionProportion => &mut payload.proportion_format,
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
+            Target::BarLabel => &mut payload.bar_label_format,
             Target::Total => &mut payload.total_format,
+            Target::StageValue => &mut payload.stage_value_format,
+            Target::StagePercent => &mut payload.stage_percent_format,
+            Target::IndicatorNumber => &mut payload.indicator.number_format,
+            Target::IndicatorDelta => &mut payload.indicator.delta_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
             Target::TableValue(key) => {
                 let crate::input::PlotInput::Table(data) =
@@ -374,7 +376,12 @@ impl<K: crate::kind::SourceRows> Plot<K> {
             payload.panel_rows = Some(panel.with_ids(&source_rows));
         }
         payload.source_rows = Some(source_rows);
-        self.description.renew_domain(DomainSlot::Observations);
+        let domain = if self.description.input_ref().confusion().is_some() {
+            DomainSlot::Cells(crate::data::DataRole::TrueLabels)
+        } else {
+            DomainSlot::Observations
+        };
+        self.description.renew_domain(domain);
         self
     }
 }
@@ -396,6 +403,12 @@ impl<K: crate::kind::Group> Plot<K> {
     #[must_use]
     pub fn group(mut self, values: CategoryValues) -> Self {
         let previous = self.description.line_group_domain();
+        if self.kind() == crate::plots::PlotKind::Horizon {
+            self.description.payload_mut().facet =
+                Some(crate::plots::fills::strips(values.clone()));
+            self.description.renew_role(DataRole::FacetRow);
+            self.description.prune_facet_occurrence_overrides();
+        }
         self.description.payload_mut().group = Some(values);
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Group);
@@ -412,7 +425,17 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Series,
     {
         let previous = self.description.line_group_domain();
-        self.description.payload_mut().series = Some(values);
+        if matches!(
+            self.description.input_ref(),
+            crate::input::PlotInput::StageFunnel { .. }
+        ) {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let crate::input::PlotInput::StageFunnel { series, .. } = input {
+                *series = Some(values);
+            }
+        } else {
+            self.description.payload_mut().series = Some(values);
+        }
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Series);
         self
@@ -484,7 +507,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn highlight_cells(mut self, values: BooleanValues) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().highlight_cells = Some(values);
         self.description.renew_role(DataRole::HighlightCells);
@@ -498,7 +521,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         values: impl Into<CellInput<BooleanValues>>,
     ) -> crate::Result<Self>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         let binding = self.description.input_ref().bind_mask(values.into())?;
         self.description.payload_mut().display_mask = binding;
@@ -531,7 +554,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Borrow the original record-aligned display mask.
     pub fn get_display_mask(&self) -> Option<&BooleanValues>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description
             .payload
@@ -543,7 +566,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Read the independent keyed source in auxiliary order, when provided.
     pub fn get_display_mask_table(&self) -> Option<&CellValues>
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description
             .payload
@@ -1046,7 +1069,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn x_category_order(mut self, order: impl Into<CategoryOrder>) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().category_orders.x = order.into();
         self
@@ -1059,7 +1082,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn y_category_order(mut self, order: impl Into<CategoryOrder>) -> Self
     where
-        K: crate::kind::HeatmapOptions,
+        K: crate::kind::CellOptions,
     {
         self.description.payload_mut().category_orders.y = order.into();
         self
@@ -1672,7 +1695,8 @@ impl Plot<crate::kind::Heatmap> {
         self.description.payload_mut().heatmap_annotations = visible;
         self
     }
-
+}
+impl<K: crate::kind::CellOptions> Plot<K> {
     /// Replace the cell-value format, without changing annotation visibility.
     /// None restores automatic numeric presentation.
     #[must_use]
@@ -2962,7 +2986,7 @@ macro_rules! sample_weights {
             /// Borrow the original weights without computing an estimate.
             #[must_use]
             pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
-                self.description.bar_input()?.weights()
+                self.description.bar_input()?.declared_weights()
             }
             /// Interpretation of the sample weights, if present.
             #[must_use]
@@ -2996,7 +3020,8 @@ fn bar_sample_policies(
                 crate::spec::BarSource::Estimates { .. }
                 | crate::spec::BarSource::Intervals { .. }
                 | crate::spec::BarSource::Heights { .. }
-                | crate::spec::BarSource::Spans { .. } => Err(crate::Error::Data(
+                | crate::spec::BarSource::Spans { .. }
+                | crate::spec::BarSource::Counts { .. } => Err(crate::Error::Data(
                     "bar statistic and error_bar are sample-only; supplied values retain their supplied endpoints".into(),
                 )),
             }
@@ -3083,6 +3108,35 @@ macro_rules! bar_extent_methods {
             #[must_use]
             pub fn get_spacing(&self) -> &crate::plots::BarSpacing {
                 self.description.bar_spacing_ref()
+            }
+
+            /// Attach value or authored text labels to prepared bar entities.
+            #[must_use]
+            pub fn bar_labels(
+                mut self,
+                labels: impl Into<Option<crate::plots::BarLabels>>,
+            ) -> Self {
+                self.description.payload_mut().bar_labels = labels.into();
+                self
+            }
+
+            /// Read the authored bar-label configuration without preparing the plot.
+            #[must_use]
+            pub fn get_bar_labels(&self) -> Option<&crate::plots::BarLabels> {
+                self.description.bar_labels_spec()
+            }
+
+            /// Remove attached bar labels, restoring the default unlabeled bar plot.
+            #[must_use]
+            pub fn clear_bar_labels(mut self) -> Self {
+                self.description.payload_mut().bar_labels = None;
+                self
+            }
+
+            /// Set or clear the numeric format applied to numeric bar labels.
+            #[must_use]
+            pub fn bar_label_format(self, format: impl Into<Option<crate::NumericFormat>>) -> Self {
+                self.with_numeric_format(crate::formatting::NumericTarget::BAR_LABEL, format.into())
             }
         }
     };
@@ -4205,6 +4259,84 @@ impl Plot<crate::kind::LinePath> {
         Ok(self)
     }
 
+    /// Attach a normal-direction error band evaluated along the source-order path
+    /// in the declared metric.
+    ///
+    /// Replacing an existing normal band replaces its error column and metric while
+    /// clearing any previously supplied explicit normals.
+    #[must_use]
+    pub fn normal_band(
+        mut self,
+        error: NumericValues,
+        metric: impl Into<Option<crate::plots::NormalMetric>>,
+    ) -> Self {
+        let metric = metric.into().unwrap_or_default();
+        self.description.payload_mut().normal_band = Some(crate::input::NormalBandInput {
+            error,
+            metric,
+            normals: None,
+        });
+        self.description.renew_role(DataRole::NormalError);
+        self.description.renew_role(DataRole::Normals);
+        self
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) for an existing [`Self::normal_band`].
+    ///
+    /// Supplied vectors are normalized in the declared metric and bypass finite-difference
+    /// tangent estimation, allowing coincident path points.
+    pub fn normals(mut self, normals: crate::data::NdArray<f64, 2>) -> crate::Result<Self> {
+        let [rows, cols] = normals.shape();
+        if cols != 2 {
+            return Err(crate::Error::Data(
+                format!("line path normals: expected shape [n, 2], got [{rows}, {cols}]").into(),
+            ));
+        }
+        let expected = self.description.row_count();
+        if expected > 0 && rows != expected {
+            return Err(crate::Error::Data(
+                format!(
+                    "line path normals: row count {rows} does not match path row count {expected}"
+                )
+                .into(),
+            ));
+        }
+        let Some(band) = self.description.payload_mut().normal_band.as_mut() else {
+            return Err(crate::Error::Data(
+                "line path normals: call normal_band(error, metric) before supplying normals"
+                    .into(),
+            ));
+        };
+        band.normals = Some(normals);
+        self.description.renew_role(DataRole::Normals);
+        Ok(self)
+    }
+
+    /// Clear any declared normal-direction error band and supplied normals.
+    #[must_use]
+    pub fn clear_normal_band(mut self) -> Self {
+        self.description.payload_mut().normal_band = None;
+        self.description.renew_role(DataRole::NormalError);
+        self.description.renew_role(DataRole::Normals);
+        self
+    }
+
+    /// Clear supplied explicit normals while retaining the normal-band error and metric.
+    #[must_use]
+    pub fn clear_normals(mut self) -> Self {
+        if let Some(band) = self.description.payload_mut().normal_band.as_mut() {
+            band.normals = None;
+        }
+        self.description.renew_role(DataRole::Normals);
+        self
+    }
+
+    /// Read the declared normal-band metric, or `None` when no normal band is configured.
+    #[must_use]
+    pub fn get_normal_metric(&self) -> Option<crate::plots::NormalMetric> {
+        self.description.normal_metric_spec()
+    }
+
     /// Borrow the declared dual-axis connection template.
     #[must_use]
     pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
@@ -4902,6 +5034,131 @@ impl Plot<crate::kind::Dotplot> {
     }
 }
 
+impl Plot<crate::kind::CalendarHeatmap> {
+    /// Set the starting weekday for each year's Gregorian calendar grid (`Monday` or `Sunday`).
+    #[must_use]
+    pub fn week_start(mut self, week_start: crate::spec::WeekStart) -> Self {
+        self.description.payload_mut().calendar_week_start = week_start;
+        self
+    }
+
+    /// Borrow the configured starting weekday (default: `WeekStart::Monday`).
+    #[must_use]
+    pub fn get_week_start(&self) -> crate::spec::WeekStart {
+        self.description.calendar_week_start_spec()
+    }
+
+    /// Reset the starting weekday to `WeekStart::Monday`.
+    #[must_use]
+    pub fn clear_week_start(mut self) -> Self {
+        self.description.payload_mut().calendar_week_start = crate::spec::WeekStart::default();
+        self
+    }
+
+    /// Enable or disable stepped Gregorian month-boundary lines along cell edges (default: `true`).
+    #[must_use]
+    pub fn month_borders(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().calendar_month_borders = enabled;
+        self
+    }
+
+    /// Whether stepped month borders are enabled.
+    #[must_use]
+    pub fn get_month_borders(&self) -> bool {
+        self.description.calendar_month_borders_spec()
+    }
+
+    /// Reset month borders to the default (`true`).
+    #[must_use]
+    pub fn clear_month_borders(mut self) -> Self {
+        self.description.payload_mut().calendar_month_borders = true;
+        self
+    }
+
+    /// Set the daily aggregation rule when multiple observations fall on the same date.
+    ///
+    /// Without an explicit rule, duplicate dates fail with `Error::Data`.
+    #[must_use]
+    pub fn aggregate(mut self, aggregate: crate::spec::CalendarAggregate) -> Self {
+        self.description.payload_mut().calendar_aggregate = Some(aggregate);
+        self
+    }
+
+    /// Borrow the configured daily aggregation rule.
+    #[must_use]
+    pub fn get_aggregate(&self) -> Option<crate::spec::CalendarAggregate> {
+        self.description.calendar_aggregate_spec()
+    }
+
+    /// Clear daily aggregation so duplicate dates are rejected.
+    #[must_use]
+    pub fn clear_aggregate(mut self) -> Self {
+        self.description.payload_mut().calendar_aggregate = None;
+        self
+    }
+
+    /// Set the timezone used to resolve `TimeValues` (instants) into local Gregorian calendar dates.
+    #[must_use]
+    pub fn timezone(mut self, timezone: crate::data::TimeZone) -> Self {
+        self.description.payload_mut().calendar_timezone = Some(timezone);
+        self
+    }
+
+    /// Borrow the configured timezone override.
+    #[must_use]
+    pub fn get_timezone(&self) -> Option<&crate::data::TimeZone> {
+        self.description.calendar_timezone_spec()
+    }
+
+    /// Clear the timezone override (falls back to `TimeValues::default_display_zone()`).
+    #[must_use]
+    pub fn clear_timezone(mut self) -> Self {
+        self.description.payload_mut().calendar_timezone = None;
+        self
+    }
+
+    /// Set the BCP-47 locale used to format localized Gregorian month and weekday labels.
+    pub fn locale(mut self, locale: impl Into<String>) -> crate::Result<Self> {
+        let locale = locale.into();
+        let normalized = crate::coordinates::time::concise::validate_bcp47_locale(&locale)?;
+        self.description.payload_mut().calendar_locale = Some(normalized);
+        Ok(self)
+    }
+
+    /// Borrow the configured BCP-47 locale tag, if any.
+    #[must_use]
+    pub fn get_locale(&self) -> Option<&str> {
+        self.description.calendar_locale_spec()
+    }
+
+    /// Clear the locale override (reverts to default English Gregorian labels).
+    #[must_use]
+    pub fn clear_locale(mut self) -> Self {
+        self.description.payload_mut().calendar_locale = None;
+        self
+    }
+
+    /// Enable or disable per-cell numeric value labels (`ElementRole::DataLabel`, default: `false`).
+    #[must_use]
+    pub fn show_values(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().calendar_show_values = enabled;
+        self
+    }
+
+    /// Whether per-cell numeric value labels are enabled.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.description.calendar_show_values_spec()
+    }
+
+    /// Reset per-cell numeric value labels to the default (`false`).
+    #[must_use]
+    pub fn clear_show_values(mut self) -> Self {
+        self.description.payload_mut().calendar_show_values = false;
+        self
+    }
+}
+
 impl Plot<crate::kind::Timeline> {
     /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
     pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
@@ -5009,6 +5266,313 @@ impl Plot<crate::kind::Timeline> {
     }
 }
 
+impl Plot<crate::kind::Upset> {
+    /// Attach nonnegative observation weights to an indicator-mode UpSet plot.
+    ///
+    /// Preserves the weights' physical unit in `EulerResult::region_mass`. Rejected
+    /// for supplied counts or supplied mass.
+    pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
+        {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let PlotInput::Upset {
+                membership,
+                weights: slot,
+                ..
+            } = input
+            {
+                if membership.kind() != crate::data::SetMembershipKind::Indicators {
+                    return Err(crate::Error::Data(
+                        "upset.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
+                    ));
+                }
+                let expected = membership.observation_count().unwrap_or(0);
+                if weights.len() != expected {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "upset.weights() length {} does not match {expected} indicator observations",
+                            weights.len()
+                        )
+                        .into(),
+                    ));
+                }
+                *slot = Some(weights);
+            }
+        }
+        self.description.renew_role(DataRole::Weights);
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Borrow the authored indicator weights, when present.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&NumericValues> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { weights, .. } => weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the authored [`crate::data::SetMembership`] declaration.
+    #[must_use]
+    pub fn get_set_membership(&self) -> Option<&crate::data::SetMembership> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { membership, .. } => Some(membership),
+            _ => None,
+        }
+    }
+
+    /// Select exclusive (default) or inclusive intersection display semantics.
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.intersection_mode = mode;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection display mode.
+    #[must_use]
+    pub fn get_intersection_mode(&self) -> crate::plots::IntersectionMode {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.intersection_mode,
+            _ => crate::plots::IntersectionMode::Exclusive,
+        }
+    }
+
+    /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.sort_by = sort;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection sort rule.
+    #[must_use]
+    pub fn get_sort_by(&self) -> crate::plots::IntersectionSort {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.sort_by,
+            _ => crate::plots::IntersectionSort::Cardinality,
+        }
+    }
+
+    /// Filter displayed intersections to those with count/mass at least `threshold`.
+    /// Does not alter full set totals, union, or population.
+    pub fn min_intersection(
+        mut self,
+        threshold: impl Into<crate::plots::SetThreshold>,
+    ) -> crate::Result<Self> {
+        let threshold = threshold.into();
+        threshold.validate()?;
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.min_intersection = Some(threshold);
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Clear any `min_intersection` display filter.
+    pub fn clear_min_intersection(mut self) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.min_intersection = None;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored `min_intersection` display filter, when set.
+    #[must_use]
+    pub fn get_min_intersection(&self) -> Option<&crate::plots::SetThreshold> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.min_intersection.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Limit the number of displayed intersections (must be positive, or `None` for unlimited).
+    /// Does not alter full set totals, union, or population.
+    pub fn max_intersections(mut self, limit: Option<usize>) -> crate::Result<Self> {
+        if limit == Some(0) {
+            return Err(crate::Error::Data(
+                "upset.max_intersections() must be positive (at least 1)".into(),
+            ));
+        }
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.max_intersections = limit;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored `max_intersections` display cap.
+    #[must_use]
+    pub fn get_max_intersections(&self) -> Option<usize> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.max_intersections,
+            _ => None,
+        }
+    }
+
+    /// Show or hide the empty/outside (`()`) combination (default `false`).
+    ///
+    /// Rejected during preparation when the outside total is unknown (inclusive
+    /// supplied counts/mass without an explicit `()` population entry).
+    pub fn include_outside(mut self, include: bool) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.include_outside = include;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read whether the outside (`()`) combination is included.
+    #[must_use]
+    pub fn get_include_outside(&self) -> bool {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.include_outside,
+            _ => false,
+        }
+    }
+
+    /// Show or hide zero-valued non-empty set combinations (default `false`).
+    pub fn include_empty_subsets(mut self, include: bool) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.include_empty_subsets = include;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read whether zero-valued non-empty subsets are materialized for display.
+    #[must_use]
+    pub fn get_include_empty_subsets(&self) -> bool {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.include_empty_subsets,
+            _ => false,
+        }
+    }
+
+    /// Configure how null boolean indicators (and null weights) are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.missing = policy;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored null-handling policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.missing,
+            _ => crate::plots::SetMissingPolicy::Reject,
+        }
+    }
+
+    /// Mount an attribute sub-panel aligned with the displayed intersections.
+    ///
+    /// For indicator-mode inputs, `draw` may be a [`crate::data::PanelDraw`]
+    /// function or recipe receiving `s.category("intersection")` and any attached
+    /// attribute columns, or an independent [`Plot`]. For supplied counts/mass,
+    /// projected callbacks/recipes are rejected (counts cannot be expanded into
+    /// fake individuals); pass an independent [`Plot`] instead.
+    pub fn attribute_panel(mut self, draw: impl crate::data::IntoPanelDraw) -> crate::Result<Self> {
+        self.description.validate_mapping()?;
+        let index = self.description.payload.upset_attributes.len();
+        let panel = crate::plots::upset::mount::UpsetAttributePanel::bind(
+            &self.description,
+            index,
+            draw.into_panel_draw(),
+        )?;
+        self.description.payload_mut().upset_attributes.push(panel);
+        Ok(self)
+    }
+
+    /// Borrow the mounted attribute panel draw declarations in attachment order.
+    #[must_use]
+    pub fn attribute_panels(&self) -> Vec<&crate::data::PanelDraw> {
+        self.description
+            .payload
+            .upset_attributes
+            .iter()
+            .map(|p| &p.binding.draw)
+            .collect()
+    }
+
+    /// Borrow the underlying [`crate::data::SetMembership`] input.
+    #[must_use]
+    pub fn membership(&self) -> &crate::data::SetMembership {
+        let crate::input::PlotInput::Upset { membership, .. } =
+            self.description.payload.input.as_ref()
+        else {
+            unreachable!("Upset plot always stores Upset input");
+        };
+        membership
+    }
+
+    /// Snapshot an independently owned mounted attribute sub-panel without rerunning its draw.
+    pub fn get_panel(&self, panel: &crate::layout::PanelPath) -> crate::Result<Plot> {
+        let mounted = self
+            .description
+            .mounted_upset_attribute(panel)
+            .ok_or_else(|| {
+                crate::Error::Data(format!("no mounted UpSet attribute panel at {panel:?}").into())
+            })?;
+        Ok(Plot {
+            description: mounted.child.clone(),
+            marker: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Plot<crate::kind::DataEllipse> {
+    /// Bind nonnegative weights to the original paired observations.
+    #[must_use]
+    pub fn weights(mut self, values: crate::NumericValues) -> Self {
+        if let PlotInput::EllipseSamples { weights, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *weights = Some(values);
+        }
+        self.description.renew_role(DataRole::Weights);
+        self
+    }
+}
+impl Plot<crate::kind::CovarianceEllipse> {
+    /// Bind nonnegative reliability weights to paired samples.
+    #[must_use]
+    pub fn weights(mut self, values: crate::NumericValues) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::EllipseSamples { weights, .. }
+            | PlotInput::SuppliedEllipse { weights, .. } => *weights = Some(values),
+            _ => unreachable!(),
+        }
+        self.description.renew_role(DataRole::Weights);
+        self
+    }
+}
+
 impl Plot<crate::kind::Ohlc> {
     /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
     #[must_use]
@@ -5054,6 +5618,287 @@ impl Plot<crate::kind::Ohlc> {
     }
 }
 
+impl Plot<crate::kind::Indicator> {
+    /// Attach an explicit scalar reference and delta calculation mode (`Absolute` or `Relative`).
+    #[must_use]
+    pub fn delta(
+        mut self,
+        reference: impl Into<crate::plots::IndicatorScalar>,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::Scalar(
+                    reference.into(),
+                ));
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
+        self
+    }
+
+    /// Select a delta calculation mode (`Absolute` or `Relative`) without changing the reference.
+    ///
+    /// When no explicit reference is attached, this preparation uses the current
+    /// preparation's resolved primary value as its reference (never any previous render or frame).
+    #[must_use]
+    pub fn delta_kind(mut self, kind: crate::plots::Delta) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                delta: delta_slot,
+                ..
+            }) => {
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Attach a numeric reference column with an explicit [`crate::plots::IndicatorReduction`]
+    /// and delta calculation mode.
+    #[must_use]
+    pub fn delta_values(
+        mut self,
+        reference: NumericValues,
+        reduction: crate::plots::IndicatorReduction,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                    values: reference,
+                    reduction,
+                });
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
+        self
+    }
+
+    /// Attach an exact integer reference column with an explicit
+    /// [`crate::plots::IndicatorReduction`] and delta calculation mode.
+    #[must_use]
+    pub fn delta_integers(
+        mut self,
+        reference: crate::data::IntegerValues,
+        reduction: crate::plots::IndicatorReduction,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::IntegerColumn {
+                    values: reference,
+                    reduction,
+                });
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
+        self
+    }
+
+    /// Remove any explicit reference while retaining the selected delta mode.
+    #[must_use]
+    pub fn clear_reference(mut self) -> Self {
+        if let PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+            reference,
+            ..
+        }) = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *reference = None;
+        }
+        self.description.payload_mut().indicator.reference_unit = None;
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
+        self
+    }
+
+    /// Remove the delta mode and any explicit reference from a primary-value indicator.
+    #[must_use]
+    pub fn clear_delta(mut self) -> Self {
+        if let PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+            reference,
+            delta,
+            ..
+        }) = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *reference = None;
+            *delta = None;
+        }
+        self.description.payload_mut().indicator.reference_unit = None;
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
+        self
+    }
+
+    /// Declare or verify the physical unit of the indicator value (or supplied delta).
+    pub fn unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        self.description.payload_mut().indicator.unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Clear the plot-level source unit declaration.
+    #[must_use]
+    pub fn clear_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.unit = None;
+        self
+    }
+
+    /// Declare or verify the physical unit of an explicit reference.
+    pub fn reference_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        self.description.payload_mut().indicator.reference_unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Clear the plot-level reference unit declaration.
+    #[must_use]
+    pub fn clear_reference_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.reference_unit = None;
+        self
+    }
+
+    /// Select a fixed or automatic display target unit for this indicator.
+    pub fn target_unit(mut self, target: impl crate::units::IntoUnitTarget) -> crate::Result<Self> {
+        let target = target.into_unit_target()?;
+        self.description.payload_mut().indicator.target_unit = Some(target);
+        Ok(self)
+    }
+
+    /// Clear any display target unit, keeping the source unit.
+    #[must_use]
+    pub fn clear_target_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.target_unit = None;
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorNumber`.
+    #[must_use]
+    pub fn number_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::INDICATOR_NUMBER, format.into())
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorDelta`.
+    #[must_use]
+    pub fn delta_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::INDICATOR_DELTA, format.into())
+    }
+
+    /// Inspect the active delta calculation mode, if any.
+    #[must_use]
+    pub fn get_delta_kind(&self) -> Option<crate::plots::Delta> {
+        self.description
+            .indicator_input()
+            .and_then(crate::input::indicator::IndicatorInput::delta_kind)
+    }
+
+    /// Inspect the plot-level source unit declaration, if set.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.description.indicator_spec().unit.as_ref()
+    }
+
+    /// Inspect the plot-level reference unit declaration, if set.
+    #[must_use]
+    pub fn get_reference_unit(&self) -> Option<&crate::units::Unit> {
+        self.description.indicator_spec().reference_unit.as_ref()
+    }
+
+    /// Inspect the configured display target unit, if set.
+    #[must_use]
+    pub fn get_target_unit(&self) -> Option<&crate::units::UnitTarget> {
+        self.description.indicator_spec().target_unit.as_ref()
+    }
+
+    /// Inspect the explicit primary-value numeric formatter, if set.
+    #[must_use]
+    pub fn get_number_format(&self) -> Option<&NumericFormat> {
+        self.description
+            .indicator_number_format_spec()
+            .map(std::sync::Arc::as_ref)
+    }
+
+    /// Inspect the explicit delta numeric formatter, if set.
+    #[must_use]
+    pub fn get_delta_format(&self) -> Option<&NumericFormat> {
+        self.description
+            .indicator_delta_format_spec()
+            .map(std::sync::Arc::as_ref)
+    }
+
+    /// Inspect the explicit column reduction on the primary value, if sourced from a column.
+    #[must_use]
+    pub fn get_value_reduction(&self) -> Option<&crate::plots::IndicatorReduction> {
+        match self.description.indicator_input()? {
+            crate::input::indicator::IndicatorInput::Value { value, .. } => value.reduction(),
+            crate::input::indicator::IndicatorInput::DeltaValue { .. } => None,
+        }
+    }
+
+    /// Inspect the explicit column reduction on the reference, if sourced from a column.
+    #[must_use]
+    pub fn get_reference_reduction(&self) -> Option<&crate::plots::IndicatorReduction> {
+        match self.description.indicator_input()? {
+            crate::input::indicator::IndicatorInput::Value {
+                reference: Some(reference),
+                ..
+            } => reference.reduction(),
+            _ => None,
+        }
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]
@@ -5079,6 +5924,73 @@ impl Plot<crate::kind::Interaction> {
     }
 }
 
+impl Plot<crate::kind::Waffle> {
+    /// Set the number of grid rows.
+    pub fn rows(mut self, rows: usize) -> crate::Result<Self> {
+        crate::input::waffle::check_dimension(rows)?;
+        self.description.payload_mut().waffle.rows = Some(rows);
+        Ok(self)
+    }
+    /// Set the number of grid columns.
+    pub fn columns(mut self, columns: usize) -> crate::Result<Self> {
+        crate::input::waffle::check_dimension(columns)?;
+        self.description.payload_mut().waffle.columns = Some(columns);
+        Ok(self)
+    }
+    /// Supply a fixed grid. Without a unit value, mass fills this capacity.
+    pub fn grid(self, rows: usize, columns: usize) -> crate::Result<Self> {
+        crate::input::waffle::capacity(rows, columns)?;
+        self.rows(rows)?.columns(columns)
+    }
+    /// Declare mass per block in the supplied mass column's unit.
+    pub fn unit_value(mut self, value: f64) -> crate::Result<Self> {
+        if !value.is_finite() || value <= 0. {
+            return Err(crate::Error::Data(
+                "waffle: unit_value must be finite and positive".into(),
+            ));
+        }
+        let crate::input::PlotInput::Waffle(crate::plots::WaffleInput::Mass { mass, .. }) =
+            self.description.input_ref()
+        else {
+            return Err(crate::Error::Data(
+                "waffle: unit_value requires mass".into(),
+            ));
+        };
+        let unit = mass.get_unit().cloned();
+        let spec = &mut self.description.payload_mut().waffle;
+        spec.unit_value = Some(value);
+        spec.unit = unit;
+        Ok(self)
+    }
+    /// Select mass apportionment policy.
+    #[must_use]
+    pub fn rounding(mut self, rule: crate::plots::WaffleRounding) -> Self {
+        let spec = &mut self.description.payload_mut().waffle;
+        spec.rounding = rule;
+        spec.explicit_rounding = true;
+        self
+    }
+    /// Select traversal order.
+    #[must_use]
+    pub fn order(mut self, order: crate::plots::WaffleOrder) -> Self {
+        self.description.payload_mut().waffle.order = order;
+        self
+    }
+    /// Select the first corner.
+    #[must_use]
+    pub fn start(mut self, start: crate::plots::WaffleStart) -> Self {
+        self.description.payload_mut().waffle.start = start;
+        self
+    }
+    /// Fraction of the grid pitch reserved for space between cells.
+    pub fn gap(mut self, gap: f64) -> crate::Result<Self> {
+        if !(0.0..1.0).contains(&gap) {
+            return Err(crate::Error::Data("waffle: gap must be in [0,1)".into()));
+        }
+        self.description.payload_mut().waffle.gap = gap;
+        Ok(self)
+    }
+}
 impl Plot<crate::kind::Waterfall> {
     /// Set a uniform scalar baseline for all waterfall groups.
     #[must_use]
@@ -5201,6 +6113,93 @@ impl Plot<crate::kind::Waterfall> {
     }
 }
 
+impl Plot<crate::kind::StageFunnel> {
+    /// Select the geometric stage encoding (`Width` by default, or `Area`).
+    #[must_use]
+    pub fn encoding(mut self, encoding: crate::plots::StageFunnelEncoding) -> Self {
+        self.description.payload_mut().stage_funnel_display.encoding = encoding;
+        self
+    }
+
+    /// Return the configured geometric stage encoding.
+    #[must_use]
+    pub fn get_encoding(&self) -> crate::plots::StageFunnelEncoding {
+        self.description.stage_funnel_encoding()
+    }
+
+    /// Show or hide connector bridges between adjacent stages of each series.
+    #[must_use]
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .connectors = visible;
+        self
+    }
+
+    /// Whether connector bridges between adjacent stages are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.description.stage_funnel_connectors()
+    }
+
+    /// Show or hide stage quantity labels.
+    #[must_use]
+    pub fn show_values(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .show_values = visible;
+        self
+    }
+
+    /// Whether stage quantity labels are shown.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.description.stage_funnel_show_values()
+    }
+
+    /// Select per-series percentage denominators to display on stage labels.
+    ///
+    /// Duplicates are removed while preserving first-seen order; passing an empty
+    /// sequence disables percentage labels.
+    #[must_use]
+    pub fn percent_labels(
+        mut self,
+        denominators: impl IntoIterator<Item = crate::plots::StageFunnelDenominator>,
+    ) -> Self {
+        let mut unique = Vec::new();
+        for denom in denominators {
+            if !unique.contains(&denom) {
+                unique.push(denom);
+            }
+        }
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .percent_labels = unique;
+        self
+    }
+
+    /// Return the configured per-series percentage denominators for stage labels.
+    #[must_use]
+    pub fn get_percent_labels(&self) -> &[crate::plots::StageFunnelDenominator] {
+        self.description.stage_funnel_percent_labels()
+    }
+
+    /// Replace numeric presentation for stage funnel quantity labels.
+    #[must_use]
+    pub fn value_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::STAGE_VALUE, format.into())
+    }
+
+    /// Replace numeric presentation for stage funnel percentage labels.
+    #[must_use]
+    pub fn percent_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::STAGE_PERCENT, format.into())
+    }
+}
+
 fn set_axis_limits(
     axis: &mut crate::layout::AuthoredAxisSpec,
     min: crate::coordinates::AxisBound,
@@ -5269,6 +6268,26 @@ fn set_axis_generation(axis: &mut crate::layout::AuthoredAxisSpec, policy: AxisT
     }
 }
 
+macro_rules! stack_normalization {
+    ($kind:ident) => {
+        impl Plot<crate::kind::$kind> {
+            /// Set the stack normalization.
+            #[must_use]
+            pub fn normalization(mut self, value: crate::plots::StackNorm) -> Self {
+                self.description.stack.normalization = value;
+                self
+            }
+            /// Declared stack normalization.
+            pub fn get_normalization(&self) -> crate::plots::StackNorm {
+                self.description.stack.normalization
+            }
+        }
+    };
+}
+stack_normalization!(Stackplot);
+stack_normalization!(StackedBar);
+stack_normalization!(StackedHorizontalBar);
+
 impl Plot<crate::kind::Stackplot> {
     /// Set the stack alignment.
     #[must_use]
@@ -5279,16 +6298,6 @@ impl Plot<crate::kind::Stackplot> {
     /// Declared stack alignment.
     pub fn get_alignment(&self) -> crate::plots::StackAlignment {
         self.description.stack.alignment
-    }
-    /// Set the stack normalization.
-    #[must_use]
-    pub fn normalization(mut self, value: crate::plots::StackNorm) -> Self {
-        self.description.stack.normalization = value;
-        self
-    }
-    /// Declared stack normalization.
-    pub fn get_normalization(&self) -> crate::plots::StackNorm {
-        self.description.stack.normalization
     }
     /// Set the stack baseline.
     #[must_use]
@@ -5302,6 +6311,108 @@ impl Plot<crate::kind::Stackplot> {
     }
 }
 
+impl Plot<crate::kind::Horizon> {
+    /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self.description.capture_area_baseline_pending();
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Number of equal layers per sign.
+    pub fn bands(mut self, count: usize) -> crate::Result<Self> {
+        self.description.payload_mut().horizon.bands = count;
+        self.description.payload.horizon.validate()?;
+        self.description.prune_horizon_levels(false);
+        Ok(self)
+    }
+    /// Read the requested number of layers per sign.
+    #[must_use]
+    pub fn get_bands(&self) -> usize {
+        self.description.payload.horizon.bands
+    }
+    /// Fix the width in differences of the current value unit.
+    pub fn band_width(mut self, width: f64) -> crate::Result<Self> {
+        let unit = self.description.area_configuration_unit().cloned();
+        let spec = &mut self.description.payload_mut().horizon;
+        let reset = spec
+            .unit
+            .as_ref()
+            .zip(unit.as_ref())
+            .is_some_and(|(a, b)| !a.same_representation(b))
+            || spec.unit.is_some() != unit.is_some();
+        spec.width = Some(width);
+        spec.unit = unit;
+        spec.validate()?;
+        self.description.prune_horizon_levels(reset);
+        Ok(self)
+    }
+    /// Restore common automatic training over all observations.
+    #[must_use]
+    pub fn clear_band_width(mut self) -> Self {
+        let spec = &mut self.description.payload_mut().horizon;
+        spec.width = None;
+        spec.unit = None;
+        self.description.prune_horizon_levels(true);
+        self
+    }
+    /// Authored width, absent for automatic training.
+    #[must_use]
+    pub fn get_band_width(&self) -> Option<f64> {
+        self.description.payload.horizon.width
+    }
+    /// Choose the displayed side for negative deviations.
+    #[must_use]
+    pub fn negative(mut self, mode: crate::plots::HorizonNegative) -> Self {
+        self.description.payload_mut().horizon.negative = mode;
+        self
+    }
+    /// Negative side policy.
+    #[must_use]
+    pub fn get_negative(&self) -> crate::plots::HorizonNegative {
+        self.description.payload.horizon.negative
+    }
+    /// Allow and indicate deviations beyond the supplied coverage.
+    #[must_use]
+    pub fn saturate(mut self, allow: bool) -> Self {
+        self.description.payload_mut().horizon.saturate = allow;
+        self
+    }
+    /// Whether saturation is permitted.
+    #[must_use]
+    pub fn get_saturate(&self) -> bool {
+        self.description.payload.horizon.saturate
+    }
+}
 impl Plot<crate::kind::Area> {
     /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
     #[must_use]
@@ -6012,5 +7123,194 @@ impl Plot<crate::kind::Boxenplot> {
         self.description
             .renew_domain(crate::data::DomainSlot::LetterValueOutliers);
         Ok(self)
+    }
+}
+
+impl Plot<crate::kind::Euler> {
+    /// Attach nonnegative observation weights to an indicator-mode Euler plot.
+    ///
+    /// Preserves the weights' physical unit and switches the plot into mass mode
+    /// (`intersection_mass`/`set_mass`/`population_mass`/`union_mass`). Rejected
+    /// for supplied counts or supplied mass.
+    pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
+        {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let PlotInput::Euler {
+                membership,
+                weights: slot,
+                ..
+            } = input
+            {
+                if membership.kind() != crate::data::SetMembershipKind::Indicators {
+                    return Err(crate::Error::Data(
+                        "euler.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
+                    ));
+                }
+                let expected = membership.observation_count().unwrap_or(0);
+                if weights.len() != expected {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "euler.weights() length {} does not match {expected} indicator observations",
+                            weights.len()
+                        )
+                        .into(),
+                    ));
+                }
+                *slot = Some(weights);
+            }
+        }
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Borrow the authored indicator weights, when present.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&NumericValues> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { weights, .. } => weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the authored [`crate::data::SetMembership`] declaration.
+    #[must_use]
+    pub fn get_set_membership(&self) -> Option<&crate::data::SetMembership> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { membership, .. } => Some(membership),
+            _ => None,
+        }
+    }
+
+    /// Configure how null boolean indicators (and null weights) are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> crate::Result<Self> {
+        if let PlotInput::Euler { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.missing = policy;
+        }
+        Ok(self)
+    }
+
+    /// Read the authored null-handling policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Euler { spec, .. } => spec.missing,
+            _ => crate::plots::SetMissingPolicy::Reject,
+        }
+    }
+
+    fn euler_spec(&self) -> &crate::plots::euler::EulerSpec {
+        let PlotInput::Euler { spec, .. } = self.description.payload.input.as_ref() else {
+            unreachable!()
+        };
+        spec
+    }
+    fn euler_spec_mut(&mut self) -> &mut crate::plots::euler::EulerSpec {
+        let PlotInput::Euler { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!()
+        };
+        spec
+    }
+    /// Use supplied keyed polygon or analytic boundaries without fitting.
+    pub fn boundaries(mut self, geometry: crate::elements::Geometry2D) -> crate::Result<Self> {
+        crate::plots::euler::validate_keys(self.get_set_membership().expect("Euler"), &geometry)?;
+        self.euler_spec_mut().boundaries = Some(geometry);
+        self.description.renew_role(DataRole::Geometry);
+        self.description
+            .renew_domain(crate::data::DomainSlot::BoundaryKeys);
+        Ok(self)
+    }
+    /// Original supplied boundaries. Fitted shapes are in the result.
+    #[must_use]
+    pub fn get_boundaries(&self) -> Option<&crate::elements::Geometry2D> {
+        self.euler_spec().boundaries.as_ref()
+    }
+    /// Set the family of generated boundaries.
+    #[must_use]
+    pub fn shape(mut self, value: crate::plots::EulerShape) -> Self {
+        self.euler_spec_mut().shape = value;
+        self
+    }
+    /// Read the family of generated boundaries.
+    #[must_use]
+    pub fn get_shape(&self) -> crate::plots::EulerShape {
+        self.euler_spec().shape
+    }
+    /// Set the area-fitting or schematic interpretation.
+    #[must_use]
+    pub fn mode(mut self, value: crate::plots::EulerMode) -> Self {
+        self.euler_spec_mut().mode = value;
+        self
+    }
+    /// Read the area-fitting or schematic interpretation.
+    #[must_use]
+    pub fn get_mode(&self) -> crate::plots::EulerMode {
+        self.euler_spec().mode
+    }
+    /// Set the deterministic solver seed.
+    #[must_use]
+    pub fn seed(mut self, value: u64) -> Self {
+        self.euler_spec_mut().seed = value;
+        self
+    }
+    /// Read the deterministic solver seed.
+    #[must_use]
+    pub fn get_seed(&self) -> u64 {
+        self.euler_spec().seed
+    }
+    /// Set the region quantity label visibility.
+    #[must_use]
+    pub fn region_labels(mut self, value: bool) -> Self {
+        self.euler_spec_mut().region_labels = value;
+        self
+    }
+    /// Read the region quantity label visibility.
+    #[must_use]
+    pub fn get_region_labels(&self) -> bool {
+        self.euler_spec().region_labels
+    }
+    /// Set the permission to display a solution outside tolerance.
+    #[must_use]
+    pub fn allow_approximate(mut self, value: bool) -> Self {
+        self.euler_spec_mut().allow_approximate = value;
+        self
+    }
+    /// Read the permission to display a solution outside tolerance.
+    #[must_use]
+    pub fn get_allow_approximate(&self) -> bool {
+        self.euler_spec().allow_approximate
+    }
+    /// Set the positive iteration budget.
+    pub fn max_iterations(mut self, value: usize) -> crate::Result<Self> {
+        if value == 0 {
+            return Err(crate::Error::Data(
+                "euler requires a positive iteration budget".into(),
+            ));
+        }
+        self.euler_spec_mut().max_iterations = value;
+        Ok(self)
+    }
+    /// Read the positive iteration budget.
+    #[must_use]
+    pub fn get_max_iterations(&self) -> usize {
+        self.euler_spec().max_iterations
+    }
+    /// Set the positive finite tolerance on region share differences.
+    pub fn area_tolerance(mut self, value: f64) -> crate::Result<Self> {
+        if !value.is_finite() || value <= 0. {
+            return Err(crate::Error::Data(
+                "euler requires a positive finite tolerance on region share differences".into(),
+            ));
+        }
+        self.euler_spec_mut().area_tolerance = value;
+        Ok(self)
+    }
+    /// Read the positive finite tolerance on region share differences.
+    #[must_use]
+    pub fn get_area_tolerance(&self) -> f64 {
+        self.euler_spec().area_tolerance
     }
 }

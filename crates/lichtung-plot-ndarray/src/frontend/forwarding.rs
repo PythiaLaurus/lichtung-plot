@@ -185,8 +185,8 @@ forward!(x_category_labels(selection:CategoryLabelSelection)=>CategoricalX);
 forward!(y_category_labels(selection:CategoryLabelSelection)=>CategoricalY);
 forward!(native_scale(enabled:bool)=>NativeScale);
 forward!(category_order(order:impl Into<CategoryOrder>)=>CategoryOrder);
-forward!(x_category_order(order:impl Into<CategoryOrder>)=>HeatmapOptions);
-forward!(y_category_order(order:impl Into<CategoryOrder>)=>HeatmapOptions);
+forward!(x_category_order(order:impl Into<CategoryOrder>)=>CellOptions);
+forward!(y_category_order(order:impl Into<CategoryOrder>)=>CellOptions);
 forward!(x_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericX);
 forward!(y_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericX);
@@ -758,6 +758,62 @@ impl<K: kind::Positioned> PlotAdapter<'_, K> {
     }
 }
 
+forward!(line_color(channel:lichtung_plot::scales::PathColor)=>PathStroke);
+forward!(clear_line_color()=>PathStroke);
+impl<K: kind::PathStroke> PlotAdapter<'_, K> {
+    /// Bind numeric colors from a column or direct values; `segments=false` selects vertices.
+    pub fn line_color_numeric(
+        mut self,
+        segments: bool,
+        values: impl crate::binding::NumericInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let copies = if segments {
+            1
+        } else {
+            self.bindings.row_copies()
+        };
+        let rows = !segments && self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_numeric_repeated(source, "line color", copies)
+        })?;
+
+        self.bindings.source_ref = capture.reference();
+        let channel = lichtung_plot::scales::ColorChannel::numeric(bound);
+        self.plot = self.plot.line_color(if segments {
+            lichtung_plot::scales::ColorChannel::segments(channel)
+        } else {
+            lichtung_plot::scales::ColorChannel::vertices(channel)
+        });
+        Ok(self)
+    }
+    /// Bind categorical colors from a column or direct values; `segments=false` selects vertices.
+    pub fn line_color_categorical(
+        mut self,
+        segments: bool,
+        values: impl crate::binding::CategoryInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let copies = if segments {
+            1
+        } else {
+            self.bindings.row_copies()
+        };
+        let rows = !segments && self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_category_repeated(source, "line color", copies)
+        })?;
+
+        self.bindings.source_ref = capture.reference();
+        let channel = lichtung_plot::scales::ColorChannel::categorical(bound);
+        self.plot = self.plot.line_color(if segments {
+            lichtung_plot::scales::ColorChannel::segments(channel)
+        } else {
+            lichtung_plot::scales::ColorChannel::vertices(channel)
+        });
+        Ok(self)
+    }
+}
 impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
@@ -1036,6 +1092,9 @@ impl<K: kind::Gaps> PlotAdapter<'_, K> {
     }
 }
 forward!(show_markers(visible:bool)=>Markers);
+forward!(markers_at(selection: impl Into<lichtung_plot::elements::MarkerSelection>)=>Markers);
+forward!(clear_markers_at()=>Markers);
+
 forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 
 impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
@@ -1161,6 +1220,43 @@ macro_rules! bar_extent_forwarding {
             #[must_use]
             pub fn get_spacing(&self) -> &BarSpacing {
                 self.plot.get_spacing()
+            }
+
+            /// Attach value or authored text labels to prepared bar entities.
+            pub fn bar_labels(
+                mut self,
+                labels: impl crate::binding::BarLabelsInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let labels = crate::binding::BarLabelsInput::bind_bar_labels(
+                    labels,
+                    self.source.as_deref(),
+                    self.bindings.source_ref.as_ref(),
+                )?;
+                self.plot = self.plot.bar_labels(labels);
+                Ok(self)
+            }
+
+            /// Read the authored bar-label configuration.
+            #[must_use]
+            pub fn get_bar_labels(&self) -> Option<&crate::plots::BarLabels> {
+                self.plot.get_bar_labels()
+            }
+
+            /// Remove attached bar labels.
+            #[must_use]
+            pub fn clear_bar_labels(mut self) -> Self {
+                self.plot = self.plot.clear_bar_labels();
+                self
+            }
+
+            /// Set or clear the numeric format applied to numeric bar labels.
+            #[must_use]
+            pub fn bar_label_format(
+                mut self,
+                format: impl Into<Option<NumericFormat>>,
+            ) -> Self {
+                self.plot = self.plot.bar_label_format(format);
+                self
             }
         }
     )+};
@@ -1426,6 +1522,68 @@ impl PlotAdapter<'_, kind::LinePath> {
     pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
         self.plot.get_connection()
     }
+
+    /// Attach a normal-direction error band evaluated along the source-order path
+    /// in the declared metric.
+    pub fn normal_band(
+        mut self,
+        error: impl crate::binding::NumericInput,
+        metric: impl Into<Option<lichtung_plot::plots::NormalMetric>>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let error = capture.bind(error, 1, |input, src| {
+            input.bind_numeric(src, "normal_error")
+        })?;
+        self.aligned("normal_error", error.name(), error.len())?;
+        self.plot = self.plot.normal_band(error, metric);
+        Ok(self)
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) from an `ndarray::ArrayView2`
+    /// for an existing [`Self::normal_band`].
+    pub fn normals(
+        mut self,
+        normals: ndarray::ArrayView2<'_, f64>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let (rows, cols) = normals.dim();
+        let mut flat = Vec::with_capacity(rows.saturating_mul(cols));
+        for row in normals.rows() {
+            flat.extend(row.iter().copied());
+        }
+        let array = lichtung_plot::data::NdArray::new([rows, cols], flat)?;
+        self.plot = self.plot.normals(array)?;
+        Ok(self)
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) from a native [`lichtung_plot::data::NdArray`]
+    /// for an existing [`Self::normal_band`].
+    pub fn normals_array(
+        mut self,
+        normals: lichtung_plot::data::NdArray<f64, 2>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.normals(normals)?;
+        Ok(self)
+    }
+
+    /// Clear any declared normal-direction error band and supplied normals.
+    #[must_use]
+    pub fn clear_normal_band(mut self) -> Self {
+        self.plot = self.plot.clear_normal_band();
+        self
+    }
+
+    /// Clear supplied explicit normals while retaining the normal-band error and metric.
+    #[must_use]
+    pub fn clear_normals(mut self) -> Self {
+        self.plot = self.plot.clear_normals();
+        self
+    }
+
+    /// Read the declared normal-band metric, or `None` when no normal band is configured.
+    #[must_use]
+    pub fn get_normal_metric(&self) -> Option<lichtung_plot::plots::NormalMetric> {
+        self.plot.get_normal_metric()
+    }
 }
 family_forward!(LinePath,style(style:LinePathStyle));
 family_forward!(Step, step_where(where_: lichtung_plot::plots::StepWhere));
@@ -1442,6 +1600,36 @@ family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient,reference_line(value:f64));
 family_forward!(Interaction,connectors(visible:bool));
 family_forward!(Interaction,styles(styles:impl IntoIterator<Item=InteractionStyle>));
+family_forward!(Waffle,rounding(rule:crate::plots::WaffleRounding));
+family_forward!(Waffle,order(order:crate::plots::WaffleOrder));
+family_forward!(Waffle,start(start:crate::plots::WaffleStart));
+impl PlotAdapter<'_, kind::Waffle> {
+    /// Fix grid dimensions.
+    pub fn grid(mut self, rows: usize, columns: usize) -> crate::Result<Self> {
+        self.plot = self.plot.grid(rows, columns)?;
+        Ok(self)
+    }
+    /// Set the grid rows.
+    pub fn rows(mut self, value: usize) -> crate::Result<Self> {
+        self.plot = self.plot.rows(value)?;
+        Ok(self)
+    }
+    /// Set the grid columns.
+    pub fn columns(mut self, value: usize) -> crate::Result<Self> {
+        self.plot = self.plot.columns(value)?;
+        Ok(self)
+    }
+    /// Set the grid unit value.
+    pub fn unit_value(mut self, value: f64) -> crate::Result<Self> {
+        self.plot = self.plot.unit_value(value)?;
+        Ok(self)
+    }
+    /// Set the grid gap.
+    pub fn gap(mut self, value: f64) -> crate::Result<Self> {
+        self.plot = self.plot.gap(value)?;
+        Ok(self)
+    }
+}
 family_forward!(Waterfall,base(value:f64));
 family_forward!(Waterfall,connectors(visible:bool));
 family_forward!(Waterfall,terminal_total(visible:bool));
@@ -1582,6 +1770,98 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Horizon> {
+    /// Bind or declare the signed value-axis baseline (default constant `0.0`).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Choose the layer count per sign.
+    pub fn bands(mut self, n: usize) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.bands(n)?;
+        Ok(self)
+    }
+    /// Set the common difference width.
+    pub fn band_width(mut self, w: f64) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.band_width(w)?;
+        Ok(self)
+    }
+    /// Restore automatic training.
+    #[must_use]
+    pub fn clear_band_width(mut self) -> Self {
+        self.plot = self.plot.clear_band_width();
+        self
+    }
+    /// Set negative side policy.
+    #[must_use]
+    pub fn negative(mut self, mode: lichtung_plot::plots::HorizonNegative) -> Self {
+        self.plot = self.plot.negative(mode);
+        self
+    }
+    /// Permit explicit saturation.
+    #[must_use]
+    pub fn saturate(mut self, allow: bool) -> Self {
+        self.plot = self.plot.saturate(allow);
+        self
+    }
+    /// Read the band count.
+    #[must_use]
+    pub fn get_bands(&self) -> usize {
+        self.plot.get_bands()
+    }
+    /// Read the authored width.
+    #[must_use]
+    pub fn get_band_width(&self) -> Option<f64> {
+        self.plot.get_band_width()
+    }
+    /// Read negative policy.
+    #[must_use]
+    pub fn get_negative(&self) -> lichtung_plot::plots::HorizonNegative {
+        self.plot.get_negative()
+    }
+    /// Read saturation policy.
+    #[must_use]
+    pub fn get_saturate(&self) -> bool {
+        self.plot.get_saturate()
+    }
+}
 impl PlotAdapter<'_, kind::Area> {
     /// Bind or declare the signed value-axis baseline (default constant `0.0`).
     pub fn baseline(
@@ -2254,6 +2534,183 @@ impl PlotAdapter<'_, kind::Ohlc> {
     #[must_use]
     pub fn get_bar_width(&self) -> Option<&MarkWidth> {
         self.plot.get_bar_width()
+    }
+}
+
+impl PlotAdapter<'_, kind::Indicator> {
+    /// Attach an explicit scalar reference and delta calculation mode (`Absolute` or `Relative`).
+    #[must_use]
+    pub fn delta(
+        mut self,
+        reference: impl Into<lichtung_plot::plots::IndicatorScalar>,
+        kind: lichtung_plot::plots::Delta,
+    ) -> Self {
+        self.plot = self.plot.delta(reference, kind);
+        self
+    }
+
+    /// Select a delta calculation mode without supplying a separate reference.
+    #[must_use]
+    pub fn delta_kind(mut self, kind: lichtung_plot::plots::Delta) -> Self {
+        self.plot = self.plot.delta_kind(kind);
+        self
+    }
+
+    /// Bind a numeric reference column with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`] and delta calculation mode.
+    pub fn delta_values(
+        mut self,
+        reference: impl crate::binding::NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let values = self.capture().bind(reference, 1, |input, src| {
+            input.bind_numeric(src, "reference")
+        })?;
+        self.plot = self.plot.delta_values(values, reduction, kind);
+        Ok(self)
+    }
+
+    /// Bind an exact integer reference column with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`] and delta calculation mode.
+    pub fn delta_integers(
+        mut self,
+        reference: impl crate::binding::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let values = self.capture().bind(reference, 1, |input, source| {
+            input.bind_integer(source, "reference")
+        })?;
+        self.plot = self.plot.delta_integers(values, reduction, kind);
+        Ok(self)
+    }
+
+    /// Remove any explicit reference while retaining the selected delta mode.
+    #[must_use]
+    pub fn clear_reference(mut self) -> Self {
+        self.plot = self.plot.clear_reference();
+        self
+    }
+
+    /// Remove the delta mode and any explicit reference from a primary-value indicator.
+    #[must_use]
+    pub fn clear_delta(mut self) -> Self {
+        self.plot = self.plot.clear_delta();
+        self
+    }
+
+    /// Declare or verify the physical unit of the indicator value (or supplied delta).
+    pub fn unit(
+        mut self,
+        unit: impl lichtung_plot::units::IntoUnit,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear the plot-level source unit declaration.
+    #[must_use]
+    pub fn clear_unit(mut self) -> Self {
+        self.plot = self.plot.clear_unit();
+        self
+    }
+
+    /// Declare or verify the physical unit of an explicit reference.
+    pub fn reference_unit(
+        mut self,
+        unit: impl lichtung_plot::units::IntoUnit,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.reference_unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear the plot-level reference unit declaration.
+    #[must_use]
+    pub fn clear_reference_unit(mut self) -> Self {
+        self.plot = self.plot.clear_reference_unit();
+        self
+    }
+
+    /// Select a fixed or automatic display target unit for this indicator.
+    pub fn target_unit(
+        mut self,
+        target: impl lichtung_plot::units::IntoUnitTarget,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.target_unit(target)?;
+        Ok(self)
+    }
+
+    /// Clear any display target unit, keeping the source unit.
+    #[must_use]
+    pub fn clear_target_unit(mut self) -> Self {
+        self.plot = self.plot.clear_target_unit();
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorNumber`.
+    #[must_use]
+    pub fn number_format(
+        mut self,
+        format: impl Into<Option<lichtung_plot::NumericFormat>>,
+    ) -> Self {
+        self.plot = self.plot.number_format(format);
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorDelta`.
+    #[must_use]
+    pub fn delta_format(mut self, format: impl Into<Option<lichtung_plot::NumericFormat>>) -> Self {
+        self.plot = self.plot.delta_format(format);
+        self
+    }
+
+    /// Inspect the active delta calculation mode, if any.
+    #[must_use]
+    pub fn get_delta_kind(&self) -> Option<lichtung_plot::plots::Delta> {
+        self.plot.get_delta_kind()
+    }
+
+    /// Inspect the plot-level source unit declaration, if set.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_unit()
+    }
+
+    /// Inspect the plot-level reference unit declaration, if set.
+    #[must_use]
+    pub fn get_reference_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_reference_unit()
+    }
+
+    /// Inspect the configured display target unit, if set.
+    #[must_use]
+    pub fn get_target_unit(&self) -> Option<&lichtung_plot::units::UnitTarget> {
+        self.plot.get_target_unit()
+    }
+
+    /// Inspect the explicit primary-value numeric formatter, if set.
+    #[must_use]
+    pub fn get_number_format(&self) -> Option<&lichtung_plot::NumericFormat> {
+        self.plot.get_number_format()
+    }
+
+    /// Inspect the explicit delta numeric formatter, if set.
+    #[must_use]
+    pub fn get_delta_format(&self) -> Option<&lichtung_plot::NumericFormat> {
+        self.plot.get_delta_format()
+    }
+
+    /// Inspect the explicit column reduction on the primary value, if sourced from a column.
+    #[must_use]
+    pub fn get_value_reduction(&self) -> Option<&lichtung_plot::plots::IndicatorReduction> {
+        self.plot.get_value_reduction()
+    }
+
+    /// Inspect the explicit column reduction on the reference, if sourced from a column.
+    #[must_use]
+    pub fn get_reference_reduction(&self) -> Option<&lichtung_plot::plots::IndicatorReduction> {
+        self.plot.get_reference_reduction()
     }
 }
 
@@ -3070,6 +3527,7 @@ stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
 stat_result!(Ecdf, crate::plots::EcdfResult);
+stat_result!(PartialDependence, crate::plots::DependenceResult);
 stat_result!(SummaryLine, lichtung_plot::stats::StatResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);
@@ -3078,7 +3536,81 @@ stat_result!(HorizontalBar, crate::stats::StatResult);
 stat_result!(StackedBar, crate::stats::StatResult);
 stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
+stat_result!(Waffle, crate::plots::WaffleResult);
 stat_result!(Waterfall, crate::stats::StatResult);
+stat_result!(StageFunnel, crate::plots::StageFunnelResult);
+
+impl PlotAdapter<'_, kind::StageFunnel> {
+    /// Select the geometric stage encoding (`Width` by default, or `Area`).
+    #[must_use]
+    pub fn encoding(mut self, encoding: lichtung_plot::plots::StageFunnelEncoding) -> Self {
+        self.plot = self.plot.encoding(encoding);
+        self
+    }
+
+    /// Return the configured geometric stage encoding.
+    #[must_use]
+    pub fn get_encoding(&self) -> lichtung_plot::plots::StageFunnelEncoding {
+        self.plot.get_encoding()
+    }
+
+    /// Show or hide connector bridges between adjacent stages of each series.
+    #[must_use]
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.plot = self.plot.connectors(visible);
+        self
+    }
+
+    /// Whether connector bridges between adjacent stages are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.plot.get_connectors()
+    }
+
+    /// Show or hide stage quantity labels.
+    #[must_use]
+    pub fn show_values(mut self, visible: bool) -> Self {
+        self.plot = self.plot.show_values(visible);
+        self
+    }
+
+    /// Whether stage quantity labels are shown.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.plot.get_show_values()
+    }
+
+    /// Select per-series percentage denominators to display on stage labels.
+    #[must_use]
+    pub fn percent_labels(
+        mut self,
+        denominators: impl IntoIterator<Item = lichtung_plot::plots::StageFunnelDenominator>,
+    ) -> Self {
+        self.plot = self.plot.percent_labels(denominators);
+        self
+    }
+
+    /// Return the configured per-series percentage denominators for stage labels.
+    #[must_use]
+    pub fn get_percent_labels(&self) -> &[lichtung_plot::plots::StageFunnelDenominator] {
+        self.plot.get_percent_labels()
+    }
+
+    /// Replace numeric presentation for stage funnel quantity labels.
+    #[must_use]
+    pub fn value_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.value_format(format);
+        self
+    }
+
+    /// Replace numeric presentation for stage funnel percentage labels.
+    #[must_use]
+    pub fn percent_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.percent_format(format);
+        self
+    }
+}
+stat_result!(Indicator, crate::plots::IndicatorResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Boxenplot, crate::plots::LetterValues);
 stat_result!(Violin, crate::plots::DensityProfiles);
@@ -4150,6 +4682,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 
+stat_result!(Horizon, crate::plots::HorizonResult);
 stat_result!(Stackplot, crate::plots::StackplotResult);
 family_forward!(Stackplot,alignment(mode:crate::plots::StackAlignment));
 impl PlotAdapter<'_, kind::Stackplot> {
@@ -4158,13 +4691,20 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_alignment()
     }
 }
-family_forward!(Stackplot,normalization(mode:crate::plots::StackNorm));
-impl PlotAdapter<'_, kind::Stackplot> {
+macro_rules! stack_normalization {
+    ($kind:ident) => {
+family_forward!($kind,normalization(mode:crate::plots::StackNorm));
+impl PlotAdapter<'_, kind::$kind> {
     /// Read the declared stack normalization.
     pub fn get_normalization(&self) -> crate::plots::StackNorm {
         self.plot.get_normalization()
     }
 }
+    };
+}
+stack_normalization!(Stackplot);
+stack_normalization!(StackedBar);
+stack_normalization!(StackedHorizontalBar);
 family_forward!(Stackplot,baseline(mode:crate::plots::StackBaseline));
 impl PlotAdapter<'_, kind::Stackplot> {
     /// Read the declared stack baseline.
@@ -4172,3 +4712,284 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_baseline()
     }
 }
+
+stat_result!(Upset, crate::plots::UpsetResult);
+impl PlotAdapter<'_, kind::Upset> {
+    /// Select exclusive or inclusive intersection display semantics.
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.intersection_mode(mode)?;
+        Ok(self)
+    }
+
+    /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> BindingResult<Self> {
+        self.plot = self.plot.sort_by(sort)?;
+        Ok(self)
+    }
+
+    /// Show or hide the empty/outside (`()`) combination.
+    pub fn include_outside(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_outside(include)?;
+        Ok(self)
+    }
+
+    /// Show or hide zero-valued non-empty set combinations.
+    pub fn include_empty_subsets(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_empty_subsets(include)?;
+        Ok(self)
+    }
+
+    /// Configure how null boolean indicators and weights are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> BindingResult<Self> {
+        self.plot = self.plot.missing(policy)?;
+        Ok(self)
+    }
+
+    /// Attach nonnegative observation weights from the bound source or a direct array/vector.
+    pub fn weights(mut self, values: impl crate::binding::NumericInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let weights = capture.bind(values, 1, |input, s| input.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights)?;
+        Ok(self)
+    }
+
+    /// Filter displayed intersections to those with count/mass at least `threshold`.
+    pub fn min_intersection(
+        mut self,
+        threshold: impl Into<crate::plots::SetThreshold>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.min_intersection(threshold)?;
+        Ok(self)
+    }
+
+    /// Clear any `min_intersection` display filter.
+    pub fn clear_min_intersection(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.clear_min_intersection()?;
+        Ok(self)
+    }
+
+    /// Limit the number of displayed intersections (positive or `None`).
+    pub fn max_intersections(mut self, limit: Option<usize>) -> BindingResult<Self> {
+        self.plot = self.plot.max_intersections(limit)?;
+        Ok(self)
+    }
+
+    /// Mount an attribute sub-panel, resolving adapter fields against this plot's source.
+    pub fn attribute_panel(mut self, draw: impl Into<super::PanelDraw>) -> BindingResult<Self> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.plot = self.plot.attribute_panel(draw)?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection display mode.
+    #[must_use]
+    pub fn get_intersection_mode(&self) -> crate::plots::IntersectionMode {
+        self.plot.get_intersection_mode()
+    }
+
+    /// Read the authored intersection sort rule.
+    #[must_use]
+    pub fn get_sort_by(&self) -> crate::plots::IntersectionSort {
+        self.plot.get_sort_by()
+    }
+
+    /// Read the authored `min_intersection` display filter.
+    #[must_use]
+    pub fn get_min_intersection(&self) -> Option<&crate::plots::SetThreshold> {
+        self.plot.get_min_intersection()
+    }
+
+    /// Read the authored `max_intersections` display cap.
+    #[must_use]
+    pub fn get_max_intersections(&self) -> Option<usize> {
+        self.plot.get_max_intersections()
+    }
+
+    /// Read whether the outside (`()`) combination is included.
+    #[must_use]
+    pub fn get_include_outside(&self) -> bool {
+        self.plot.get_include_outside()
+    }
+
+    /// Read whether zero-valued non-empty subsets are included.
+    #[must_use]
+    pub fn get_include_empty_subsets(&self) -> bool {
+        self.plot.get_include_empty_subsets()
+    }
+
+    /// Read the authored missing-indicator policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        self.plot.get_missing()
+    }
+}
+
+stat_result!(Euler, crate::plots::EulerResult);
+impl PlotAdapter<'_, kind::Euler> {
+    /// Configure how null boolean indicators and weights are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> BindingResult<Self> {
+        self.plot = self.plot.missing(policy)?;
+        Ok(self)
+    }
+
+    /// Attach nonnegative observation weights from the bound source or a direct array/vector.
+    pub fn weights(mut self, values: impl crate::binding::NumericInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let weights = capture.bind(values, 1, |input, s| input.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights)?;
+        Ok(self)
+    }
+
+    /// Read the authored missing-indicator policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        self.plot.get_missing()
+    }
+    /// Configure `mode` on the native diagram.
+    #[must_use]
+    pub fn mode(mut self, value: crate::plots::EulerMode) -> Self {
+        self.plot = self.plot.mode(value);
+        self
+    }
+    /// Original `mode` setting.
+    #[must_use]
+    pub fn get_mode(&self) -> crate::plots::EulerMode {
+        self.plot.get_mode()
+    }
+    /// Configure `shape` on the native diagram.
+    #[must_use]
+    pub fn shape(mut self, value: crate::plots::EulerShape) -> Self {
+        self.plot = self.plot.shape(value);
+        self
+    }
+    /// Original `shape` setting.
+    #[must_use]
+    pub fn get_shape(&self) -> crate::plots::EulerShape {
+        self.plot.get_shape()
+    }
+    /// Configure `seed` on the native diagram.
+    #[must_use]
+    pub fn seed(mut self, value: u64) -> Self {
+        self.plot = self.plot.seed(value);
+        self
+    }
+    /// Original `seed` setting.
+    #[must_use]
+    pub fn get_seed(&self) -> u64 {
+        self.plot.get_seed()
+    }
+    /// Configure `region_labels` on the native diagram.
+    #[must_use]
+    pub fn region_labels(mut self, value: bool) -> Self {
+        self.plot = self.plot.region_labels(value);
+        self
+    }
+    /// Original `region_labels` setting.
+    #[must_use]
+    pub fn get_region_labels(&self) -> bool {
+        self.plot.get_region_labels()
+    }
+    /// Configure `allow_approximate` on the native diagram.
+    #[must_use]
+    pub fn allow_approximate(mut self, value: bool) -> Self {
+        self.plot = self.plot.allow_approximate(value);
+        self
+    }
+    /// Original `allow_approximate` setting.
+    #[must_use]
+    pub fn get_allow_approximate(&self) -> bool {
+        self.plot.get_allow_approximate()
+    }
+    /// Configure `area_tolerance` on the native diagram.
+    pub fn area_tolerance(mut self, value: f64) -> BindingResult<Self> {
+        self.plot = self.plot.area_tolerance(value)?;
+        Ok(self)
+    }
+    /// Original `area_tolerance` setting.
+    #[must_use]
+    pub fn get_area_tolerance(&self) -> f64 {
+        self.plot.get_area_tolerance()
+    }
+    /// Configure `max_iterations` on the native diagram.
+    pub fn max_iterations(mut self, value: usize) -> BindingResult<Self> {
+        self.plot = self.plot.max_iterations(value)?;
+        Ok(self)
+    }
+    /// Original `max_iterations` setting.
+    #[must_use]
+    pub fn get_max_iterations(&self) -> usize {
+        self.plot.get_max_iterations()
+    }
+    /// Configure `boundaries` on the native diagram.
+    pub fn boundaries(mut self, value: lichtung_plot::elements::Geometry2D) -> BindingResult<Self> {
+        self.plot = self.plot.boundaries(value)?;
+        Ok(self)
+    }
+    /// Original `boundaries` setting.
+    #[must_use]
+    pub fn get_boundaries(&self) -> Option<&lichtung_plot::elements::Geometry2D> {
+        self.plot.get_boundaries()
+    }
+}
+stat_result!(CalendarHeatmap, crate::plots::CalendarResult);
+family_forward!(CalendarHeatmap, week_start(week_start: crate::plots::WeekStart));
+family_forward!(CalendarHeatmap, clear_week_start());
+family_forward!(CalendarHeatmap, month_borders(enabled: bool));
+family_forward!(CalendarHeatmap, clear_month_borders());
+family_forward!(CalendarHeatmap, aggregate(aggregate: crate::plots::CalendarAggregate));
+family_forward!(CalendarHeatmap, clear_aggregate());
+family_forward!(CalendarHeatmap, timezone(timezone: crate::data::TimeZone));
+family_forward!(CalendarHeatmap, clear_timezone());
+family_forward!(CalendarHeatmap, clear_locale());
+family_forward!(CalendarHeatmap, show_values(enabled: bool));
+family_forward!(CalendarHeatmap, clear_show_values());
+impl PlotAdapter<'_, kind::CalendarHeatmap> {
+    /// Read the configured starting weekday.
+    #[must_use]
+    pub fn get_week_start(&self) -> crate::plots::WeekStart {
+        self.plot.get_week_start()
+    }
+
+    /// Read whether stepped month borders are enabled.
+    #[must_use]
+    pub fn get_month_borders(&self) -> bool {
+        self.plot.get_month_borders()
+    }
+
+    /// Read the configured daily aggregation rule.
+    #[must_use]
+    pub fn get_aggregate(&self) -> Option<crate::plots::CalendarAggregate> {
+        self.plot.get_aggregate()
+    }
+
+    /// Read the configured timezone override.
+    #[must_use]
+    pub fn get_timezone(&self) -> Option<&crate::data::TimeZone> {
+        self.plot.get_timezone()
+    }
+
+    /// Set the BCP-47 locale used to format localized Gregorian month and weekday labels.
+    pub fn locale(mut self, locale: impl Into<String>) -> crate::Result<Self> {
+        self.plot = self.plot.locale(locale)?;
+        Ok(self)
+    }
+
+    /// Read the configured BCP-47 locale tag, if any.
+    #[must_use]
+    pub fn get_locale(&self) -> Option<&str> {
+        self.plot.get_locale()
+    }
+
+    /// Read whether per-cell numeric value labels are enabled.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.plot.get_show_values()
+    }
+}
+family_forward!(ConfusionMatrix, cell_value_format(format: impl Into<Option<NumericFormat>>));
+family_forward!(ConfusionMatrix, proportion_format(format: impl Into<Option<NumericFormat>>));
+family_forward!(ConfusionMatrix,value_text_layout(layout:TextLayout));
+family_forward!(ConfusionMatrix,highlight_diagonal(enabled:bool));

@@ -30,6 +30,8 @@ from ._native import (
     StatFieldInfo,
     StatResult,
     HistogramResult as _HistogramResult,
+    IndicatorResult as _IndicatorResult,
+    WaffleResult as _WaffleResult,
     DotplotResult as _DotplotResult,
     QuantileDotResult as _QuantileDotResult,
     BoxSummary as _BoxSummary,
@@ -38,10 +40,18 @@ from ._native import (
     DensityProfiles as _DensityProfiles,
     DensityResult as _DensityResult,
     EcdfResult as _EcdfResult,
+    HorizonResult as _HorizonResult,
+    DependenceResult as _DependenceResult,
     StackplotResult as _StackplotResult,
+    UpsetResult as _UpsetResult,
+    EulerResult as _EulerResult,
+    CalendarResult as _CalendarResult,
+    StageFunnelResult as _StageFunnelResult,
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
     Fit,
+    DataEllipseResult,
+    CovarianceEllipseResult,
     FitResult,
     FitGroupResult,
     FitObservationRows,
@@ -172,7 +182,7 @@ class Kernel(_Enum):
 
 StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | EcdfField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DotplotResult | _QuantileDotResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _StackplotResult | FitResult | StatResult | _BoxSummary | _LetterValues | _DensityProfiles | _RaincloudGeometry | SampleResult
+ScientificResult: _TypeAlias = _WaffleResult | _HistogramResult | _IndicatorResult | _DotplotResult | _QuantileDotResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _HorizonResult | _StageFunnelResult | _DependenceResult | _StackplotResult | DataEllipseResult | CovarianceEllipseResult | _CalendarResult | _EulerResult | _UpsetResult | FitResult | StatResult | _BoxSummary | _LetterValues | _DensityProfiles | _RaincloudGeometry | SampleResult
 
 
 __all__ = [
@@ -189,6 +199,8 @@ __all__ = [
     "KernelFunction",
     "Bandwidth",
     "Fit",
+    "DataEllipseResult",
+    "CovarianceEllipseResult",
     "FitResult",
     "FitResponse",
     "FitGroupResult",

@@ -117,7 +117,7 @@ macro_rules! columnar_geometry {
                 let points = $points;
                 let reference = capture.reference();
                 let mut adapter = Self::bound($plot, source, None, reference);
-                adapter.bindings.geometry_points = points;
+                adapter.bindings.alpha_slots = points;
                 Ok(adapter)
             }
         }

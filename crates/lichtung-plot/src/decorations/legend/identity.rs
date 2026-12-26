@@ -71,6 +71,13 @@ pub(crate) enum GuideEntryIdentity {
     BarSign {
         decreasing: bool,
     },
+    Horizon {
+        label: Arc<str>,
+    },
+    Dependence {
+        label: Arc<str>,
+        average: bool,
+    },
     DumbbellEndpoint {
         label: Arc<str>,
     },
@@ -107,6 +114,17 @@ impl GuideEntryIdentity {
         Self::BarSign { decreasing }
     }
 
+    pub(crate) fn horizon(label: &str) -> Result<Self> {
+        Ok(Self::Horizon {
+            label: shared_text(label)?,
+        })
+    }
+    pub(crate) fn dependence(label: &str, average: bool) -> Result<Self> {
+        Ok(Self::Dependence {
+            label: shared_text(label)?,
+            average,
+        })
+    }
     pub(crate) fn endpoint(label: &str) -> Result<Self> {
         Ok(Self::DumbbellEndpoint {
             label: shared_text(label)?,
@@ -131,7 +149,9 @@ impl GuideEntryIdentity {
                 hue: hue_field.clone(),
             },
             Self::BarSign { .. } => PrimaryTitleIdentity::BarSign,
-            Self::DumbbellEndpoint { .. }
+            Self::Horizon { .. }
+            | Self::Dependence { .. }
+            | Self::DumbbellEndpoint { .. }
             | Self::RegressionObservation
             | Self::RegressionFit { .. } => PrimaryTitleIdentity::Series,
             Self::Authored(_) | Self::SupplementalLayer { .. } | Self::AlphaMember(_) => {
@@ -179,7 +199,9 @@ impl GuideEntryIdentity {
             } else {
                 "Nondecreasing"
             }),
-            Self::DumbbellEndpoint { label } => literal(label),
+            Self::Horizon { label }
+            | Self::Dependence { label, .. }
+            | Self::DumbbellEndpoint { label } => literal(label),
             Self::RegressionObservation => literal("Observations"),
             Self::RegressionFit { band } => literal(band.legend_label()),
             Self::SupplementalLayer { label } => {

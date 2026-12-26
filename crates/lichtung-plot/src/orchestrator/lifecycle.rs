@@ -431,6 +431,10 @@ fn capture_winning_panel_projections(
     let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
         registered.capture_color_scales(&plot.panel_path, legends, color_scales)?;
+        // A layout rectangle alone cannot supply project/unproject coordinates.
+        if registered.family.as_ref().is_axisless() {
+            return Ok(());
+        }
         let root_id = || panel_root_id(registered, &plot.result);
         match plot.result.marks.as_deref().map(|marks| &marks.payload) {
             Some(MarkPayload::Matrix(mp)) => {
@@ -632,6 +636,9 @@ fn panel_axis_kinds(
         if domains[side] == crate::spec::AxisDomain::Categorical || cat_counts[side].is_some() {
             axis_kinds[side] = PanelAxisKind::Categorical;
         }
+    }
+    if registered.family.as_ref().is_axisless() {
+        axis_kinds = [PanelAxisKind::Unprojected; 2];
     }
     if let super::registration::FamilyRef::Drawing(prepared) = registered.family.as_ref() {
         for (side, kind) in axis_kinds.iter_mut().enumerate() {
@@ -1655,7 +1662,7 @@ pub(crate) fn render_single_plot_owned(
     let rendered = crate::decorations::apply::draw_body(plot, source, backend)?;
 
     match plot.result.decoration_mode {
-        DecorationMode::Standard | DecorationMode::ChildAxes => {
+        DecorationMode::Standard | DecorationMode::Axisless | DecorationMode::ChildAxes => {
             crate::decorations::apply::apply_axes(
                 &plot.layers.as_ref().expect("standalone plot layers").axes,
                 plot,

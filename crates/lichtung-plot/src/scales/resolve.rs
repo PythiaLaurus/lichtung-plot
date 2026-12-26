@@ -260,6 +260,10 @@ fn native_color_descriptor(
     rows: Option<&[usize]>,
     selection: ContinuousColorScale,
 ) -> Result<ScaleDescriptor> {
+    if source.kind() == PlotKind::CalendarHeatmap {
+        let days = crate::plots::calendar_heatmap::color_samples(source, rows)?;
+        return continuous_descriptor(&days, None, None, selection);
+    }
     let Some(DataColumn::Boolean(mask)) = source
         .display_mask_col()
         .and_then(|key| source.data_column(key))
@@ -302,7 +306,7 @@ fn native_color_descriptor(
     continuous_descriptor(values, None, Some(&selected), selection)
 }
 
-/// Only Heatmap and Beeswarm produce native, addressable scientific colorbar
+/// The heatmap families and Beeswarm have addressable native colorbar
 /// sections. Scatter's separate channel guides do not create this relationship.
 pub(crate) fn native_colorbar_member(
     source: &PlotDescription,
@@ -357,6 +361,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
     match kind {
         PlotKind::Line
         | PlotKind::Step
+        | PlotKind::PartialDependence
         | PlotKind::SummaryLine
         | PlotKind::Trajectory
         | PlotKind::LinePath
@@ -368,8 +373,11 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Eventplot => ScaleChannel::LineColor,
         PlotKind::Bar
         | PlotKind::Timeline
+        | PlotKind::DataEllipse
+        | PlotKind::CovarianceEllipse
         | PlotKind::Ohlc
         | PlotKind::Stackplot
+        | PlotKind::Horizon
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween
@@ -384,8 +392,12 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Histogram
         | PlotKind::Density
         | PlotKind::Stairs
+        | PlotKind::Waffle
         | PlotKind::Waterfall
-        | PlotKind::Heatmap => ScaleChannel::FillColor,
+        | PlotKind::StageFunnel
+        | PlotKind::Heatmap
+        | PlotKind::ConfusionMatrix
+        | PlotKind::CalendarHeatmap => ScaleChannel::FillColor,
         _ => ScaleChannel::PointColor,
     }
 }
@@ -545,7 +557,7 @@ pub(crate) fn install_facet_channels(
     };
     let scales = &mut scope.scales;
     if !desc.payload.primary_present
-        || (desc.point_color_spec().is_none()
+        || (desc.primary_color_spec().is_none()
             && desc.point_size_spec().is_none()
             && desc.line_width_spec().is_none())
     {
@@ -558,7 +570,7 @@ pub(crate) fn install_facet_channels(
         let key = (primary, channel, None);
         match candidate {
             ScaleDescriptor::CategoricalColor { categories, .. }
-                if desc.point_color_spec().is_some() =>
+                if desc.primary_color_spec().is_some() =>
             {
                 if let Entry::Vacant(entry) = scales.categorical_orders.entry(key) {
                     entry.insert(crate::data::source::source_arc(categories)?);
@@ -625,7 +637,9 @@ fn collect_slot_candidates(
                 .map(|cell| primary_facet_slots(desc, cell))
                 .transpose()?;
             let rows = selected.as_deref().or(rows);
-            if let Some(ch) = desc.point_color_spec() {
+            if let Some(ch) = desc.primary_color_spec() {
+                let selected_colors = desc.path_color_rows(rows)?;
+                let rows = selected_colors.as_deref().or(rows);
                 if let Some(d) = color_channel_to_descriptor(
                     ch,
                     component,
@@ -634,14 +648,10 @@ fn collect_slot_candidates(
                     rows,
                     desc.get_labels(),
                 )? {
-                    out.push((ScaleChannel::PointColor, d));
+                    out.push((desc.primary_color_channel(), d));
                 }
             } else if let Some(col) = desc.color_col() {
-                let concrete = if desc.kind() == PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = desc.primary_color_channel();
                 if let Some(DataColumn::Numeric(nv)) = desc.data_column(col) {
                     if let Some(idx) = component {
                         return Err(Error::Data(
@@ -912,7 +922,7 @@ pub(crate) fn resolve_mounted_continuous(
             *scale = scale.resolved_for(appearance.color_scales(), role)?;
             member.ordered_point_use = match content {
                 Some(AddedLayerContent::Scientific(layer)) => {
-                    let destination = (plot.kind() != PlotKind::Heatmap
+                    let destination = (!plot.kind().uses_heatmap()
                         && plot.payload.element_overrides.is_empty())
                     .then_some(theme);
                     super::color_plan::native_point_use(

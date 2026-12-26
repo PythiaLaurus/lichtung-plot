@@ -1215,7 +1215,7 @@ fn resolve_borrowed_path<'src, 'path>(
             || matches!(
                 suffix,
                 [
-                    PanelStep::Matrix(..) | PanelStep::Marginal(_),
+                    PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_),
                     PanelStep::Inset(_),
                     ..
                 ]
@@ -1230,7 +1230,10 @@ fn resolve_borrowed_path<'src, 'path>(
             return Err(Error::Data(
                 if matches!(
                     next,
-                    PanelStep::Facet(_) | PanelStep::Matrix(_, _) | PanelStep::Marginal(_)
+                    PanelStep::Facet(_)
+                        | PanelStep::Matrix(_, _)
+                        | PanelStep::Marginal(_)
+                        | PanelStep::UpsetAttribute(_)
                 ) {
                     "subpaths (facets, matrix cells, or marginal regions) are not supported"
                 } else {
@@ -1297,8 +1300,9 @@ fn borrowed_inset<'a>(
     loop {
         crate::operation::check()?;
         let (level, tail) = match inset_steps {
-            [region @ (PanelStep::Matrix(..) | PanelStep::Marginal(_)), PanelStep::Inset(slot), rest @ ..] =>
-            {
+            [region @ (PanelStep::Matrix(..)
+            | PanelStep::Marginal(_)
+            | PanelStep::UpsetAttribute(_)), PanelStep::Inset(slot), rest @ ..] => {
                 let (level, native) = insets.region_level(&current, plots, region, *slot)?;
                 (level, if native { rest } else { &inset_steps[1..] })
             }

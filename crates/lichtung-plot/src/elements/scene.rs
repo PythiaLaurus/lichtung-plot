@@ -1317,9 +1317,16 @@ pub enum ElementKind {
     },
     /// Explicit polygon or multi-polygon (preserving holes and fill rule).
     Polygon {
+        /// Owned single region.
+        geometry: Geometry2D,
+    },
+    /// Independent supplied records.
+    Geometry {
         /// Owned geometry.
         geometry: Geometry2D,
     },
+    /// Absolute rectangle edges supplied by the owning layer.
+    Rects,
     /// Band/ribbon spanning `(x, lower)` to `(x, upper)`.
     Ribbon {
         /// Optional inline `x`.
@@ -1328,6 +1335,11 @@ pub enum ElementKind {
         lower: Option<Vec<f64>>,
         /// Optional inline `upper`.
         upper: Option<Vec<f64>>,
+    },
+    /// Supplied box bounds and middle line (`Element::crossbar`).
+    Crossbar {
+        /// Original declaration (inline columns or layer template, orientation, width, notches).
+        spec: Box<super::CrossbarSpec>,
     },
     /// Native text element.
     Text {
@@ -2050,9 +2062,22 @@ impl Element {
     #[must_use]
     pub fn polygon(geometry: impl Into<Geometry2D>) -> Self {
         let g = geometry.into();
-        let rule = g.fill_rule();
-        let mut el = Self::new(ElementKind::Polygon { geometry: g });
-        el.fill_rule = Some(rule);
+        let rule = match &g {
+            Geometry2D::Points(_)
+            | Geometry2D::Segments(_)
+            | Geometry2D::Rects(_)
+            | Geometry2D::Paths(_) => None,
+            _ => Some(g.fill_rule()),
+        };
+        let mut el = Self::new(match g {
+            Geometry2D::Path(_)
+            | Geometry2D::Polygon(_)
+            | Geometry2D::MultiPolygon(_)
+            | Geometry2D::KeyedPolygons(_)
+            | Geometry2D::KeyedEllipses(_) => ElementKind::Polygon { geometry: g },
+            _ => ElementKind::Geometry { geometry: g },
+        });
+        el.fill_rule = rule;
         el
     }
 
@@ -2756,9 +2781,22 @@ impl Element {
             ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
                 R::Path
             }
-            ElementKind::Rect { .. } => R::Rectangle,
+            ElementKind::Rect { .. } | ElementKind::Rects => R::Rectangle,
             ElementKind::Polygon { .. } => R::Polygon,
+            ElementKind::Geometry { geometry } => match geometry {
+                Geometry2D::Points(_) => R::Point,
+                Geometry2D::Segments(_) => R::Segment,
+                Geometry2D::Rects(_) => R::Rectangle,
+                Geometry2D::Paths(_) => R::Path,
+                Geometry2D::Path(_)
+                | Geometry2D::Polygon(_)
+                | Geometry2D::MultiPolygon(_)
+                | Geometry2D::KeyedPolygons(_)
+                | Geometry2D::KeyedEllipses(_)
+                | Geometry2D::Polygons(_) => R::Polygon,
+            },
             ElementKind::Ribbon { .. } => R::Band,
+            ElementKind::Crossbar { .. } => R::BoxBody,
             ElementKind::Text {
                 panel_tag: true, ..
             } => R::PanelTag,
@@ -2822,6 +2860,18 @@ impl Element {
             }
             ElementKind::Path { path: slot } => {
                 *slot = path;
+                if let Some(env) = self.closed_env.as_ref() {
+                    let owner = env
+                        .data_values
+                        .iter()
+                        .find(|v| v.info().role() == Some(crate::data::DataRole::Geometry))
+                        .and_then(|v| v.info().reference().owner());
+                    let original = crate::builder::data_access::inline_geometry(&self, owner, None);
+                    let env = Arc::make_mut(self.closed_env.as_mut().expect("present environment"));
+                    env.data_values
+                        .retain(|v| v.info().role() != Some(crate::data::DataRole::Geometry));
+                    env.data_values.extend(original);
+                }
                 Ok(self)
             }
             _ => Err(Error::Data(
@@ -2857,6 +2907,11 @@ impl Element {
             .flat_map(|e| &e.data_values)
             .map(|v| v.info().clone())
             .collect::<Vec<_>>();
+        if self.closed_env.is_none() {
+            if let Some(value) = crate::builder::data_access::inline_geometry(self, None, None) {
+                roles.push(value.info().clone());
+            }
+        }
         self.visit_direct_inputs(|value| roles.push(value.info().clone()));
         roles
     }
@@ -2920,6 +2975,11 @@ impl Element {
             let mut direct = Vec::new();
             self.visit_direct_inputs(|value| direct.push(value));
             return crate::data::select_value(&direct, selector);
+        }
+        if self.closed_env.is_none() {
+            if let Some(value) = crate::builder::data_access::inline_geometry(self, None, None) {
+                return crate::data::select_value(&[value], selector);
+            }
         }
         crate::data::select_value(vals, selector)
     }
@@ -3204,8 +3264,20 @@ impl Element {
                     )
                 }
             }
-            ElementKind::Polygon { geometry } => {
-                let path = geometry.to_path2d();
+            ElementKind::Geometry { geometry } if geometry.independent() => {
+                let mut acc = None;
+                for slot in 0..geometry.len() {
+                    crate::operation::check()?;
+                    let path = geometry.record_path(slot)?;
+                    acc = union_opt(
+                        acc,
+                        path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects),
+                    );
+                }
+                acc
+            }
+            ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+                let path = geometry.to_path2d()?;
                 path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects)
             }
             ElementKind::Curve {
@@ -3283,7 +3355,7 @@ impl Element {
             (Some(bb), Some(DataClip::Path { shape, .. })) => {
                 if shape.is_empty() {
                     None
-                } else if let Some(cb) = shape.to_path2d().bounds() {
+                } else if let Some(cb) = shape.bounds() {
                     intersect_bb(bb, cb)
                 } else {
                     None
@@ -3579,7 +3651,11 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 && canon_bits(*w1) == canon_bits(*w2)
                 && canon_bits(*h1) == canon_bits(*h2)
         }
-        (ElementKind::Polygon { geometry: g1 }, ElementKind::Polygon { geometry: g2 }) => g1 == g2,
+        (ElementKind::Rects, ElementKind::Rects) => true,
+        (ElementKind::Polygon { geometry: g1 }, ElementKind::Polygon { geometry: g2 })
+        | (ElementKind::Geometry { geometry: g1 }, ElementKind::Geometry { geometry: g2 }) => {
+            g1 == g2
+        }
         (
             ElementKind::Ribbon {
                 x: x1,
@@ -3592,6 +3668,7 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 upper: u2,
             },
         ) => opt_vec_eq(x1, x2) && opt_vec_eq(l1, l2) && opt_vec_eq(u1, u2),
+        (ElementKind::Crossbar { spec: a }, ElementKind::Crossbar { spec: b }) => a == b,
         (
             ElementKind::PathText { text: a, guide: g },
             ElementKind::PathText { text: b, guide: h },
@@ -3702,11 +3779,20 @@ fn axis_values_eq(a: &AxisValues, b: &AxisValues) -> bool {
     }
 }
 
+/// Coordinate data represented by the bindings of one authored layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoordinateBinding {
+    Separate,
+    Geometry,
+}
+
 /// Authored layer holding ordered [`Element`] declarations plus independent
 /// columnar bindings (`x`, `y`, `hue`, `group`, `source_rows`, `endpoints`,
 /// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredLayer {
+    /// The layer's actual coordinate bindings form one compound Geometry role.
+    pub(crate) coordinate_binding: CoordinateBinding,
     // Regional factories exchange the bound columns at acquisition. Interpolation
     // parameters still refer to the original logical predictor and response.
     pub(crate) axis_order: crate::builder::AxisOrder,
@@ -3734,7 +3820,12 @@ pub(crate) struct AuthoredLayer {
     pub(crate) x1: Option<AxisValues>,
     pub(crate) y1: Option<AxisValues>,
     pub(crate) lower: Option<NumericValues>,
+    pub(crate) middle: Option<NumericValues>,
     pub(crate) upper: Option<NumericValues>,
+    pub(crate) notch_lower: Option<NumericValues>,
+    pub(crate) notch_upper: Option<NumericValues>,
+    pub(crate) body_width: Option<crate::plots::MarkWidth>,
+    pub(crate) position: Option<crate::plots::Positions>,
     pub(crate) text: Option<CategoryValues>,
     pub(crate) arc_radius: Option<NumericValues>,
     pub(crate) arc_start: Option<NumericValues>,
@@ -3847,7 +3938,8 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn new(elements: Vec<Element>) -> Self {
-        Self {
+        let mut layer = Self {
+            coordinate_binding: CoordinateBinding::Separate,
             axis_order: crate::builder::AxisOrder::Direct,
             stat: None,
             mapped_result: None,
@@ -3869,7 +3961,12 @@ impl AuthoredLayer {
             x1: None,
             y1: None,
             lower: None,
+            middle: None,
             upper: None,
+            notch_lower: None,
+            notch_upper: None,
+            body_width: None,
+            position: None,
             text: None,
             arc_radius: None,
             arc_start: None,
@@ -3895,6 +3992,67 @@ impl AuthoredLayer {
             layer_key: crate::elements::LayerKey::Auto,
             from_read_element: false,
             binding_revisions: std::collections::HashMap::new(),
+        };
+        layer.bind_geometry();
+        layer
+    }
+
+    fn bind_geometry(&mut self) {
+        let layer = self;
+        // Bind to the standard axis columns once. This is also the route for
+        // Plot::add, panel placement and a detached element snapshot.
+        if let [el] = layer.elements.as_mut_slice() {
+            if let ElementKind::Geometry { geometry } = &el.kind {
+                match geometry {
+                    Geometry2D::Points(cols) => {
+                        let [x, y] = cols.as_ref().clone();
+                        layer.x = Some(x);
+                        layer.y = Some(y);
+                        el.kind = Element::point().kind;
+                        layer.coordinate_binding = CoordinateBinding::Geometry;
+                    }
+                    Geometry2D::Segments(cols) | Geometry2D::Rects(cols) => {
+                        let [x0, b, c, y1] = cols.as_ref().clone();
+                        let rects = matches!(geometry, Geometry2D::Rects(_));
+                        let (y0, x1) = if rects { (c, b) } else { (b, c) };
+                        layer.x0 = Some(x0);
+                        layer.y0 = Some(y0);
+                        layer.x1 = Some(x1);
+                        layer.y1 = Some(y1);
+                        el.kind = if rects {
+                            ElementKind::Rects
+                        } else {
+                            Element::segment_template().kind
+                        };
+                        layer.coordinate_binding = CoordinateBinding::Geometry;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn bound_geometry(&self) -> Option<Geometry2D> {
+        if self.coordinate_binding != CoordinateBinding::Geometry {
+            return None;
+        }
+        let [el] = self.elements.as_slice() else {
+            return None;
+        };
+        match &el.kind {
+            ElementKind::Point { x: None, y: None } => Some(Geometry2D::Points(Box::new([
+                self.x.clone()?,
+                self.y.clone()?,
+            ]))),
+            ElementKind::Segment { x0: None, .. } | ElementKind::Rects => {
+                let [x0, y0, x1, y1] = self.endpoint_columns()?.map(Clone::clone);
+                Some(if matches!(el.kind, ElementKind::Rects) {
+                    Geometry2D::Rects(Box::new([x0, x1, y0, y1]))
+                } else {
+                    Geometry2D::Segments(Box::new([x0, y0, x1, y1]))
+                })
+            }
+            _ => None,
         }
     }
 
@@ -3902,6 +4060,7 @@ impl AuthoredLayer {
     /// sibling tree or its attachment. Even a cold read must not clone it.
     pub(crate) fn closed_bindings(&self) -> Self {
         Self {
+            coordinate_binding: self.coordinate_binding,
             axis_order: self.axis_order,
             stat: self.stat.clone(),
             mapped_result: self.mapped_result.clone(),
@@ -3923,7 +4082,12 @@ impl AuthoredLayer {
             x1: self.x1.clone(),
             y1: self.y1.clone(),
             lower: self.lower.clone(),
+            middle: self.middle.clone(),
             upper: self.upper.clone(),
+            notch_lower: self.notch_lower.clone(),
+            notch_upper: self.notch_upper.clone(),
+            body_width: self.body_width.clone(),
+            position: self.position.clone(),
             text: self.text.clone(),
             arc_radius: self.arc_radius.clone(),
             arc_start: self.arc_start.clone(),
@@ -4019,7 +4183,12 @@ impl AuthoredLayer {
             || self.x1.is_some()
             || self.y1.is_some()
             || self.lower.is_some()
+            || self.middle.is_some()
             || self.upper.is_some()
+            || self.notch_lower.is_some()
+            || self.notch_upper.is_some()
+            || self.body_width.is_some()
+            || self.position.is_some()
             || self.hue.is_some()
             || self.group.is_some()
             || self.source_rows.is_some()
@@ -4051,7 +4220,10 @@ impl AuthoredLayer {
             .or_else(|| self.x1.as_ref().map(AxisValues::len))
             .or_else(|| self.y1.as_ref().map(AxisValues::len))
             .or_else(|| self.lower.as_ref().map(NumericValues::len))
+            .or_else(|| self.middle.as_ref().map(NumericValues::len))
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
+            .or_else(|| self.notch_lower.as_ref().map(NumericValues::len))
+            .or_else(|| self.notch_upper.as_ref().map(NumericValues::len))
             .or_else(|| self.hue.as_ref().map(CategoryValues::len))
             .or_else(|| self.group.as_ref().map(CategoryValues::len))
             .or_else(|| self.weights.as_ref().map(crate::stats::FitWeights::len))
@@ -4133,15 +4305,32 @@ impl AuthoredLayer {
         }?;
         let mut guide = false;
         if self.text.is_none() {
+            let mut only_horizontal_crossbar = false;
             for el in super::ops::authored_declarations(&self.elements) {
                 match &el.kind {
                     ElementKind::Point { x: None, .. }
                     | ElementKind::Line { x: None, .. }
                     | ElementKind::Arc { cx: None, .. }
-                    | ElementKind::Custom { .. } => return Some(column),
-                    ElementKind::Ribbon { x: None, .. } if horizontal => return Some(column),
+                    | ElementKind::Custom { .. } => {
+                        return Some(column);
+                    }
+                    ElementKind::Ribbon { x: None, .. } if horizontal => {
+                        return Some(column);
+                    }
+                    ElementKind::Crossbar { spec } if !spec.has_inline_data() => {
+                        if spec.orientation == crate::coordinates::Orientation::Vertical {
+                            if horizontal {
+                                return Some(column);
+                            }
+                        } else if horizontal {
+                            only_horizontal_crossbar = true;
+                        }
+                    }
                     kind => guide |= kind.layer_xy_guide(),
                 }
+            }
+            if horizontal && only_horizontal_crossbar {
+                return None;
             }
         }
         (!guide).then_some(column)
@@ -4193,6 +4382,19 @@ impl AuthoredLayer {
                 match &el.kind {
                     ElementKind::Markers { x, y, .. } => {
                         visit(if horizontal { x } else { y }, include)?;
+                    }
+                    ElementKind::Crossbar { spec } => {
+                        let pos_axis = horizontal
+                            == (spec.orientation == crate::coordinates::Orientation::Vertical);
+                        if pos_axis {
+                            if let Some(x) = &spec.x {
+                                visit(x, include)?;
+                            } else if !horizontal {
+                                if let Some(x) = &self.x {
+                                    visit(x, include)?;
+                                }
+                            }
+                        }
                     }
                     // Check temporal bindings without extending that axis's time window.
                     kind if kind.layer_xy_guide() => {
@@ -4262,6 +4464,33 @@ impl AuthoredLayer {
     }
 
     fn validate_binding_sets(&self) -> Result<()> {
+        if self.coordinate_binding == CoordinateBinding::Geometry {
+            let geometry = self.bound_geometry().ok_or_else(|| {
+                Error::Data("geometry requires a single point, segment or rectangle with complete coordinate columns".into())
+            })?;
+            if self.stat.is_some() || ((self.x.is_some() || self.y.is_some()) && self.x0.is_some())
+            {
+                return Err(Error::Data(
+                    "geometry owns one coordinate set and cannot be recomputed by a Stat".into(),
+                ));
+            }
+            geometry.validate()?;
+        }
+        for el in super::ops::authored_declarations(&self.elements) {
+            match &el.kind {
+                ElementKind::Geometry { geometry } if geometry.columns().next().is_some() => {
+                    return Err(Error::Data(
+                        "columnar Geometry2D must own its layer; attach shapes separately".into(),
+                    ))
+                }
+                ElementKind::Rects if self.coordinate_binding != CoordinateBinding::Geometry => {
+                    return Err(Error::Data(
+                        "rectangle records require geometry columns".into(),
+                    ))
+                }
+                _ => {}
+            }
+        }
         let endpoint_count = [
             self.x0.is_some(),
             self.y0.is_some(),
@@ -4289,6 +4518,19 @@ impl AuthoredLayer {
                 "layer arc bindings require x, y, arc_radius, arc_start, and arc_end".into(),
             ));
         }
+        if self.notch_lower.is_some() != self.notch_upper.is_some() {
+            let missing = if self.notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(Error::Data(
+                format!(
+                    "layer notches require both notch_lower and notch_upper (missing role `{missing}`)"
+                )
+                .into(),
+            ));
+        }
         if self.split_col.is_some() && self.split.is_none() {
             return Err(Error::Data("split_col requires split".into()));
         }
@@ -4312,6 +4554,15 @@ impl AuthoredLayer {
             }
             Ok(())
         };
+        for el in super::ops::authored_declarations(&self.elements) {
+            if let ElementKind::Geometry {
+                geometry: geometry @ (Geometry2D::Paths(_) | Geometry2D::Polygons(_)),
+            } = &el.kind
+            {
+                geometry.validate()?;
+                check("geometry", geometry.len())?;
+            }
+        }
         let lengths = [
             ("x", self.x.as_ref().map(AxisValues::len)),
             ("y", self.y.as_ref().map(AxisValues::len)),
@@ -4338,7 +4589,16 @@ impl AuthoredLayer {
             ("x1", self.x1.as_ref().map(AxisValues::len)),
             ("y1", self.y1.as_ref().map(AxisValues::len)),
             ("lower", self.lower.as_ref().map(NumericValues::len)),
+            ("middle", self.middle.as_ref().map(NumericValues::len)),
             ("upper", self.upper.as_ref().map(NumericValues::len)),
+            (
+                "notch_lower",
+                self.notch_lower.as_ref().map(NumericValues::len),
+            ),
+            (
+                "notch_upper",
+                self.notch_upper.as_ref().map(NumericValues::len),
+            ),
             ("text", self.text.as_ref().map(CategoryValues::len)),
             (
                 "arc_radius",
@@ -4400,6 +4660,10 @@ impl AuthoredLayer {
 
     /// Compute numeric bounds contributed along one axis, optionally filtered to `target_axis`
     /// (honoring both `layer.{x,y}_axis` and per-element `Transform2D::{x,y}_axis`) and `row_mask`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "axis numeric bounds handle vertical and horizontal interval/crossbar layers"
+    )]
     pub(crate) fn axis_numeric_bounds_for_axis(
         &self,
         horizontal: bool,
@@ -4433,9 +4697,57 @@ impl AuthoredLayer {
             {
                 extend_numeric_bounds(values, row_mask, acc);
             }
-            if !horizontal {
-                for values in [&self.lower, &self.upper].into_iter().flatten() {
+            let has_horizontal_crossbar =
+                super::ops::authored_declarations(&self.elements).any(|el| {
+                    matches!(
+                        &el.kind,
+                        ElementKind::Crossbar { spec }
+                            if !spec.has_inline_data()
+                                && spec.orientation == crate::coordinates::Orientation::Horizontal
+                    )
+                });
+            let has_vertical_interval = !has_horizontal_crossbar
+                || super::ops::authored_declarations(&self.elements).any(|el| {
+                    matches!(
+                        &el.kind,
+                        ElementKind::Ribbon { lower: None, .. } | ElementKind::Crossbar { spec: _ }
+                    ) && !matches!(
+                        &el.kind,
+                        ElementKind::Crossbar { spec }
+                            if spec.orientation == crate::coordinates::Orientation::Horizontal
+                    )
+                });
+            if !horizontal && has_vertical_interval {
+                for values in [
+                    &self.lower,
+                    &self.middle,
+                    &self.upper,
+                    &self.notch_lower,
+                    &self.notch_upper,
+                ]
+                .into_iter()
+                .flatten()
+                {
                     extend_numeric_bounds(values, row_mask, acc);
+                }
+            }
+            if horizontal && has_horizontal_crossbar {
+                for values in [
+                    &self.lower,
+                    &self.middle,
+                    &self.upper,
+                    &self.notch_lower,
+                    &self.notch_upper,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    extend_numeric_bounds(values, row_mask, acc);
+                }
+            }
+            if !horizontal && has_horizontal_crossbar {
+                if let Some(x) = self.x.as_ref().and_then(AxisValues::as_numeric) {
+                    extend_numeric_bounds(x, row_mask, acc);
                 }
             }
         }
@@ -4448,7 +4760,7 @@ impl AuthoredLayer {
         }
         self.visit_axis_leaves(horizontal, target_axis, true, |el, include| {
             if include {
-                extend_element_bounds(el, horizontal, row_mask, acc);
+                extend_element_bounds(el, horizontal, row_mask, acc)?;
                 if let ElementKind::Line {
                     x: None,
                     y: None,
@@ -4490,12 +4802,34 @@ fn extend_numeric_bounds(
     }
 }
 
+fn extend_record_bounds(
+    geometry: &Geometry2D,
+    horizontal: bool,
+    keep: impl Fn(usize) -> bool,
+    acc: &mut Option<(f64, f64)>,
+) -> Result<()> {
+    for slot in 0..geometry.len() {
+        crate::operation::check()?;
+        if keep(slot) {
+            if let Some((x0, y0, x1, y1)) = geometry.record_path(slot)?.bounds() {
+                include_bound(acc, if horizontal { x0 } else { y0 });
+                include_bound(acc, if horizontal { x1 } else { y1 });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-element-kind inline numeric bounds collection"
+)]
 fn extend_element_bounds(
     el: &Element,
     horizontal: bool,
     row_mask: Option<&[bool]>,
     acc: &mut Option<(f64, f64)>,
-) {
+) -> Result<()> {
     let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
     let mut series = |src: &Option<Vec<f64>>| {
         if let Some(values) = src {
@@ -4564,10 +4898,36 @@ fn extend_element_bounds(
                 series(upper);
             }
         }
+        ElementKind::Crossbar { spec } => {
+            let pos_axis =
+                horizontal == (spec.orientation == crate::coordinates::Orientation::Vertical);
+            if pos_axis {
+                if let Some(num) = spec.x.as_ref().and_then(AxisValues::as_numeric) {
+                    extend_numeric_bounds(num, row_mask, acc);
+                }
+            } else {
+                for values in [&spec.lower, &spec.middle, &spec.upper]
+                    .into_iter()
+                    .flatten()
+                {
+                    extend_numeric_bounds(values, row_mask, acc);
+                }
+                if spec.notches_enabled {
+                    for values in [&spec.notch_lower, &spec.notch_upper].into_iter().flatten() {
+                        extend_numeric_bounds(values, row_mask, acc);
+                    }
+                }
+            }
+        }
+        ElementKind::Geometry { geometry } if geometry.independent() => {
+            extend_record_bounds(geometry, horizontal, keep, acc)?;
+        }
         kind => {
             let bounds = match kind {
                 ElementKind::Path { path } => path.bounds(),
-                ElementKind::Polygon { geometry } => geometry.to_path2d().bounds(),
+                ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+                    geometry.to_path2d()?.bounds()
+                }
                 ElementKind::Rect {
                     x,
                     y,
@@ -4586,6 +4946,7 @@ fn extend_element_bounds(
             }
         }
     }
+    Ok(())
 }
 
 /// Convenience `From` conversions allowing raw geometry into [`Element`].
@@ -4606,7 +4967,10 @@ impl From<MultiPolygon> for Element {
 }
 impl From<Geometry2D> for Element {
     fn from(geometry: Geometry2D) -> Self {
-        Self::polygon(geometry)
+        match geometry {
+            Geometry2D::Path(path) => Self::path(path),
+            value => Self::polygon(value),
+        }
     }
 }
 

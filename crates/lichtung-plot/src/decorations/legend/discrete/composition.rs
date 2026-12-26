@@ -43,10 +43,20 @@ impl GuideSectionIdentity {
             };
             return crate::data::source::source_arc(resolved);
         }
+        if plot.kind() == crate::plots::PlotKind::Waffle
+            && matches!(self, Self::Combined(_) | Self::HueColor(_))
+        {
+            return crate::data::source::source_arc(crate::Text::from(
+                crate::plots::waffle::legend_title(plot)?,
+            ));
+        }
         let source = match self {
             Self::Combined(primary) => primary.resolved_text(labels),
             Self::GroupStyle(field) | Self::Joint(field) | Self::HueColor(field) => {
                 labels.resolve(field.as_str())
+            }
+            Self::Literal(LiteralDomain::Horizon) => {
+                crate::data::source::copy_source_string("Deviation")
             }
             Self::Literal(LiteralDomain::BarSign) => {
                 crate::data::source::copy_source_string("Change")
@@ -92,6 +102,8 @@ impl GuideSectionIdentity {
                 GuideEntryIdentity::Category { field: actual, .. },
             ) => field == actual,
             (Self::Literal(LiteralDomain::BarSign), GuideEntryIdentity::BarSign { .. })
+            | (Self::Literal(LiteralDomain::Horizon), GuideEntryIdentity::Horizon { .. })
+            | (Self::Literal(LiteralDomain::Dependence), GuideEntryIdentity::Dependence { .. })
             | (
                 Self::Literal(LiteralDomain::DumbbellEndpoints),
                 GuideEntryIdentity::DumbbellEndpoint { .. },

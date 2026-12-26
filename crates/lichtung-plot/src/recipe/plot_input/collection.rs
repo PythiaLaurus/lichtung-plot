@@ -56,12 +56,7 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
         return read_pair(group, kind == PlotKind::LinePath);
     }
     if kind == PlotKind::Heatmap {
-        let fill = group.required("fill", BindingValueType::NumericVariables)?;
-        return Ok(Box::new(move |resolver| {
-            let fill = fill.primary_rectangle(resolver, "Value", None)?;
-            let (x, y) = resolver.grid_axes(&fill)?;
-            Ok(PlotInput::Heatmap { x, y, fill })
-        }));
+        return read_grid(group);
     }
     let xy = matches!(kind, PlotKind::Line | PlotKind::Scatter);
     let values_role = if xy {
@@ -430,4 +425,18 @@ fn capture_pair(
         fields.insert(other, with_scope(vector, Some(ValueScope::Rows)));
     }
     Ok(group_record(mode, fields))
+}
+
+fn read_grid(mut group: Group<'_, '_>) -> Result<BuildInput> {
+    let fill = group.required("fill", BindingValueType::NumericVariables)?;
+    Ok(Box::new(move |resolver| {
+        let fill = fill.primary_rectangle(resolver, "Value", None)?;
+        let (x, y) = resolver.grid_axes(&fill)?;
+        Ok(PlotInput::Heatmap {
+            x,
+            y,
+            fill,
+            confusion: None,
+        })
+    }))
 }

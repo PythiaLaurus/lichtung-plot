@@ -175,10 +175,12 @@ impl PlotInput {
         use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;
         match self {
+            P::PartialDependence(input) => [input.grid.as_numeric(), Some(input.response())],
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
-            P::Area { x, value } | P::SummaryLine { x, value, .. } | P::Step { x, y: value } => {
-                [x.as_numeric(), Some(value)]
-            }
+            P::Horizon { x, value }
+            | P::Area { x, value }
+            | P::SummaryLine { x, value, .. }
+            | P::Step { x, y: value } => [x.as_numeric(), Some(value)],
             P::Ribbon {
                 x, lower, upper, ..
             }
@@ -251,7 +253,9 @@ impl PlotInput {
                     close
                 }),
             ],
-            P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
+            P::EllipseSamples { x, y, .. } | P::Regression { x, y } | P::Marginal { x, y } => {
+                [Some(x), Some(y)]
+            }
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
             | P::DensityCurve { x: values, .. }
@@ -267,6 +271,7 @@ impl PlotInput {
             | P::Ridgeline { value: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
             P::Waterfall { input } => [Some(input.numeric()), None],
+            P::StageFunnel { value, .. } => [Some(value), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
             P::HorizontalBar { input, .. } => [input.position_column(), None],
             P::Bar { input, .. } => [None, input.position_column()],
@@ -283,10 +288,16 @@ impl PlotInput {
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::RidgelineCurves { profiles, .. } => [Some(profiles.coordinate()), None],
             P::Raincloud { input } => [None, Some(input.measurement())],
-            P::Drawing
+            P::SuppliedEllipse { .. }
+            | P::Drawing
+            | P::Indicator(_)
             | P::Matrix { .. }
+            | P::Euler { .. }
+            | P::Upset { .. }
+            | P::Waffle(_)
             | P::Table(_)
             | P::Heatmap { .. }
+            | P::CalendarHeatmap { .. }
             | P::LineFunction(_)
             | P::LinePathFunction(_) => [None, None],
         }
@@ -328,9 +339,10 @@ impl PlotDescription {
     }
 
     fn stack_share_side(&self) -> Option<usize> {
-        (self.kind() == crate::plots::PlotKind::Stackplot
-            && self.stack.normalization != crate::plots::StackNorm::None)
-            .then(|| self.payload.axis_order.pair([0, 1])[1])
+        self.stack
+            .normalization
+            .share_axis(self.kind())
+            .map(|logical| self.payload.axis_order.pair([0, 1])[logical])
     }
 
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {
@@ -358,7 +370,10 @@ impl PlotDescription {
         }
         if matches!(
             self.input_ref(),
-            PlotInput::Area { .. } | PlotInput::Ribbon { .. } | PlotInput::FillBetween { .. }
+            PlotInput::Horizon { .. }
+                | PlotInput::Area { .. }
+                | PlotInput::Ribbon { .. }
+                | PlotInput::FillBetween { .. }
         ) {
             let [pred, resp] = self.input_ref().measurements();
             let pair = match self.payload.fill_orientation {
@@ -396,6 +411,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn source_unit(&self, side: usize) -> Option<&Unit> {
+        if let PlotInput::PartialDependence(input) = self.input_ref() {
+            if side == 1 && input.centered {
+                return input.difference.as_ref();
+            }
+        }
         if self.stack_share_side() == Some(side) {
             return Some(crate::plots::stack::share_unit());
         }
@@ -462,7 +482,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn area_value_side(&self) -> Option<usize> {
-        if self.kind() != crate::plots::PlotKind::Area {
+        if !matches!(
+            self.kind(),
+            crate::plots::PlotKind::Area | crate::plots::PlotKind::Horizon
+        ) {
             return None;
         }
         let logical = match self.fill_orientation_spec() {
@@ -479,6 +502,12 @@ impl PlotDescription {
 
     pub(crate) fn capture_area_baseline_in(&mut self, side: usize, reference: &Unit) {
         if self.area_value_side() == Some(side) {
+            if self.kind() == crate::plots::PlotKind::Horizon
+                && self.payload.horizon.width.is_some()
+                && self.payload.horizon.unit.is_none()
+            {
+                self.payload_mut().horizon.unit = Some(reference.clone());
+            }
             if let Some(baseline) = &mut self.payload_mut().bar_baseline {
                 baseline.capture_unit(reference);
             }
@@ -590,6 +619,9 @@ impl PlotDescription {
                 }
             }
         }
+        if side == 1 {
+            self.refresh_dependence_unit()?;
+        }
         self.validate_measurement_declaration(side)?;
         self.capture_axis_config(side);
         self.capture_attached_coordinates(side);
@@ -669,21 +701,7 @@ impl PlotDescription {
                 }
             }
         }
-        // A supplied density can use a different physical measure after
-        // changing the position axis. Validate its target against that measure.
-        let derived = self.distribution_axis_unit(side)?;
-        if let (Some(source), Some(target)) = (
-            derived.as_ref().or_else(|| self.source_unit(side)),
-            self.target_unit(side).and_then(UnitTarget::fixed_unit),
-        ) {
-            if self.stack_share_side() == Some(side) {
-                crate::plots::stack::share_converter(target, self.axis_equivalency(side))?;
-            } else if let Some(relation) = self.axis_equivalency(side) {
-                source.converter_to_with(target, relation)?;
-            } else {
-                source.converter_to(target)?;
-            }
-        }
+        self.validate_target_measurement(side)?;
         if let Some(column) = self
             .input_measurement(side)
             .and_then(NumericValues::variable_units)
@@ -697,6 +715,64 @@ impl PlotDescription {
                         return Err(Error::Data(format!("{axis} source conflicts with column {}; use a common target instead", field.name()).into()));
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_target_measurement(&self, side: usize) -> Result<()> {
+        if side == 0 && matches!(self.input_ref(), PlotInput::StageFunnel { .. }) {
+            if let Some(source) = self.source_unit(side) {
+                if !source.is_additive() {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: source unit {} is not an additive ratio scale with a physical zero",
+                            source.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let Some(target) = self.target_unit(side).and_then(UnitTarget::fixed_unit) {
+                if !target.is_additive() {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: target unit {} is not an additive ratio scale with a physical zero",
+                            target.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        // A supplied density can use a different physical measure after
+        // changing the position axis. Validate its target against that measure.
+        let derived = self.distribution_axis_unit(side)?;
+        if let (Some(source), Some(target)) = (
+            derived.as_ref().or_else(|| self.source_unit(side)),
+            self.target_unit(side).and_then(UnitTarget::fixed_unit),
+        ) {
+            if self.stack_share_side() == Some(side) {
+                crate::plots::stack::share_converter(target, self.axis_equivalency(side))?;
+            } else if matches!(self.input_ref(), PlotInput::StageFunnel { .. }) && side == 0 {
+                let converter = source.converter_in(target, self.axis_equivalency(side))?;
+                if !converter.is_affine()
+                    || converter.convert(0.0)? != 0.0
+                    || converter.convert(1.0)? <= 0.0
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: conversion from {} to {} is not a positive zero-preserving ratio scale",
+                            source.expression(),
+                            target.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            } else if let Some(relation) = self.axis_equivalency(side) {
+                source.converter_to_with(target, relation)?;
+            } else {
+                source.converter_to(target)?;
             }
         }
         Ok(())

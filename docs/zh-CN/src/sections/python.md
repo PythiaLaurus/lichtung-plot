@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[43 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[54 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -369,6 +369,42 @@ output = profiles.render()
 按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
 纵向定位而非时间轴。
 
+<a id="set-diagrams"></a>
+`euler` 和 `upset` 采用相同的指标列、布尔阵、计数或质量输入。默认按互斥区域拟合面积。
+例如 B 的 20 个成员全在 A 内，只有 A 的区域计数为 10：
+
+```python
+from lichtung_plot import euler
+
+p = euler(set_keys=["A", "B"], count_mode="inclusive",
+          intersections={("A",): 30, ("B",): 20, ("A", "B"): 20})
+r = p.stat_result()
+print(dict(zip(r.region_keys, r.region_counts)), r.diag_error)
+p.boundaries(r.boundaries)
+```
+
+用 `shape="ellipse"` 允许两条半轴不等。已知边界可传入
+`Geometry2D.keyed_ellipses(keys, centers, semi_axes, rotation_deg, unit="mm")`
+或 `Geometry2D.keyed_polygons(keys, polygons)`。边界键顺序可以和集合顺序不同。
+`r.areas` 以平面单位的平方计，`r.boundaries.get_keyed_ellipses()` 可读回原参数。
+若未达到 `area_tolerance=0.01`，显式设置 `allow_approximate=True`
+可绘制标有实际最大份额误差的图。另可查 `r.status`、`r.iterations` 和数值误差
+`r.geometry_error`。
+
+`mode="venn"` 表示面积仅作示意，零量也有独立区域和标签。可选至多三个圆、
+四个椭圆，或给定覆盖全部组合的边界。用 `region_labels=False` 隐藏数值。
+
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+基于 `SetMembership`、表选布尔指标列（`sets=cols[...]`）、直接二维布尔矩阵、精确
+任意精度整数计数或非负带单位质量，绘制包含交集柱、左侧边际集合柱、成员点阵与竖向
+连接线及可选属性子板的 UpSet 图。集合键严格保持输入顺序与同名异型身份（如 `1` 与
+`"1"`）；给定完整 `inclusive` 域要求覆盖全部非空子集（空键 `()` 表示总体）并经精确
+超集 Möbius 反演核验。显示过滤（`.min_intersection(...)`、`.max_intersections(...)`、
+`.sort_by(...)`、`.intersection_mode(...)`）只影响展示，不改变 `UpsetResult` 中的
+全集边际、并集与总体统计。指标模式支持 `.attribute_panel(...)` 投影
+`s.category("intersection")` 与附加列；给定计数／质量拒绝展开为虚假个体，只接受独立
+`Plot`。
+
 `ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
 在真实连续数值或精确时刻（`DataRole.TIME`）上绘制蜡烛图（`style="candle"`，
 `ElementRole.WICK` 与 `ElementRole.CANDLE_BODY`）或传统刻线图（`style="ticks"`，
@@ -378,6 +414,34 @@ output = profiles.render()
 非有限值报原始行号；开收相等保留可见十字，窗裁切与断轴处不造端帽。可在返回的
 `Ohlc` 所有者上调用 `.style(...)`、`.get_style()`、`.clear_style()`、
 `.bar_width(px=...|duration=...|data=...)`、`.get_bar_width()` 与 `.clear_bar_width()`。
+
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+按精确公历日期（`DateValues`／`datetime.date`）或带时区时刻（`TimeValues`／
+`datetime.datetime`，按显式 `timezone` 或原默认显示时区换算本地公历日期）与数值
+`values`（`DataRole.TIME`、`DataRole.VALUE`）绘制年度周历热图
+（`PlotKind.CALENDAR_HEATMAP`）。各年分板以 1 月 1 日之前含当天的最近周首为格原点，
+明确区分非活动补位格、年内未观测日、观测缺测（`None`）、真零值与空年。默认拒绝
+重复本地日期，显式指定 `aggregate="sum" | "mean" | "min" | "max" | "count"`
+按当地日期在原量域逐日聚合。求和要求单位可加，计数没有测量单位。
+`CalendarResult.valid_counts` 记录各日有效读数个数，`members(i)` 包含缺测行。
+当天只有缺测行时计数为零，没有观测行时没有值。色标单位在聚合后换算。
+切换周首时，单元格（`ElementRole.CELL`）与数值标签（`ElementRole.DATA_LABEL`）
+保持 `(year, date)` 原键，阶梯月界（`ElementRole.PATH`）沿新的格边绘制。
+通过 `render_with_results()` 或 `stat_result()` 读取 `CalendarResult`。
+
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+绘制独立的有序阶段留存／体量漏斗（`plots.StageFunnel`、`PlotKind.STAGE_FUNNEL`，
+产出 `ElementRole.FUNNEL_STAGE` 及按需启用的 `ElementRole.CONNECTOR` 与
+`ElementRole.DATA_LABEL`），在 `stage` 与可选 `series` 上保留离散原键
+（`DataRole.STAGE`、`DataRole.VALUE`、`DataRole.SERIES`），不按显示文本合并。
+`encoding` 支持 `"width"`／`StageFunnelEncoding.WIDTH`（真实横宽成比）与
+`"area"`／`StageFunnelEncoding.AREA`（真实二维多边形面积成比，支持零量、回升与
+大数精确归一）。可在返回的 `StageFunnel` 所有者上调用 `.series(...)`、
+`.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`
+（按同系列 `"initial"`、`"previous"`、`"total"` 计算，首段或前段为 0 时 `"previous"`
+缺值）、`.value_format(...)`（`"stage_value"`）与 `.percent_format(...)`
+（`"stage_percent"`），并通过 `.stat_result()` 或 `render_with_results()` 读取
+`StageFunnelResult`。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

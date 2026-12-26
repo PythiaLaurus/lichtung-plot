@@ -139,7 +139,7 @@ impl Canvas {
     /// Source measurement at a mounted scale.
     pub fn get_scale_unit(&self, scale: impl Into<ScaleRef>) -> Result<Option<&Unit>> {
         let (path, key) = self.scale_mount(&scale.into())?;
-        Ok(self.scale_plot(&path).scale_input(&key)?.1.get_unit())
+        self.scale_plot(&path).scale_measurement(&key)
     }
 
     /// Authored policy of a mounted scale before resolving shared targets.
@@ -164,9 +164,7 @@ impl Canvas {
         let plot = copy.as_deref().unwrap_or(self).scale_plot(&path);
         Ok(plot
             .scale_view(key.panel())
-            .scale_input(&key)?
-            .1
-            .get_unit()
+            .scale_measurement(&key)?
             .cloned())
     }
 

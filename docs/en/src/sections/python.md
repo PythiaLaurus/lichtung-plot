@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [43 families](#families), add labels and export it. The same plot can serve
+the [54 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -448,6 +448,49 @@ vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
 `DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
 exclude `lane` and `overlap="pack"`.
 
+<a id="set-diagrams"></a>
+`euler` accepts the same indicator columns, flags, counts and mass as
+`upset`. The default fits exclusive areas. For example, when all 20
+members of B also belong to A, the A-only count is 10:
+
+```python
+from lichtung_plot import euler
+
+p = euler(set_keys=["A", "B"], count_mode="inclusive",
+          intersections={("A",): 30, ("B",): 20, ("A", "B"): 20})
+r = p.stat_result()
+print(dict(zip(r.region_keys, r.region_counts)), r.diag_error)
+p.boundaries(r.boundaries)
+```
+
+Use `shape="ellipse"` to allow unequal semi-axes. To measure known
+boundaries, pass `Geometry2D.keyed_ellipses(keys, centers, semi_axes,
+rotation_deg, unit="mm")` or `Geometry2D.keyed_polygons(keys, polygons)`.
+The keys can be in a different order. Read `r.areas` in squared planar
+units and `r.boundaries.get_keyed_ellipses()` for reusable parameters.
+If a fit misses `area_tolerance=0.01`, `allow_approximate=True` permits
+a figure marked with the actual maximum share error. Inspect `r.status`,
+`r.iterations` and `r.geometry_error` separately.
+
+Choose `mode="venn"` for schematic areas and a label even for zero
+quantities. Use up to three circles or four ellipses, or supply complete
+boundaries. `region_labels=False` hides the quantities.
+
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+renders coordinated UpSet intersection bars, leftward marginal set bars, a
+membership dot-and-connector matrix, and optional stacked attribute sub-panels
+from a `SetMembership` value, table indicator columns (`sets=cols[...]`),
+direct 2D boolean indicators, supplied exact arbitrary-precision integer
+counts, or supplied nonnegative physical mass. Set keys preserve authored
+order and distinct types (`1` vs `"1"`). Inclusive supplied domains require
+every non-empty subset (and optional `()` for total population) and invert
+via exact superset Möbius inversion. Display filters (`.min_intersection(...)`,
+`.max_intersections(...)`, `.sort_by(...)`, `.intersection_mode(...)`) change
+what is shown without altering full-domain marginals, union, or population in
+`UpsetResult`. Use `.attribute_panel(...)` with `PanelDraw.function` or
+`PanelDraw.recipe` on indicator data (projecting `s.category("intersection")`),
+or an independent `Plot` on supplied counts/mass.
+
 `ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
 draws candlesticks (`style="candle"`, `ElementRole.WICK` and
 `ElementRole.CANDLE_BODY`) or traditional tick bars (`style="ticks"`,
@@ -461,6 +504,39 @@ remain visible as a horizontal crossbar, and clipped or broken edges never
 fabricate end-caps. Use `.style(...)`, `.get_style()`, `.clear_style()`,
 `.bar_width(px=...|duration=...|data=...)`, `.get_bar_width()`, and
 `.clear_bar_width()` on the returned `Ohlc` owner.
+
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+draws a proleptic Gregorian year-by-week calendar heatmap
+(`PlotKind.CALENDAR_HEATMAP`) from civil dates (`DateValues` / `datetime.date`)
+or instants (`TimeValues` / timezone-aware `datetime.datetime`) and numeric
+`values` (`DataRole.TIME`, `DataRole.VALUE`). Each spanned year occupies its own
+row panel anchored to the nearest `week_start` on or before January 1, keeping
+partial-week inactive slots, unobserved days, observed-missing (`None`) days,
+true zero values, and empty intermediate years distinct. Duplicate local dates
+are rejected by default; pass `aggregate="sum" | "mean" | "min" | "max" | "count"`
+to reduce readings by local date. A sum requires additive units. Counts have
+no measurement unit. In `CalendarResult`, `valid_counts` gives the number of
+finite readings on each date, and `members(i)` includes missing readings.
+A day with only missing readings has count zero; a day without rows has no
+value. Color conversion follows aggregation. Cells (`ElementRole.CELL`) and
+value labels (`ElementRole.DATA_LABEL`) keep their `(year, date)` keys when
+`week_start` changes. Stepped month borders (`ElementRole.PATH`) follow the
+new cell edges. Read `CalendarResult` via `render_with_results()` or `stat_result()`.
+
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+draws a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
+`PlotKind.STAGE_FUNNEL`, emitting `ElementRole.FUNNEL_STAGE`, optional
+`ElementRole.CONNECTOR`, and `ElementRole.DATA_LABEL`) with discrete raw keys
+on `stage` and optional `series` (`DataRole.STAGE`, `DataRole.VALUE`,
+`DataRole.SERIES`). `encoding` accepts `"width"` / `StageFunnelEncoding.WIDTH`
+(proportional horizontal width) or `"area"` / `StageFunnelEncoding.AREA`
+(exact 2D polygon-area proportionality, supporting zeros, rebounds, and
+large-magnitude normalization). Configure `.series(...)`, `.encoding(...)`,
+`.connectors(...)`, `.show_values(...)`, `.percent_labels(...)` (`"initial"`,
+`"previous"`, `"total"` per series; `"previous"` is omitted at the first stage
+or after a zero stage), `.value_format(...)` (`"stage_value"`), and
+`.percent_format(...)` (`"stage_percent"`), and read `StageFunnelResult` from
+`.stat_result()` or `render_with_results()`.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,

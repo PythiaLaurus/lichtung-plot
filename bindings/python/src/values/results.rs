@@ -2,8 +2,8 @@
 
 use lichtung_plot::{
     plots::{
-        DensityResult, DotplotResult, EcdfResult, HistogramResult, ProbabilityPlotResult,
-        QuantileDotResult,
+        CalendarMonthBorder, CalendarResult, CalendarYearBounds, DensityResult, DotplotResult,
+        EcdfResult, HistogramResult, ProbabilityPlotResult, QuantileDotResult,
     },
     stats::{
         BinField, CountPointsField, DensityField, EcdfField, Fit, FitCoefficients, FitDiagnostics,
@@ -16,7 +16,8 @@ use lichtung_plot::{
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
 use super::data::{
-    access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyIntegerValues, PyNumericValues,
+    access::PyAxisValues, access::PyLabeledMatrix, date_object, key_object, PyBooleanValues,
+    PyBounds, PyIntegerValues, PyNumericValues, PyRawKeyValues, PyTimeZone,
 };
 use super::{
     data::{
@@ -105,6 +106,179 @@ record!(
     "HistogramResult",
     "lichtung_plot.plots",
     HistogramResult
+);
+record!(
+    PyIndicatorResult,
+    "IndicatorResult",
+    "lichtung_plot.plots",
+    lichtung_plot::IndicatorResult
+);
+
+fn indicator_reduction(
+    py: Python<'_>,
+    reduction: Option<&lichtung_plot::IndicatorReduction>,
+) -> Py<PyAny> {
+    use lichtung_plot::{stats::Summary, IndicatorReduction as R};
+    let name = match reduction {
+        None => return py.None(),
+        Some(R::LastValid) => "last_valid",
+        Some(R::Summary(Summary::Sum)) => "sum",
+        Some(R::Summary(Summary::Mean)) => "mean",
+        Some(R::Summary(Summary::Median)) => "median",
+        Some(R::Summary(Summary::Function(_))) => "function",
+        Some(R::Summary(Summary::Quantile(q))) => {
+            return pyo3::types::PyFloat::new(py, *q).into_any().unbind()
+        }
+    };
+    pyo3::types::PyString::new(py, name).into_any().unbind()
+}
+
+#[pymethods]
+impl PyIndicatorResult {
+    #[getter]
+    fn value(&self) -> Option<f64> {
+        self.native.value()
+    }
+    #[getter]
+    fn exact_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_value()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn value_unit(&self) -> Option<PyUnit> {
+        self.native.value_unit().map(Into::into)
+    }
+    #[getter]
+    fn reference(&self) -> Option<f64> {
+        self.native.reference()
+    }
+    #[getter]
+    fn exact_reference(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_reference()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn reference_unit(&self) -> Option<PyUnit> {
+        self.native.reference_unit().map(Into::into)
+    }
+    #[getter]
+    fn delta(&self) -> Option<f64> {
+        self.native.delta()
+    }
+    #[getter]
+    fn exact_delta(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .exact_delta()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn delta_unit(&self) -> Option<PyUnit> {
+        self.native.delta_unit().map(Into::into)
+    }
+    #[getter]
+    fn source_value(&self) -> Option<f64> {
+        self.native.source_value()
+    }
+    #[getter]
+    fn source_exact_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .source_exact_value()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn source_value_unit(&self) -> Option<PyUnit> {
+        self.native.source_value_unit().map(Into::into)
+    }
+    #[getter]
+    fn source_reference(&self) -> Option<f64> {
+        self.native.source_reference()
+    }
+    #[getter]
+    fn source_exact_reference(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .source_exact_reference()
+            .map(|i| integer_object(py, i))
+            .transpose()
+    }
+    #[getter]
+    fn source_reference_unit(&self) -> Option<PyUnit> {
+        self.native.source_reference_unit().map(Into::into)
+    }
+    #[getter]
+    fn value_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .value_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn reference_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .reference_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn delta_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .delta_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+    #[getter]
+    fn value_reduction(&self, py: Python<'_>) -> Py<PyAny> {
+        indicator_reduction(py, self.native.value_reduction())
+    }
+    #[getter]
+    fn reference_reduction(&self, py: Python<'_>) -> Py<PyAny> {
+        indicator_reduction(py, self.native.reference_reduction())
+    }
+    #[getter]
+    fn value_label(&self) -> Option<&str> {
+        self.native.value_label()
+    }
+    #[getter]
+    fn delta_label(&self) -> Option<&str> {
+        self.native.delta_label()
+    }
+    #[getter]
+    fn unavailable_reason(&self) -> Option<&str> {
+        self.native.unavailable_reason()
+    }
+    #[getter]
+    fn reference_was_omitted(&self) -> bool {
+        self.native.reference_was_omitted()
+    }
+    #[getter]
+    fn supplied_delta(&self) -> bool {
+        self.native.supplied_delta()
+    }
+    #[getter]
+    fn delta_kind(&self) -> Option<&'static str> {
+        self.native.delta_kind().map(lichtung_plot::Delta::as_str)
+    }
+    #[getter]
+    fn delta_status(&self) -> &'static str {
+        self.native.delta_status().as_str()
+    }
+}
+record!(
+    PyWaffleResult,
+    "WaffleResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::WaffleResult
+);
+record!(
+    PyWaffleCell,
+    "WaffleCell",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::WaffleCell
 );
 record!(
     PyDotplotResult,
@@ -989,12 +1163,21 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
     use super::curve::PySampleResult;
     match value {
         ScientificResult::Histogram(native) => wrap!(PyHistogramResult, native),
+        ScientificResult::Indicator(native) => wrap!(PyIndicatorResult, native),
+        ScientificResult::Waffle(native) => wrap!(PyWaffleResult, native),
         ScientificResult::Dotplot(native) => wrap!(PyDotplotResult, native),
         ScientificResult::QuantileDots(native) => wrap!(PyQuantileDotResult, native),
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
+        ScientificResult::Horizon(native) => wrap!(PyHorizonResult, native),
+        ScientificResult::PartialDependence(native) => wrap!(PyDependenceResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
+        ScientificResult::Euler(native) => wrap!(PyEulerResult, native),
+        ScientificResult::Upset(native) => wrap!(PyUpsetResult, native),
+        ScientificResult::StageFunnel(native) => wrap!(PyStageFunnelResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
+        ScientificResult::DataEllipse(native) => wrap!(PyDataEllipseResult, native),
+        ScientificResult::CovarianceEllipse(native) => wrap!(PyCovarianceEllipseResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
         ScientificResult::Stat(native) => wrap!(PyStatResult, native),
         ScientificResult::Box(native) => wrap!(PyBoxSummary, native),
@@ -1002,6 +1185,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Profiles(native) => wrap!(PyDensityProfiles, native),
         ScientificResult::Raincloud(native) => wrap!(PyRaincloudGeometry, native),
         ScientificResult::Sample(native) => wrap!(PySampleResult, native),
+        ScientificResult::Calendar(native) => wrap!(PyCalendarResult, native),
         _ => Err(PyTypeError::new_err("unsupported scientific result")),
     }
 }
@@ -1292,6 +1476,173 @@ impl PyHistogramResult {
         })
     }
 
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyWaffleCell {
+    #[getter]
+    fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, self.native.category())
+    }
+    #[getter]
+    fn ordinal(&self) -> usize {
+        self.native.ordinal()
+    }
+    #[getter]
+    fn row(&self) -> usize {
+        self.native.row()
+    }
+    #[getter]
+    fn column(&self) -> usize {
+        self.native.column()
+    }
+}
+#[pymethods]
+impl PyWaffleResult {
+    #[getter]
+    fn category_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.category_keys().clone(),
+        }
+    }
+    #[getter]
+    fn counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .counts()
+            .cloned()
+            .map(|native| PyIntegerValues { native })
+    }
+    #[getter]
+    fn mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .mass()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn blocks(&self) -> PyIntegerValues {
+        PyIntegerValues {
+            native: self.native.blocks().clone(),
+        }
+    }
+    #[getter]
+    fn total_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .total_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+    #[getter]
+    fn cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .cells()
+                .iter()
+                .cloned()
+                .map(|native| PyWaffleCell { native }),
+        )
+    }
+    #[getter]
+    fn rows(&self) -> usize {
+        self.native.rows()
+    }
+    #[getter]
+    fn columns(&self) -> usize {
+        self.native.columns()
+    }
+    #[getter]
+    fn capacity(&self) -> usize {
+        self.native.capacity()
+    }
+    #[getter]
+    fn used_blocks(&self) -> usize {
+        self.native.used_blocks()
+    }
+    #[getter]
+    fn total_mass(&self) -> Option<f64> {
+        self.native.total_mass()
+    }
+    #[getter]
+    fn declared_unit_value(&self) -> Option<f64> {
+        self.native.declared_unit_value()
+    }
+    #[getter]
+    fn value_per_block(&self) -> Option<f64> {
+        self.native.value_per_block()
+    }
+    #[getter]
+    fn is_exact_counts(&self) -> bool {
+        self.native.is_exact_counts()
+    }
+    #[getter]
+    fn proportions(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.proportions().clone(),
+        }
+    }
+    #[getter]
+    fn quotas(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.quotas().clone(),
+        }
+    }
+    #[getter]
+    fn rounding_errors(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.rounding_errors().clone(),
+        }
+    }
+    #[getter]
+    fn order(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleOrder",
+            self.native.order().as_str(),
+        )
+    }
+    #[getter]
+    fn start(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleStart",
+            self.native.start().as_str(),
+        )
+    }
+    #[getter]
+    fn rounding(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleRounding",
+            self.native.rounding().as_str(),
+        )
+    }
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         domains_object(py, self.native.domains())
     }
@@ -1982,16 +2333,31 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyProfileQuantiles>()?;
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
+    module.add_class::<PyConfusionResult>()?;
     module.add_class::<PyHistogramResult>()?;
+    module.add_class::<PyIndicatorResult>()?;
+    module.add_class::<PyWaffleCell>()?;
+    module.add_class::<PyWaffleResult>()?;
     module.add_class::<PyDotplotResult>()?;
     module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
+    module.add_class::<PyHorizonResult>()?;
+    module.add_class::<PyHorizonObservation>()?;
+    module.add_class::<PyDependenceResult>()?;
     module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyEulerResult>()?;
+    module.add_class::<PyUpsetResult>()?;
+    module.add_class::<PyStageFunnelResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
+    module.add_class::<PyCalendarResult>()?;
+    module.add_class::<PyCalendarMonthBorder>()?;
+    module.add_class::<PyCalendarYearBounds>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
+    module.add_class::<PyDataEllipseResult>()?;
+    module.add_class::<PyCovarianceEllipseResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
     module.add_class::<PyFitGroupResult>()?;
@@ -2003,11 +2369,651 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 record!(
+    PyHorizonResult,
+    "HorizonResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::HorizonResult
+);
+record!(
+    PyHorizonObservation,
+    "HorizonObservation",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::HorizonObservation
+);
+#[pymethods]
+impl PyHorizonObservation {
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn slot(&self) -> usize {
+        self.native.slot
+    }
+    #[getter]
+    fn row_id(&self) -> Option<usize> {
+        self.native.row_id
+    }
+    #[getter]
+    fn value(&self) -> f64 {
+        self.native.value
+    }
+    #[getter]
+    fn baseline(&self) -> f64 {
+        self.native.baseline
+    }
+    #[getter]
+    fn deviation(&self) -> f64 {
+        self.native.deviation
+    }
+    #[getter]
+    fn saturated(&self) -> bool {
+        self.native.saturated
+    }
+    #[getter]
+    fn thickness<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.thickness.iter().copied())
+    }
+}
+#[pymethods]
+impl PyHorizonResult {
+    #[getter]
+    fn band_width(&self) -> f64 {
+        self.native.band_width
+    }
+    #[getter]
+    fn automatic(&self) -> bool {
+        self.native.automatic
+    }
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit.as_ref().map(PyUnit::from)
+    }
+    #[getter]
+    fn difference_unit(&self) -> Option<PyUnit> {
+        self.native.difference_unit.as_ref().map(PyUnit::from)
+    }
+    #[getter]
+    fn original_x(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.original_x.as_ref().clone(),
+        }
+    }
+    #[getter]
+    fn observations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .observations()
+                .iter()
+                .cloned()
+                .map(|native| PyHorizonObservation { native }),
+        )
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+record!(
+    PyStageFunnelResult,
+    "StageFunnelResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::StageFunnelResult
+);
+#[pymethods]
+impl PyStageFunnelResult {
+    #[getter]
+    fn encoding(&self) -> &'static str {
+        self.native.encoding().as_str()
+    }
+
+    #[getter]
+    fn stages(&self) -> PyRawKeyValues {
+        PyRawKeyValues {
+            native: self.native.stages().clone(),
+        }
+    }
+
+    #[getter]
+    fn series(&self) -> Option<PyRawKeyValues> {
+        self.native
+            .series()
+            .cloned()
+            .map(|native| PyRawKeyValues { native })
+    }
+
+    #[getter]
+    fn values(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.values().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_initial(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_initial().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_previous(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_previous().clone(),
+        }
+    }
+
+    #[getter]
+    fn ratio_to_total(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.ratio_to_total().clone(),
+        }
+    }
+
+    #[getter]
+    fn top_widths(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.top_widths().clone(),
+        }
+    }
+
+    #[getter]
+    fn bottom_widths(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.bottom_widths().clone(),
+        }
+    }
+
+    #[getter]
+    fn heights(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.heights().clone(),
+        }
+    }
+
+    #[getter]
+    fn area_shares(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.area_shares().clone(),
+        }
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+record!(
+    PyDependenceResult,
+    "DependenceResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::DependenceResult
+);
+#[pymethods]
+impl PyDependenceResult {
+    #[getter]
+    fn grid(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.grid().clone(),
+        }
+    }
+    #[getter]
+    fn average_from_individual(&self) -> bool {
+        self.native.average_from_individual()
+    }
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .members()
+            .map(|groups| {
+                PyTuple::new(
+                    py,
+                    groups
+                        .iter()
+                        .map(|rows| PyTuple::new(py, rows.iter()))
+                        .collect::<PyResult<Vec<_>>>()?,
+                )
+            })
+            .transpose()
+    }
+    #[getter]
+    fn individual(&self) -> Option<PyLabeledMatrix> {
+        self.native
+            .individual()
+            .cloned()
+            .map(|native| PyLabeledMatrix { native })
+    }
+    #[getter]
+    fn average(&self) -> Option<PyNumericValues> {
+        self.native
+            .average()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn display_individual(&self) -> Option<PyLabeledMatrix> {
+        self.native
+            .display_individual()
+            .cloned()
+            .map(|native| PyLabeledMatrix { native })
+    }
+    #[getter]
+    fn display_average(&self) -> Option<PyNumericValues> {
+        self.native
+            .display_average()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .counts()
+            .cloned()
+            .map(|native| PyIntegerValues { native })
+    }
+    #[getter]
+    fn weight_sums(&self) -> Option<PyNumericValues> {
+        self.native
+            .weight_sums()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn rug_values(&self) -> Option<PyAxisValues> {
+        self.native
+            .rug_values()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+    #[getter]
+    fn rug_positions(&self) -> Option<PyAxisValues> {
+        self.native
+            .rug_positions()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+}
+record!(
     PyStackplotResult,
     "StackplotResult",
     "lichtung_plot.plots",
     lichtung_plot::plots::StackplotResult
 );
+
+record!(
+    PyEulerResult,
+    "EulerResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::EulerResult
+);
+
+#[pymethods]
+impl PyEulerResult {
+    #[getter]
+    fn set_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn region_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut tuples = Vec::with_capacity(self.native.region_keys().len());
+        for subset in self.native.region_keys() {
+            let items: Vec<Py<PyAny>> = subset
+                .iter()
+                .map(|k| key_object(py, k))
+                .collect::<PyResult<_>>()?;
+            tuples.push(PyTuple::new(py, items)?);
+        }
+        PyTuple::new(py, tuples)
+    }
+
+    #[getter]
+    fn region_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .region_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn region_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .region_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    fn members_for(&self, keys: &Bound<'_, PyAny>) -> PyResult<Option<PySourceMembers>> {
+        let parsed = super::data::access::parse_subset_key(keys)?;
+        Ok(self
+            .native
+            .members_for(&parsed)
+            .map_err(native_error)?
+            .cloned()
+            .map(|native| PySourceMembers { native }))
+    }
+
+    #[getter]
+    fn set_members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .set_members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    #[getter]
+    fn omitted_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .omitted_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn omitted_count(&self) -> usize {
+        self.native.omitted_count()
+    }
+
+    #[getter]
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
+    }
+    #[getter]
+    fn boundaries(&self) -> super::elements::PyGeometry2D {
+        super::elements::PyGeometry2D::owned(self.native.boundaries().clone())
+    }
+    #[getter]
+    fn areas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.areas())
+    }
+    #[getter]
+    fn region_error<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .region_error()
+            .map(|v| PyTuple::new(py, v))
+            .transpose()
+    }
+    #[getter]
+    fn mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerMode",
+            if self.native.mode() == lichtung_plot::plots::EulerMode::Euler {
+                "euler"
+            } else {
+                "venn"
+            },
+        )
+    }
+    #[getter]
+    fn status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use lichtung_plot::plots::EulerStatus as S;
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerStatus",
+            match self.native.status() {
+                S::Supplied => "supplied",
+                S::Schematic => "schematic",
+                S::Tolerance => "tolerance",
+                S::IterationLimit => "iteration_limit",
+                S::Stalled => "stalled",
+                S::Infeasible => "infeasible",
+            },
+        )
+    }
+    #[getter]
+    fn iterations(&self) -> usize {
+        self.native.iterations()
+    }
+    #[getter]
+    fn approximate(&self) -> bool {
+        self.native.approximate()
+    }
+    #[getter]
+    fn geometry_error(&self) -> f64 {
+        self.native.geometry_error()
+    }
+    #[getter]
+    fn stress(&self) -> Option<f64> {
+        self.native.stress()
+    }
+    #[getter]
+    fn diag_error(&self) -> Option<f64> {
+        self.native.diag_error()
+    }
+}
+
+record!(
+    PyUpsetResult,
+    "UpsetResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::UpsetResult
+);
+
+#[pymethods]
+impl PyUpsetResult {
+    #[getter]
+    fn set_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn intersection_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut tuples = Vec::with_capacity(self.native.intersection_keys().len());
+        for subset in self.native.intersection_keys() {
+            let items: Vec<Py<PyAny>> = subset
+                .iter()
+                .map(|k| key_object(py, k))
+                .collect::<PyResult<_>>()?;
+            tuples.push(PyTuple::new(py, items)?);
+        }
+        PyTuple::new(py, tuples)
+    }
+
+    #[getter]
+    fn intersection_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .intersection_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn intersection_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .intersection_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn set_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .set_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn set_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .set_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn population_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .population_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn population_mass(&self) -> Option<f64> {
+        self.native.population_mass()
+    }
+
+    #[getter]
+    fn union_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .union_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn union_mass(&self) -> Option<f64> {
+        self.native.union_mass()
+    }
+
+    #[getter]
+    fn outside_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .outside_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn outside_mass(&self) -> Option<f64> {
+        self.native.outside_mass()
+    }
+
+    #[getter]
+    fn member_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .member_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn displayed(&self) -> PyBooleanValues {
+        PyBooleanValues {
+            native: self.native.displayed().clone(),
+        }
+    }
+
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    fn members_for(&self, keys: &Bound<'_, PyAny>) -> PyResult<Option<PySourceMembers>> {
+        let parsed = super::data::access::parse_subset_key(keys)?;
+        Ok(self
+            .native
+            .members_for(&parsed)
+            .map_err(native_error)?
+            .cloned()
+            .map(|native| PySourceMembers { native }))
+    }
+
+    #[getter]
+    fn set_members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .set_members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    #[getter]
+    fn omitted_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .omitted_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn omitted_count(&self) -> usize {
+        self.native.omitted_count()
+    }
+
+    #[getter]
+    fn intersection_mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionMode",
+            self.native.intersection_mode().as_str(),
+        )
+    }
+
+    #[getter]
+    fn sort_by(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionSort",
+            self.native.sort_by().as_str(),
+        )
+    }
+
+    #[getter]
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
+    }
+}
 #[pymethods]
 impl PyStackplotResult {
     #[getter]
@@ -2190,5 +3196,470 @@ impl PyStackSpan {
         PyStackNode {
             native: self.native.right.clone(),
         }
+    }
+}
+
+record!(
+    PyCalendarMonthBorder,
+    "CalendarMonthBorder",
+    "lichtung_plot.plots",
+    CalendarMonthBorder
+);
+#[pymethods]
+impl PyCalendarMonthBorder {
+    #[getter]
+    fn year(&self) -> i32 {
+        self.native.year()
+    }
+
+    #[getter]
+    fn month(&self) -> u8 {
+        self.native.month()
+    }
+
+    #[getter]
+    fn points<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.points().iter().copied())
+    }
+}
+
+record!(
+    PyCalendarYearBounds,
+    "CalendarYearBounds",
+    "lichtung_plot.plots",
+    CalendarYearBounds
+);
+#[pymethods]
+impl PyCalendarYearBounds {
+    #[getter]
+    fn year(&self) -> i32 {
+        self.native.year()
+    }
+
+    #[getter]
+    fn weeks(&self) -> u8 {
+        self.native.weeks()
+    }
+
+    #[getter]
+    fn first_date(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        date_object(py, self.native.first_date())
+    }
+
+    #[getter]
+    fn last_date(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        date_object(py, self.native.last_date())
+    }
+
+    #[getter]
+    fn observed_days(&self) -> usize {
+        self.native.observed_days()
+    }
+
+    #[getter]
+    fn missing_days(&self) -> usize {
+        self.native.missing_days()
+    }
+}
+
+record!(
+    PyCalendarResult,
+    "CalendarResult",
+    "lichtung_plot.plots",
+    CalendarResult
+);
+#[pymethods]
+impl PyCalendarResult {
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let items = self
+            .native
+            .dates()
+            .iter()
+            .map(|&d| date_object(py, d))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, items)
+    }
+
+    #[getter]
+    fn year<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.year().iter().copied())
+    }
+
+    #[getter]
+    fn week<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.week().iter().copied())
+    }
+
+    #[getter]
+    fn weekday<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.weekday().iter().copied())
+    }
+
+    #[getter]
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.values().iter().copied())
+    }
+
+    #[getter]
+    fn valid_counts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.valid_counts().iter().copied())
+    }
+
+    #[getter]
+    fn states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.states().iter().map(|s| s.as_str()))
+    }
+
+    #[getter]
+    fn years<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.years().iter().copied())
+    }
+
+    #[getter]
+    fn empty_years<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.empty_years().iter().copied())
+    }
+
+    #[getter]
+    fn year_bounds<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .year_bounds()
+                .iter()
+                .copied()
+                .map(|native| PyCalendarYearBounds { native }),
+        )
+    }
+
+    #[getter]
+    fn month_borders<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .month_borders()
+                .iter()
+                .cloned()
+                .map(|native| PyCalendarMonthBorder { native }),
+        )
+    }
+
+    #[getter]
+    fn week_start(&self) -> &'static str {
+        self.native.week_start().as_str()
+    }
+
+    #[getter]
+    fn aggregate(&self) -> Option<&'static str> {
+        self.native
+            .aggregate()
+            .map(lichtung_plot::plots::CalendarAggregate::as_str)
+    }
+
+    #[getter]
+    fn timezone(&self) -> Option<PyTimeZone> {
+        self.native
+            .timezone()
+            .cloned()
+            .map(|native| PyTimeZone { native })
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit().cloned().map(PyUnit)
+    }
+
+    fn members(&self, index: usize) -> Option<PySourceMembers> {
+        self.native
+            .members(index)
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+}
+
+record!(
+    PyCovarianceEllipseResult,
+    "CovarianceEllipseResult",
+    "lichtung_plot.stats",
+    std::sync::Arc<lichtung_plot::stats::CovarianceEllipseResult>
+);
+#[pymethods]
+impl PyCovarianceEllipseResult {
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+    fn members(&self) -> Option<PySourceMembers> {
+        self.native
+            .members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn method(&self) -> &'static str {
+        self.native.method().name()
+    }
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn center(&self) -> (f64, f64) {
+        self.native.center.into()
+    }
+    #[getter]
+    fn covariance(&self) -> [(f64, f64); 2] {
+        self.native.covariance.map(Into::into)
+    }
+    #[getter]
+    fn semi_axes(&self) -> (f64, f64) {
+        self.native.semi_axes.into()
+    }
+    #[getter]
+    fn direction(&self) -> (f64, f64) {
+        self.native.direction.into()
+    }
+    #[getter]
+    fn n_std(&self) -> f64 {
+        self.native.n_std
+    }
+    #[getter]
+    fn n(&self) -> Option<usize> {
+        self.native.n
+    }
+    #[getter]
+    fn slots(&self) -> Vec<usize> {
+        self.native.slots.clone()
+    }
+    #[getter]
+    fn rows(&self) -> Vec<usize> {
+        self.native.rows.clone()
+    }
+    #[getter]
+    fn pairs(&self) -> Vec<(f64, f64)> {
+        self.native.pairs.iter().copied().map(Into::into).collect()
+    }
+    #[getter]
+    fn weights(&self) -> Option<Vec<f64>> {
+        self.native.weights.clone()
+    }
+    #[getter]
+    fn units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
+    }
+    #[getter]
+    fn covariance_units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .covariance_units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
+    }
+}
+record!(
+    PyConfusionResult,
+    "ConfusionResult",
+    "lichtung_plot.plots",
+    lichtung_plot::ConfusionResult
+);
+#[pymethods]
+impl PyConfusionResult {
+    #[getter]
+    fn labels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        super::data::key_tuple(py, self.native.labels())
+    }
+    #[getter]
+    fn counts(&self) -> Option<super::data::PyNdArray> {
+        self.native.counts().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::IntegerD2(v.clone()),
+        })
+    }
+    #[getter]
+    fn mass(&self) -> Option<super::data::PyNdArray> {
+        self.native.mass().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(v.clone()),
+        })
+    }
+    #[getter]
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
+    }
+    #[getter]
+    fn proportions(&self) -> Option<super::data::PyNdArray> {
+        self.native.proportions().map(|v| super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(v.clone()),
+        })
+    }
+    #[getter]
+    fn normalized_by(&self) -> Option<&'static str> {
+        use lichtung_plot::ConfusionNormalization as N;
+        match self.native.normalized_by() {
+            N::None => None,
+            N::True => Some("true"),
+            N::Pred => Some("pred"),
+            N::All => Some("all"),
+        }
+    }
+    #[getter]
+    fn denominators<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        use lichtung_plot::ConfusionDenominator as D;
+        let values = self
+            .native
+            .denominators()
+            .iter()
+            .map(|d| match d {
+                None => Ok(py.None()),
+                Some(D::Count(n)) => integer_object(py, n),
+                Some(D::Mass(m)) => Ok(m.into_pyobject(py)?.into_any().unbind()),
+                Some(D::ScaledMass { scale, multiple }) => {
+                    Ok((scale, multiple).into_pyobject(py)?.into_any().unbind())
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, values)
+    }
+    fn is_valid(&self, row: usize, column: usize) -> Option<bool> {
+        self.native.is_valid([row, column])
+    }
+    fn members<'py>(
+        &self,
+        py: Python<'py>,
+        row: usize,
+        column: usize,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .members([row, column])
+            .map(|v| PyTuple::new(py, v.iter().copied()))
+            .transpose()
+    }
+}
+
+record!(
+    PyDataEllipseResult,
+    "DataEllipseResult",
+    "lichtung_plot.stats",
+    std::sync::Arc<lichtung_plot::stats::DataEllipseResult>
+);
+#[pymethods]
+impl PyDataEllipseResult {
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+    fn members(&self) -> Option<PySourceMembers> {
+        self.native
+            .members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn method(&self) -> &'static str {
+        self.native.method().name()
+    }
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn center(&self) -> (f64, f64) {
+        self.native.center.into()
+    }
+    #[getter]
+    fn shape(&self) -> Option<[(f64, f64); 2]> {
+        self.native.shape.map(|matrix| matrix.map(Into::into))
+    }
+    #[getter]
+    fn semi_axes(&self) -> (f64, f64) {
+        self.native.semi_axes.into()
+    }
+    #[getter]
+    fn direction(&self) -> (f64, f64) {
+        self.native.direction.into()
+    }
+    #[getter]
+    fn level(&self) -> Option<f64> {
+        self.native.spec.level()
+    }
+    #[getter]
+    fn n(&self) -> Option<usize> {
+        self.native.n
+    }
+    #[getter]
+    fn slots(&self) -> Vec<usize> {
+        self.native.slots.clone()
+    }
+    #[getter]
+    fn rows(&self) -> Vec<usize> {
+        self.native.rows.clone()
+    }
+    #[getter]
+    fn pairs(&self) -> Vec<(f64, f64)> {
+        self.native.pairs.iter().copied().map(Into::into).collect()
+    }
+    #[getter]
+    fn weights(&self) -> Option<Vec<f64>> {
+        self.native.weights.clone()
+    }
+    #[getter]
+    fn units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
+    }
+    #[getter]
+    fn shape_units(&self) -> Option<Vec<Option<PyUnit>>> {
+        self.native
+            .shape_units
+            .as_ref()
+            .map(|u| u.iter().map(|v| v.as_ref().map(Into::into)).collect())
+    }
+    #[getter]
+    fn radius_unit(&self) -> Option<PyUnit> {
+        self.native.radius_unit.as_ref().map(Into::into)
+    }
+    #[getter]
+    fn radius(&self) -> Option<f64> {
+        self.native.spec.radius()
+    }
+    #[getter]
+    fn nu(&self) -> Option<f64> {
+        self.native.spec.solver().map(|s| s.0)
+    }
+    #[getter]
+    fn tolerance(&self) -> Option<f64> {
+        self.native.spec.solver().map(|s| s.1)
+    }
+    #[getter]
+    fn max_iterations(&self) -> Option<usize> {
+        self.native.spec.solver().map(|s| s.2)
+    }
+    #[getter]
+    fn df(&self) -> Option<(usize, usize)> {
+        self.native.df
+    }
+    #[getter]
+    fn factor(&self) -> Option<f64> {
+        self.native.factor
+    }
+    #[getter]
+    fn iterations(&self) -> Option<usize> {
+        self.native.iterations
+    }
+    #[getter]
+    fn converged(&self) -> Option<bool> {
+        self.native.converged
     }
 }

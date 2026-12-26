@@ -19,7 +19,7 @@ fn supported_target(element: &Element, property: AestheticProperty) -> bool {
                 | AestheticProperty::PointColor
         ),
         ElementKind::Line { .. } => property == AestheticProperty::StrokePaint,
-        ElementKind::Ribbon { .. } => matches!(
+        ElementKind::Ribbon { .. } | ElementKind::Crossbar { .. } => matches!(
             property,
             AestheticProperty::StrokePaint | AestheticProperty::FillPaint
         ),
@@ -35,16 +35,18 @@ fn target_material_enabled(element: &Element, property: AestheticProperty) -> bo
                     || matches!(element.point_outline, StyleOverride::Inherited)
                         && matches!(element.stroke, StyleOverride::Disabled))
             }
-            ElementKind::Line { .. } | ElementKind::Ribbon { .. } => {
-                !matches!(element.stroke, StyleOverride::Disabled)
-            }
+            ElementKind::Line { .. }
+            | ElementKind::Ribbon { .. }
+            | ElementKind::Crossbar { .. } => !matches!(element.stroke, StyleOverride::Disabled),
             _ => false,
         },
         AestheticProperty::FillPaint | AestheticProperty::PointColor => {
             !matches!(element.fill, StyleOverride::Disabled)
                 && matches!(
                     element.kind,
-                    ElementKind::Point { .. } | ElementKind::Ribbon { .. }
+                    ElementKind::Point { .. }
+                        | ElementKind::Ribbon { .. }
+                        | ElementKind::Crossbar { .. }
                 )
         }
         _ => false,
@@ -60,7 +62,7 @@ pub(super) fn element_reads_property(
     match property {
         AestheticProperty::StrokePaint => match &element.kind {
             ElementKind::Line { .. } => !matches!(element.stroke, StyleOverride::Disabled),
-            ElementKind::Ribbon { .. } => {
+            ElementKind::Ribbon { .. } | ElementKind::Crossbar { .. } => {
                 if matches!(element.stroke, StyleOverride::Disabled) {
                     return false;
                 }
@@ -90,7 +92,9 @@ pub(super) fn element_reads_property(
             }
             matches!(
                 &element.kind,
-                ElementKind::Point { .. } | ElementKind::Ribbon { .. }
+                ElementKind::Point { .. }
+                    | ElementKind::Ribbon { .. }
+                    | ElementKind::Crossbar { .. }
             )
         }
         AestheticProperty::PointColor => {

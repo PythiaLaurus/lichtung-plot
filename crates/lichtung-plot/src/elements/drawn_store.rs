@@ -166,6 +166,8 @@ pub(crate) struct ScatterPointMeta {
     pub(crate) member_key: Option<MemberKey>,
     /// Transient original numeric data coordinate for `render_for_picking()`; never stored in `Output`.
     pub(crate) data_pos: Option<(f64, f64)>,
+    /// Optional explicit semantic role when one element emits multiple roles (e.g. Crossbar `BoxBody` + `MiddleLine`).
+    pub(crate) role: Option<crate::elements::ElementRole>,
 }
 
 impl ScatterPointMeta {
@@ -189,6 +191,7 @@ impl ScatterPointMeta {
             group_key: None,
             member_key: None,
             data_pos: None,
+            role: None,
         }
     }
 
@@ -200,6 +203,7 @@ impl ScatterPointMeta {
             group_key: Some(group_key),
             member_key: None,
             data_pos: None,
+            role: None,
         }
     }
 
@@ -218,6 +222,12 @@ impl ScatterPointMeta {
     #[must_use]
     pub(crate) const fn with_data_pos(mut self, data_pos: Option<(f64, f64)>) -> Self {
         self.data_pos = data_pos;
+        self
+    }
+
+    #[must_use]
+    pub(crate) const fn with_role(mut self, role: crate::elements::ElementRole) -> Self {
+        self.role = Some(role);
         self
     }
 
@@ -299,6 +309,7 @@ pub(crate) struct MemberSpan {
     pub(crate) row_id: Option<usize>,
     pub(crate) group_id: Option<u32>,
     pub(crate) member_id: Option<u32>,
+    pub(crate) role: Option<crate::elements::ElementRole>,
 }
 
 /// Hidden text may never reach font admission. Keep its effective size and
@@ -383,6 +394,7 @@ impl MemberSpanRecorder {
                 && last.row_id == meta.row_id
                 && last.group_id == group_id
                 && last.member_id == member_id
+                && last.role == meta.role
             {
                 last.end = e32;
                 return Ok(());
@@ -398,6 +410,7 @@ impl MemberSpanRecorder {
             row_id: meta.row_id,
             group_id,
             member_id,
+            role: meta.role,
         });
         Ok(())
     }
@@ -515,6 +528,7 @@ impl CompactScatterBatch {
                 row_id,
                 group_id,
                 member_id,
+                role: None,
             })
     }
 

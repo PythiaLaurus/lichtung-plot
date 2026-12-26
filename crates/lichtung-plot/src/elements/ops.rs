@@ -158,6 +158,7 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Timeline => out.push((R::TimelineSpan, None, 0)),
+        PlotKind::DataEllipse | PlotKind::CovarianceEllipse => out.push((R::Ellipse, None, 0)),
         PlotKind::Ohlc => {
             out.push((R::Wick, None, 0));
             match desc.ohlc_style_spec() {
@@ -169,6 +170,10 @@ pub(crate) fn active_primary_children_in(
             }
         }
         PlotKind::Dotplot => out.push((R::Point, None, 0)),
+        PlotKind::Horizon => {
+            out.push((R::ReferenceLine, None, 0));
+            out.push((R::Area, None, 0));
+        }
         PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween => {
             out.push((R::Area, None, 0));
         }
@@ -226,6 +231,19 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
+        PlotKind::PartialDependence => {
+            if let PlotInput::PartialDependence(input) = p.input.as_ref() {
+                if input.display() != crate::plots::DependenceDisplay::Average {
+                    out.push((R::Line, None, 0));
+                }
+                if input.display() != crate::plots::DependenceDisplay::Individual {
+                    out.push((R::Line, None, 1));
+                }
+                if input.rug.is_some() {
+                    out.push((R::Rug, None, 0));
+                }
+            }
+        }
         PlotKind::SummaryLine => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
@@ -244,10 +262,19 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Area, None, 0));
             }
         }
-        PlotKind::Step | PlotKind::LinePath => {
+        PlotKind::Step => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
+            }
+        }
+        PlotKind::LinePath => {
+            out.push((R::Line, None, 0));
+            if p.markers_visible {
+                out.push((R::Point, None, 0));
+            }
+            if p.normal_band.is_some() {
+                out.push((R::Band, None, 0));
             }
         }
         PlotKind::Trajectory => {
@@ -308,9 +335,9 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::ReferenceLine, None, 0));
             }
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             out.push((R::Cell, None, 0));
-            if p.heatmap_annotations {
+            if desc.heatmap_annotations_spec() {
                 out.push((R::DataLabel, None, 0));
             }
             if heatmap_has_missing_cells(desc) {
@@ -318,6 +345,15 @@ pub(crate) fn active_primary_children_in(
             }
             if !p.heatmap_null_row_annotations.is_empty() {
                 out.push((R::MissingRow, None, 0));
+            }
+        }
+        PlotKind::CalendarHeatmap => {
+            out.push((R::Cell, None, 0));
+            if p.calendar_show_values {
+                out.push((R::DataLabel, None, 0));
+            }
+            if p.calendar_month_borders {
+                out.push((R::Path, None, 0));
             }
         }
         PlotKind::Bar => {
@@ -334,6 +370,9 @@ pub(crate) fn active_primary_children_in(
             if has_intervals {
                 out.push((R::ErrorBar, None, 0));
                 out.push((R::ErrorCap, None, 0));
+            }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
             }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
@@ -357,12 +396,18 @@ pub(crate) fn active_primary_children_in(
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
             }
         }
         PlotKind::StackedBar => {
             out.push((R::Bar, None, 0));
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
             }
@@ -371,6 +416,9 @@ pub(crate) fn active_primary_children_in(
             out.push((R::Bar, None, 0));
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
+            }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
             }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
@@ -517,6 +565,7 @@ pub(crate) fn active_primary_children_in(
                 }
             }
         },
+        PlotKind::Waffle => out.push((R::Cell, None, 0)),
         PlotKind::Waterfall => {
             out.push((R::Bar, None, 0));
             if desc.row_count() > 1 {
@@ -525,6 +574,39 @@ pub(crate) fn active_primary_children_in(
             // Waterfall always draws base and terminal reference lines and labels.
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
+        }
+        PlotKind::Euler => {
+            out.push((R::Polygon, None, 0));
+            out.push((R::Path, None, 0));
+            if matches!(desc.payload.input.as_ref(),crate::input::PlotInput::Euler{spec,..} if spec.region_labels)
+            {
+                out.push((R::DataLabel, None, 0));
+            }
+        }
+        PlotKind::Upset => {
+            out.push((R::Bar, Some(ElementSide::Upper), 0));
+            out.push((R::Bar, Some(ElementSide::Left), 0));
+            out.push((R::Point, None, 0));
+            out.push((R::Connector, None, 0));
+        }
+        PlotKind::StageFunnel => {
+            out.push((R::FunnelStage, None, 0));
+            if desc.stage_funnel_connectors() && desc.row_count() > 1 {
+                out.push((R::Connector, None, 0));
+            }
+            if desc.stage_funnel_show_values() || !desc.stage_funnel_percent_labels().is_empty() {
+                out.push((R::DataLabel, None, 0));
+            }
+        }
+        PlotKind::Indicator => {
+            if let Some(input) = desc.indicator_input() {
+                if input.has_number() {
+                    out.push((R::IndicatorNumber, None, 0));
+                }
+                if input.has_delta() {
+                    out.push((R::IndicatorDelta, None, 0));
+                }
+            }
         }
         PlotKind::Drawing | PlotKind::Table => {}
     }
@@ -626,6 +708,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Whisker
         | R::WhiskerCap
         | R::Median
+        | R::MiddleLine
         | R::ErrorBar
         | R::ErrorCap
         | R::LimitMarker
@@ -690,6 +773,18 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
+        R::Ellipse => {
+            let mut fields = editable_fields_for_role(R::Polygon);
+            fields.extend(editable_fields_for_role(R::Line));
+            fields.extend([
+                F::PointColor,
+                F::PointSize,
+                F::PointShape,
+                F::PointAlpha,
+                F::PointOutline,
+            ]);
+            fields
+        }
         R::CandleBody => vec![
             F::Fill,
             F::FillColor,
@@ -779,7 +874,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Area
         | R::Band
         | R::DensityFill
-        | R::ReferenceBand => {
+        | R::ReferenceBand
+        | R::FunnelStage => {
             vec![
                 F::Fill,
                 F::FillColor,
@@ -864,7 +960,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::PlacementOffset,
             F::Clip,
         ],
-        R::DataLabel | R::StatusLabel => vec![
+        R::DataLabel | R::StatusLabel | R::IndicatorNumber | R::IndicatorDelta => vec![
             F::TextColor,
             F::TextAlpha,
             F::FontSize,
@@ -947,6 +1043,13 @@ pub(crate) fn editable_fields_for_primary_role(
         fields.push(F::Text);
         fields.retain(|f| *f != F::PathEffects);
     }
+    if role == ElementRole::DataLabel
+        && desc
+            .bar_labels_spec()
+            .is_some_and(crate::plots::BarLabels::has_authored_text)
+    {
+        fields.push(F::Text);
+    }
     // Primary scientific points do not own box/point-placement anchors.
     if matches!(
         role,
@@ -964,7 +1067,7 @@ pub(crate) fn editable_fields_for_primary_role(
     // Primary `Line` roles on scientific plots never carry line_alpha unless admitted, and
     // constructor-owned color sources protect declaration-level color replacement.
     if !is_member_selected {
-        if desc.kind == PlotKind::Heatmap && role == ElementRole::Cell {
+        if desc.kind.uses_heatmap() && role == ElementRole::Cell {
             fields.retain(|f| {
                 !matches!(f, F::Fill | F::FillColor | F::FillPattern | F::HatchSpacing)
             });
@@ -982,7 +1085,9 @@ pub(crate) fn editable_fields_for_primary_role(
             fields.retain(|f| *f != F::PointColor);
         }
     }
-    if desc.kind == PlotKind::Waterfall && role == ElementRole::Connector {
+    if matches!(desc.kind, PlotKind::Waterfall | PlotKind::StageFunnel)
+        && role == ElementRole::Connector
+    {
         fields.retain(|f| *f != F::LineAlpha);
     }
     if desc.kind == PlotKind::Qq && role == ElementRole::ReferenceLine {
@@ -1031,6 +1136,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::Whisker
         | R::WhiskerCap
         | R::Median
+        | R::MiddleLine
         | R::ErrorBar
         | R::ErrorCap
         | R::ReferenceLine
@@ -1045,9 +1151,18 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
+        R::Ellipse => vec![G::Polygon, G::Line, G::Segment, G::Point],
         R::TimelineSpan | R::CandleBody => vec![G::Rectangle, G::Segment],
-        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
-        R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
+        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill | R::FunnelStage => {
+            vec![G::Polygon]
+        }
+        R::Text
+        | R::PanelTag
+        | R::PathText
+        | R::DataLabel
+        | R::StatusLabel
+        | R::IndicatorNumber
+        | R::IndicatorDelta => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::ScaleBar => vec![G::Segment, G::Text],
         R::Bracket | R::Significance => vec![G::Path, G::Text],
@@ -1056,36 +1171,58 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     }
 }
 
-pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind> {
+pub(crate) fn member_kinds_for_primary(
+    desc: &PlotDescription,
+    role: ElementRole,
+) -> Vec<MemberKind> {
     use ElementRole as R;
     use MemberKind as M;
-    match (kind, role) {
+    match (desc.kind(), role) {
+        (PlotKind::Horizon, R::Area) => desc
+            .payload
+            .horizon
+            .width
+            .map(|_| M::Level)
+            .into_iter()
+            .collect(),
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
-        (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
+        (
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::CalendarHeatmap,
+            R::Cell | R::DataLabel | R::MissingMark,
+        )
+        | (PlotKind::Upset, R::Point) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
+        (PlotKind::Waffle, R::Cell) => match desc.input_ref() {
+            PlotInput::Waffle(crate::plots::WaffleInput::Counts { .. }) => {
+                vec![M::Aggregate, M::Repeat]
+            }
+            _ => vec![M::Aggregate],
+        },
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
-        (PlotKind::Boxplot, R::Mean)
+        (PlotKind::DataEllipse | PlotKind::CovarianceEllipse, R::Ellipse)
+        | (PlotKind::Boxplot, R::Mean)
         | (PlotKind::Violin, R::Mean | R::Extrema)
         | (PlotKind::Boxenplot, R::Median)
-        | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
-        (
+        | (PlotKind::Ridgeline, R::DensityFill)
+        | (
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
-        ) => {
-            vec![M::Aggregate]
-        }
+        )
+        | (PlotKind::Euler, R::Polygon | R::Path | R::DataLabel)
+        | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
         (
             PlotKind::Bar
             | PlotKind::HorizontalBar
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar,
-            R::Bar,
+            R::Bar | R::DataLabel,
         ) => {
             vec![M::Aggregate, M::Index]
         }
-        (PlotKind::Waterfall, R::Bar | R::Connector) => vec![M::Stage],
+        (PlotKind::Waterfall, R::Bar | R::Connector)
+        | (PlotKind::StageFunnel, R::FunnelStage | R::Connector | R::DataLabel) => vec![M::Stage],
         (PlotKind::PointInterval, R::ErrorBar) => {
             vec![M::Level, M::Interval, M::Index]
         }
@@ -1095,6 +1232,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         }
         (
             PlotKind::Line
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Step
             | PlotKind::LinePath
@@ -1104,8 +1242,9 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
-        (PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
-        (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
+        (PlotKind::LinePath, R::Band) => vec![M::Segment, M::Interval],
+        (PlotKind::Regression, R::Band) => vec![M::Interval],
+        (PlotKind::Heatmap | PlotKind::ConfusionMatrix, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
             vec![M::Level]
@@ -1193,6 +1332,7 @@ fn primary_group_columns(
         PlotKind::Line
             | PlotKind::Step
             | PlotKind::LinePath
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::Ribbon
             | PlotKind::FillBetween
@@ -1230,6 +1370,8 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Dotplot
+            | PlotKind::DataEllipse
+            | PlotKind::CovarianceEllipse
             | PlotKind::Timeline
             | PlotKind::SummaryLine
     )
@@ -1256,9 +1398,61 @@ impl AuthoredLayer {
     }
 }
 
+fn child_group_keys(
+    desc: &PlotDescription,
+    role: ElementRole,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    let PlotInput::Euler { membership, .. } = desc.input_ref() else {
+        return primary_group_keys(desc);
+    };
+    let keys = membership.set_keys();
+    if keys.len() > 10 {
+        return (vec![], vec![]);
+    }
+    let (name, groups) = if role == ElementRole::Path {
+        (
+            "set",
+            keys.iter()
+                .flatten()
+                .cloned()
+                .map(GroupKey::single)
+                .collect(),
+        )
+    } else {
+        let groups = (1..1usize << keys.len())
+            .map(|mask| {
+                let subset = keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, k)| {
+                        if mask & (1 << i) == 0 {
+                            None
+                        } else {
+                            k.cloned()
+                        }
+                    })
+                    .collect();
+                GroupKey::single(RawKey::Tuple(subset))
+            })
+            .collect();
+        ("region", groups)
+    };
+    (vec![GroupDimensionRef::Named(RawKey::from(name))], groups)
+}
+
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if let PlotInput::PartialDependence(input) = desc.input_ref() {
+        if let Some(ice) = &input.ice {
+            return (
+                vec![GroupDimensionRef::from(ice.row_ids().name())],
+                (0..ice.shape()[0])
+                    .map(|i| GroupKey::single(ice.key(i)))
+                    .collect(),
+            );
+        }
+    }
     if let Some(groups) = sample_groups(desc) {
         return observed_group_keys(&groups.columns());
     }
@@ -1457,6 +1651,25 @@ fn validate_member_key_payload(
                             "waterfall stage {stage_key:?} is not present in bound labels"
                         )));
                     }
+                } else if let PlotInput::StageFunnel { stage, series, .. } =
+                    src.payload.input.as_ref()
+                {
+                    let found = (0..stage.len()).any(|i| {
+                        stage.key_at(i).as_ref() == Some(stage_key)
+                            && mk.group_key().is_none_or(|group| {
+                                series
+                                    .as_ref()
+                                    .and_then(|s| s.key_at(i))
+                                    .map(GroupKey::single)
+                                    .as_ref()
+                                    == Some(group)
+                            })
+                    });
+                    if !found {
+                        return Err(unknown_key_error(format!(
+                            "stage_funnel stage {stage_key:?} is not present in bound stages"
+                        )));
+                    }
                 }
             }
         }
@@ -1469,6 +1682,43 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(PlotInput::Euler { membership, .. }) =
+                subject.map(PlotDescription::input_ref)
+            {
+                let boundary = matches!(
+                    target,
+                    ResolvedTarget::PrimaryChild {
+                        role: ElementRole::Path,
+                        ..
+                    } | ResolvedTarget::ScientificChild {
+                        role: ElementRole::Path,
+                        ..
+                    }
+                );
+                let known = match gk.get_single() {
+                    Some(k) if boundary => membership.set_keys().iter().any(|v| v == Some(k)),
+                    Some(RawKey::Tuple(parts)) if !parts.is_empty() => {
+                        let mut ordered = membership.set_keys().iter();
+                        parts.iter().all(|part| ordered.any(|v| v == Some(part)))
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return Err(unknown_key_error(format!(
+                        "unknown Euler set or region {gk:?}"
+                    )));
+                }
+            }
+            if let Some(PlotInput::Waffle(input)) = subject.map(PlotDescription::input_ref) {
+                if gk.get_single().is_some_and(|key| {
+                    (0..input.len()).any(|i| input.categories().key_at(i).as_ref() == Some(key))
+                }) {
+                    return Ok(());
+                }
+                return Err(Error::Data(
+                    format!("waffle: unknown category {gk:?}").into(),
+                ));
+            }
             let known = if let Some(source) = subject.filter(|s| {
                 matches!(
                     s.input_ref(),
@@ -1545,7 +1795,16 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
-            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Violin) {
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Horizon) {
+                if !src.payload.horizon.contains(lv)
+                    || src.group_col().is_some() != mk.group_key().is_some()
+                    || mk
+                        .group_key()
+                        .is_some_and(|group| !group_keys.contains(group))
+                {
+                    return Err(unknown_key_error("horizon: select a declared (sign, lower magnitude, upper magnitude) level with its original group; automatic boundaries are preparation-only"));
+                }
+            } else if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Violin) {
                 let spec = src.violin_spec();
                 let Some(gk) = mk.group_key() else {
                     return Err(unknown_key_error(
@@ -1725,8 +1984,50 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(PlotInput::Waffle(input)) = src_desc.map(PlotDescription::input_ref) {
+                let key = match base {
+                    crate::elements::RepeatBase::Member(m) if m.group_key().is_none() => {
+                        match m.value() {
+                            V::Aggregate(g) => g.get_single(),
+                            _ => None,
+                        }
+                    }
+                    crate::elements::RepeatBase::RowId(_)
+                    | crate::elements::RepeatBase::Member(_) => None,
+                };
+                if key
+                    .and_then(|k| input.exact_count_for_key(k))
+                    .transpose()?
+                    .is_none_or(|n| *ordinal >= n)
+                {
+                    return Err(Error::Data(format!("waffle: repeat {ordinal} requires a supplied count and an in-range category ordinal").into()));
+                }
+            }
             if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Dotplot) {
                 validate_dotplot_repeat_key(src, base, *ordinal)?;
+            }
+        }
+        V::Segment(start, end)
+            if src_desc_for_member().is_some_and(|src| src.payload.path_color.is_some()) =>
+        {
+            let src = src_desc_for_member().expect("path source");
+            let key = |i| {
+                RawKey::from(
+                    src.source_row_map()
+                        .and_then(|rows| rows.get(i))
+                        .unwrap_or_else(|| src.observation_slot(i)),
+                )
+            };
+            if !src.path_pairs()?.iter().any(|&[a, b]| {
+                key(a) == *start
+                    && key(b) == *end
+                    && mk
+                        .group_key()
+                        .is_none_or(|group| primary_row_group_key(src, a).as_ref() == Some(group))
+            }) {
+                return Err(unknown_key_error(format!(
+                    "unknown path segment {start:?} to {end:?}"
+                )));
             }
         }
         V::Interval(_, _) | V::Segment(_, _) => {}
@@ -1860,6 +2161,23 @@ fn validate_dotplot_repeat_key(
 }
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
+
+fn authored_leaf_data(
+    layer: &AuthoredLayer,
+    el: &Element,
+    owner: &ElementRef,
+    host: &PlotDescription,
+) -> Vec<DataValue> {
+    let mut values = authored_layer_data(layer, owner, Some(host));
+    if layer.elements.len() != 1 || layer.elements.first().is_some_and(|leaf| leaf.id != el.id) {
+        values.extend(crate::builder::data_access::inline_geometry(
+            el,
+            Some(owner),
+            layer.source_rows.as_ref(),
+        ));
+    }
+    values
+}
 
 pub(crate) fn authored_layer_data(
     layer: &AuthoredLayer,
@@ -3187,7 +3505,10 @@ fn primary_child_record(
         let enc = p.alpha.get(AlphaTarget::Point);
         rec.point_alpha = (!enc.is_theme()).then(|| enc.clone());
     }
-    if desc.alpha_role_ownership(AlphaTarget::Line) == AlphaRoleOwnership::SingleRole(role) {
+    if desc.alpha_role_ownership(AlphaTarget::Line) == AlphaRoleOwnership::SingleRole(role)
+        && !(desc.kind == PlotKind::PartialDependence
+            && p.primary_child_ids.get(role, side, 1) == Some(instance))
+    {
         let enc = p.alpha.get(AlphaTarget::Line);
         rec.line_alpha = (!enc.is_theme()).then(|| enc.clone());
     }
@@ -3202,6 +3523,9 @@ fn primary_child_record(
         }
     }
 
+    if role == ElementRole::Line && rec.line_color.is_none() {
+        rec.line_color = p.path_color.as_ref().map(|input| input.channel().clone());
+    }
     // Authoritative Scatter point channels and sole-child path effects.
     if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip) && role == ElementRole::Point {
         rec.point_color.clone_from(&p.point_color);
@@ -3841,12 +4165,12 @@ pub(crate) fn validate_selection(
             primary_group_keys(desc).1,
             vec![MemberKind::Index],
         ),
-        ResolvedTarget::PrimaryChild { role, .. } => (
+        ResolvedTarget::PrimaryChild { role, instance, .. } => (
             desc.source_row_map(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
-            primary_group_keys(desc).1,
-            member_kinds_for_primary(desc.kind, *role),
+            primary_child_groups(desc, *role, instance).1,
+            member_kinds_for_primary(desc, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
             let l = &desc.payload.point_layers[*vec_index];
@@ -3922,7 +4246,10 @@ pub(crate) fn validate_selection(
             )
         }
         ResolvedTarget::ScientificChild {
-            vec_index, role, ..
+            vec_index,
+            role,
+            instance,
+            ..
         } => {
             let sci = desc.payload.added_layers[*vec_index]
                 .as_scientific()
@@ -3931,8 +4258,8 @@ pub(crate) fn validate_selection(
                 sci.source.source_row_map(),
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
-                primary_group_keys(&sci.source).1,
-                member_kinds_for_primary(sci.source.kind, *role),
+                primary_child_groups(&sci.source, *role, instance).1,
+                member_kinds_for_primary(&sci.source, *role),
             )
         }
     };
@@ -4133,7 +4460,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)))
             .with_line_domain(desc.line_group_domain());
-            let (dims, keys) = primary_group_keys(desc);
+            let (dims, keys) = primary_child_groups(desc, *role, instance);
             let child_vis = desc
                 .payload
                 .element_overrides
@@ -4154,11 +4481,16 @@ pub(crate) fn element_info(
                         .and_then(|r| r.visible)
                 })
                 .unwrap_or_else(|| desc.primary_visible_spec());
-            let roles =
-                primary_child_data(desc, *role, reference.side(), &parent_ref.declaration())
-                    .into_iter()
-                    .map(|v| v.info().clone())
-                    .collect();
+            let roles = primary_child_data(
+                desc,
+                instance,
+                *role,
+                reference.side(),
+                &parent_ref.declaration(),
+            )
+            .into_iter()
+            .map(|v| v.info().clone())
+            .collect();
             (
                 Some(parent_ref),
                 None,
@@ -4167,7 +4499,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(desc.kind, *role),
+                member_kinds_for_primary(desc, *role),
                 roles,
             )
         }
@@ -4305,7 +4637,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
             .with_line_domain(sci.source.line_group_domain());
-            let (dims, keys) = primary_group_keys(&sci.source);
+            let (dims, keys) = primary_child_groups(&sci.source, *role, instance);
             let child_vis = sci
                 .source
                 .payload
@@ -4330,6 +4662,7 @@ pub(crate) fn element_info(
                 .unwrap_or(sci.visible);
             let roles = primary_child_data(
                 &sci.source,
+                instance,
                 *role,
                 reference.side(),
                 &parent_ref.declaration(),
@@ -4349,7 +4682,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(sci.source.kind, *role),
+                member_kinds_for_primary(&sci.source, *role),
                 roles,
             )
         }
@@ -4391,7 +4724,7 @@ pub(crate) fn element_info(
                 ..scope
             }
             .authored_owner(desc, slot, layer);
-            let roles = authored_layer_data(layer, &layer_decl, Some(desc))
+            let roles = authored_leaf_data(layer, el, &layer_decl, desc)
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
@@ -4963,13 +5296,51 @@ pub(crate) fn install_snapshot_edits(
     })
 }
 
+fn primary_child_groups(
+    desc: &PlotDescription,
+    role: ElementRole,
+    instance: &InstanceId,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if desc.kind == PlotKind::PartialDependence
+        && desc
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            != Some(instance)
+    {
+        return (Vec::new(), Vec::new());
+    }
+    child_group_keys(desc, role)
+}
+
 fn primary_child_data(
     desc: &PlotDescription,
+    instance: &InstanceId,
     role: ElementRole,
     side: Option<ElementSide>,
     owner: &ElementRef,
 ) -> Vec<crate::data::DataValue> {
     let values = desc.primary_layer_data(owner);
+    if let PlotInput::PartialDependence(input) = desc.input_ref() {
+        use crate::data::DataRole as R;
+        let individual = desc
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            == Some(instance);
+        return values
+            .into_iter()
+            .filter(|value| match value.info().role() {
+                Some(R::RugValues) => role == ElementRole::Rug,
+                Some(R::Mean | R::Weights) => role == ElementRole::Line && !individual,
+                Some(R::Individual) => {
+                    role == ElementRole::Line && (individual || input.mean.is_none())
+                }
+                Some(R::LineAlpha) => individual,
+                _ => role == ElementRole::Line,
+            })
+            .collect();
+    }
     if desc.payload.point_labels.is_some() {
         scope_primary_child_data(desc.kind, role, side, values)
     } else {
@@ -5000,6 +5371,7 @@ fn scope_primary_child_data(
                     | R::FacetColumn
                     | R::FacetWrap
             ),
+            (PlotKind::Line | PlotKind::LinePath, ElementRole::Point) => r != R::LineColor,
             (PlotKind::Line, ElementRole::Band) => matches!(
                 r,
                 R::X | R::Lower
@@ -5011,6 +5383,18 @@ fn scope_primary_child_data(
                     | R::FillAlpha
                     | R::FacetRow
                     | R::FacetColumn
+            ),
+            (PlotKind::LinePath, ElementRole::Band) => matches!(
+                r,
+                R::X | R::Y
+                    | R::NormalError
+                    | R::Normals
+                    | R::Hue
+                    | R::Group
+                    | R::FillAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
             ),
             (PlotKind::SummaryLine, ElementRole::Band) => matches!(
                 r,
@@ -5656,8 +6040,11 @@ pub(crate) fn read_element(
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)))
             .with_line_domain(desc.line_group_domain());
-            let data_values =
-                scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner));
+            let data_values = if desc.kind == PlotKind::PartialDependence {
+                primary_child_data(desc, instance, role, side, &owner)
+            } else {
+                scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner))
+            };
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(desc, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
@@ -5750,12 +6137,16 @@ pub(crate) fn read_element(
             )
             .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
             .with_line_domain(sci.source.line_group_domain());
-            let data_values = scope_primary_child_data(
-                sci.source.kind,
-                role,
-                side,
-                sci.source.primary_layer_data(&owner),
-            );
+            let data_values = if sci.source.kind == PlotKind::PartialDependence {
+                primary_child_data(&sci.source, instance, role, side, &owner)
+            } else {
+                scope_primary_child_data(
+                    sci.source.kind,
+                    role,
+                    side,
+                    sci.source.primary_layer_data(&owner),
+                )
+            };
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(&sci.source, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
@@ -5881,7 +6272,7 @@ pub(crate) fn read_element(
                 active_panel: declaring_panel,
             }
             .authored_owner(desc, LayerSlot::Added(slot), layer);
-            let data_values = authored_layer_data(layer, &owner, Some(desc));
+            let data_values = authored_leaf_data(layer, &el, &owner, desc);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             layer.freeze_element_sources(&mut el, desc);
             let bindings = || {
@@ -6503,7 +6894,10 @@ pub(crate) fn apply_primary_child_edit(
     match (edit.field, &edit.value) {
         (F::PointAlpha | F::LineAlpha | F::FillAlpha, val) => {
             let target = alpha_target_for_field(edit.field).expect("alpha field");
-            if desc.alpha_role_ownership(target) == AlphaRoleOwnership::SingleRole(role) {
+            if desc.alpha_role_ownership(target) == AlphaRoleOwnership::SingleRole(role)
+                && !(desc.kind == PlotKind::PartialDependence
+                    && desc.payload.primary_child_ids.get(role, side, 1) == Some(instance))
+            {
                 let enc = match val {
                     V::Alpha(a) => a.clone(),
                     _ => AlphaEncoding::theme(),
@@ -7005,6 +7399,22 @@ fn apply_element_field(
     use ElementEditValue as V;
     if edit_guide_field(el, r, edit) {
         return Ok(());
+    }
+    if let ElementKind::Crossbar { spec } = &mut el.kind {
+        if edit.field == F::BodyWidth {
+            match &edit.value {
+                V::Float(v) => {
+                    spec.body_width = Some(crate::plots::MarkWidth::slot(*v)?);
+                    r.body_width = Some(*v);
+                }
+                V::Clear => {
+                    spec.body_width = None;
+                    r.body_width = None;
+                }
+                _ => unreachable!("validated body_width"),
+            }
+            return Ok(());
+        }
     }
     if let ElementKind::Bracket { spec } = &mut el.kind {
         if matches!((edit.field, &edit.value), (F::Text, V::Clear)) {
@@ -9173,7 +9583,8 @@ pub(crate) fn resolve_primary_mark_override_on(
     if map.is_empty() {
         return merged;
     }
-    let ordinal = crate::elements::model::primary_child_ordinal(desc.kind, role, axis);
+    let ordinal =
+        crate::elements::model::primary_child_ordinal(desc.kind, role, axis, group_key.is_some());
     let child_id = desc.payload.primary_child_ids.get(role, side, ordinal);
     let root_id = placement.unwrap_or(&desc.identity);
     let apply_for = |acc: &mut LocalEditRecord,
@@ -9235,7 +9646,31 @@ pub(crate) fn resolve_primary_mark_override_on(
         }
     }
     // 3. Explicit MemberKey selection.
+    if desc.kind == PlotKind::Waffle {
+        if let Some(crate::elements::MemberKeyValue::Repeat(
+            crate::elements::RepeatBase::Member(base),
+            _,
+        )) = member_key.map(crate::elements::MemberKey::value)
+        {
+            let sel = ElementSelection::Member((**base).clone());
+            apply_layer(&mut merged, None, Some(sel.clone()));
+            if let Some(occ) = facet_panel {
+                apply_layer(&mut merged, Some(occ), Some(sel));
+            }
+        }
+    }
     if let Some(mk) = member_key {
+        if desc.kind == PlotKind::StageFunnel && mk.group_key().is_some() {
+            if let crate::elements::MemberKeyValue::Stage(stage_key) = mk.value() {
+                if let Ok(unqualified) = crate::elements::MemberKey::stage(stage_key.clone()) {
+                    let sel = ElementSelection::Member(unqualified);
+                    apply_layer(&mut merged, None, Some(sel.clone()));
+                    if let Some(occ) = facet_panel {
+                        apply_layer(&mut merged, Some(occ), Some(sel));
+                    }
+                }
+            }
+        }
         let sel = ElementSelection::Member(mk.clone());
         apply_layer(&mut merged, None, Some(sel.clone()));
         if let Some(occ) = facet_panel {

@@ -228,7 +228,7 @@ impl Scratch {
                 }
             }
         };
-        let data = boxed(&cells, &missing, shape, dtype)?;
+        let data = boxed_values(&cells, &missing, shape, dtype, Some(name))?;
         Ok((data, if matrix { 2 } else { 1 }))
     }
 }
@@ -641,6 +641,16 @@ pub(super) fn boxed(
     shape: (usize, usize),
     dtype: Dtype,
 ) -> PyResult<Scratch> {
+    boxed_values(values, missing, shape, dtype, None)
+}
+
+fn boxed_values(
+    values: &[Bound<'_, PyAny>],
+    missing: &[bool],
+    shape: (usize, usize),
+    dtype: Dtype,
+    role: Option<&str>,
+) -> PyResult<Scratch> {
     if values.len() != missing.len() {
         return Err(crate::data_error("payload and validity lengths differ"));
     }
@@ -649,14 +659,17 @@ pub(super) fn boxed(
             let values = values
                 .iter()
                 .zip(missing)
-                .map(|(value, missing)| {
+                .enumerate()
+                .map(|(index, (value, missing))| {
                     if *missing {
                         return Ok(None);
                     }
                     if !($allowed)(value) {
-                        return Err(PyTypeError::new_err(
-                            "value does not match its declared logical dtype",
-                        ));
+                        let reason = "value does not match its declared logical dtype";
+                        return Err(PyTypeError::new_err(match role {
+                            Some(role) => format!("{role}[{index}]: {reason}"),
+                            None => reason.to_owned(),
+                        }));
                     }
                     value.extract::<$ty>().map(Some)
                 })

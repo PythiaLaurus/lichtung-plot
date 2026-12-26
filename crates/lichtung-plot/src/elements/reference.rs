@@ -101,6 +101,18 @@ impl OccurrenceIdentity {
         )
     }
 
+    pub(crate) fn upset_attribute(
+        &self,
+        panel: &crate::plots::upset::mount::UpsetAttributePanel,
+    ) -> Result<Self> {
+        self.child(
+            self.declaring_panel
+                .clone()
+                .upset_attribute(panel.binding.index),
+            &panel.identity,
+        )
+    }
+
     pub(crate) fn inset_child(&self, slot: usize, mount: &InstanceId) -> Result<Self> {
         self.child(self.declaring_panel.clone().inset(slot), mount)
     }
@@ -843,6 +855,15 @@ impl Layer {
         matches!(self.declaration, LayerDeclaration::Authored(_))
     }
 
+    /// One authored geometry declaration with an independent original record domain.
+    pub fn geometry(shapes: super::Geometry2D) -> Result<Self> {
+        let layer = Self::new([super::Element::from(shapes)]);
+        if let LayerDeclaration::Authored(data) = &layer.declaration {
+            data.validate_alignment()?;
+        }
+        Ok(layer)
+    }
+
     /// Construct a standalone authored scientific layer holding ordered [`super::Element`] items (`01`).
     #[must_use]
     pub fn new(elements: impl IntoIterator<Item = super::Element>) -> Self {
@@ -1005,9 +1026,10 @@ impl Layer {
         Option<&crate::scales::ContinuousColorScale>,
     ) {
         match &self.declaration {
-            LayerDeclaration::Primary(desc, ..) => {
-                (desc.point_color_spec(), desc.continuous_color_scale_spec())
-            }
+            LayerDeclaration::Primary(desc, ..) => (
+                desc.primary_color_spec(),
+                desc.continuous_color_scale_spec(),
+            ),
             LayerDeclaration::Authored(layer) => (
                 layer.point_color.as_ref(),
                 layer.continuous_color_scale.as_ref(),
@@ -1202,6 +1224,47 @@ impl Layer {
         check_layer_len(layer.row_count(), values.len(), "upper")?;
         layer.upper = Some(values);
         layer.bump_role(crate::data::DataRole::Upper);
+        Ok(self)
+    }
+
+    /// Bind crossbar middle values.
+    pub fn middle(mut self, values: crate::NumericValues) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "middle")?;
+        layer.middle = Some(values);
+        layer.bump_role(crate::data::DataRole::Middle);
+        Ok(self)
+    }
+
+    /// Atomically bind crossbar `(notch_lower, notch_upper)` values.
+    pub fn notches(
+        mut self,
+        lower: crate::NumericValues,
+        upper: crate::NumericValues,
+    ) -> Result<Self> {
+        let n = lower.len();
+        check_layer_len(Some(n), upper.len(), "notch_upper")?;
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), n, "notch_lower")?;
+        layer.notch_lower = Some(lower);
+        layer.notch_upper = Some(upper);
+        layer.bump_role(crate::data::DataRole::NotchLower);
+        layer.bump_role(crate::data::DataRole::NotchUpper);
+        Ok(self)
+    }
+
+    /// Set the explicit full body width (`MarkWidth`) for crossbar elements in this layer.
+    pub fn body_width(mut self, width: crate::plots::MarkWidth) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        layer.body_width = Some(width);
+        layer.bump_role(crate::data::DataRole::BodyWidth);
+        Ok(self)
+    }
+
+    /// Attach a position adjustment (such as `Position::dodge()`) to this layer.
+    pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        layer.position = Some(position.into());
         Ok(self)
     }
 
@@ -1658,7 +1721,7 @@ impl From<super::MultiPolygon> for ElementSnapshot {
 }
 impl From<super::Geometry2D> for ElementSnapshot {
     fn from(geometry: super::Geometry2D) -> Self {
-        Self::Element(super::Element::polygon(geometry))
+        Self::Element(super::Element::from(geometry))
     }
 }
 impl From<super::DrawnElement> for ElementSnapshot {

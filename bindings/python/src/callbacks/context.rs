@@ -89,13 +89,15 @@ pub(super) struct OwnedIdentity {
     kind: &'static str,
     axis: Option<String>,
     source_index: Option<usize>,
-    row: Option<String>,
-    column: Option<String>,
+    row: Option<core::data::RawKey>,
+    column: Option<core::data::RawKey>,
     category: Option<String>,
     index: Option<usize>,
     row_slot: Option<usize>,
     row_id: Option<usize>,
     column_key: Option<core::data::RawKey>,
+    stage: Option<core::data::RawKey>,
+    series: Option<core::data::RawKey>,
 }
 
 pub(super) struct OwnedFactors {
@@ -143,10 +145,13 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Ecdf => "ecdf",
         core::plots::PlotKind::Rugplot => "rugplot",
         core::plots::PlotKind::Eventplot => "eventplot",
+        core::plots::PlotKind::Waffle => "waffle",
         core::plots::PlotKind::Dotplot => "dotplot",
         core::plots::PlotKind::Timeline => "timeline",
         core::plots::PlotKind::Ohlc => "ohlc",
+        core::plots::PlotKind::PartialDependence => "partial_dependence",
         core::plots::PlotKind::Stackplot => "stackplot",
+        core::plots::PlotKind::Horizon => "horizon",
         core::plots::PlotKind::Area => "area",
         core::plots::PlotKind::Ribbon => "ribbon",
         core::plots::PlotKind::FillBetween => "fill_between",
@@ -165,7 +170,9 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Coefficient => "coefficient",
         core::plots::PlotKind::Forest => "forest",
         core::plots::PlotKind::Dumbbell => "dumbbell",
+        core::plots::PlotKind::ConfusionMatrix => "confusion_matrix",
         core::plots::PlotKind::Heatmap => "heatmap",
+        core::plots::PlotKind::CalendarHeatmap => "calendar_heatmap",
         core::plots::PlotKind::Bar => "bar",
         core::plots::PlotKind::HorizontalBar => "horizontal_bar",
         core::plots::PlotKind::StackedBar => "stacked_bar",
@@ -175,11 +182,17 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Violin => "violin",
         core::plots::PlotKind::Ridgeline => "ridgeline",
         core::plots::PlotKind::Raincloud => "raincloud",
+        core::plots::PlotKind::DataEllipse => "data_ellipse",
+        core::plots::PlotKind::CovarianceEllipse => "covariance_ellipse",
         core::plots::PlotKind::Regression => "regression",
         core::plots::PlotKind::Marginal => "marginal",
         core::plots::PlotKind::Matrix => "matrix",
         core::plots::PlotKind::Beeswarm => "beeswarm",
+        core::plots::PlotKind::Indicator => "indicator",
         core::plots::PlotKind::Waterfall => "waterfall",
+        core::plots::PlotKind::Euler => "euler",
+        core::plots::PlotKind::Upset => "upset",
+        core::plots::PlotKind::StageFunnel => "stage_funnel",
         core::plots::PlotKind::Drawing => "drawing",
         core::plots::PlotKind::Table => "table",
         _ => return Err(unsupported_view("plot kind")),
@@ -257,6 +270,8 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         row_slot: None,
         row_id: None,
         column_key: None,
+        stage: None,
+        series: None,
     };
     match value {
         core::formatting::NumericIdentity::Tick {
@@ -273,8 +288,8 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         }
         core::formatting::NumericIdentity::HeatmapCell { row, column } => {
             owned.kind = "heatmap_cell";
-            owned.row = Some((*row).to_owned());
-            owned.column = Some((*column).to_owned());
+            owned.row = Some((*row).clone());
+            owned.column = Some((*column).clone());
         }
         core::formatting::NumericIdentity::TableCell {
             row_slot,
@@ -290,8 +305,20 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
             owned.kind = "estimate_row";
             owned.category = Some((*category).to_owned());
         }
+        core::formatting::NumericIdentity::BarEntity { category, series } => {
+            owned.kind = "bar_entity";
+            owned.category = Some((*category).to_owned());
+            owned.series = series.map(core::data::RawKey::from);
+        }
+        core::formatting::NumericIdentity::IndicatorNumber => owned.kind = "indicator_number",
+        core::formatting::NumericIdentity::IndicatorDelta => owned.kind = "indicator_delta",
         core::formatting::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
         core::formatting::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
+        core::formatting::NumericIdentity::StageFunnelStage { stage, series } => {
+            owned.kind = "stage_funnel_stage";
+            owned.stage = Some((*stage).clone());
+            owned.series = series.cloned();
+        }
         core::formatting::NumericIdentity::Probe { index } => {
             owned.kind = "probe";
             owned.index = Some(*index);
@@ -352,7 +379,12 @@ pub(super) fn read_set(
             core::formatting::NumericRole::HeatmapValues => "heatmap_values",
             core::formatting::NumericRole::TableValues => "table_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
+            core::formatting::NumericRole::BarLabels => "bar_labels",
+            core::formatting::NumericRole::IndicatorNumber => "indicator_number",
+            core::formatting::NumericRole::IndicatorDelta => "indicator_delta",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
+            core::formatting::NumericRole::StageFunnelValues => "stage_funnel_values",
+            core::formatting::NumericRole::StageFunnelPercents => "stage_funnel_percents",
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
             core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",
             core::formatting::NumericRole::FillAlphaLabels => "fill_alpha_labels",
@@ -896,13 +928,21 @@ impl PyNumericIdentity {
     }
 
     #[getter]
-    fn row(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self.snapshot(py)?.row)
+    fn row(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .row
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 
     #[getter]
-    fn column(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self.snapshot(py)?.column)
+    fn column(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .column
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 
     #[getter]
@@ -929,6 +969,24 @@ impl PyNumericIdentity {
     fn column_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
             .column_key
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn stage(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .stage
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .series
             .as_ref()
             .map(|key| crate::values::data::key_object(py, key))
             .transpose()

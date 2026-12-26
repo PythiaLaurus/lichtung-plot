@@ -173,6 +173,7 @@ fn validate_owner_path(path: &PanelPath) -> Result<()> {
             | PanelStep::Free(_)
             | PanelStep::Named(_)
             | PanelStep::Marginal(_)
+            | PanelStep::UpsetAttribute(_)
             | PanelStep::Inset(_)
             | PanelStep::FloatingComponent(_)
             | PanelStep::ComponentRail(_) => {}

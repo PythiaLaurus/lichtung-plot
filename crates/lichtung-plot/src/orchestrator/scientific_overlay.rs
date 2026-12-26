@@ -1020,7 +1020,9 @@ fn extract_raw_bounds(
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Ecdf(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             // Use only intervals that form a retained ribbon in this panel.
-            Some(PreparedFamily::Line { marks, .. }) if source.line_band_configured() => {
+            Some(PreparedFamily::Line { marks, .. })
+                if source.line_band_configured() || source.normal_band_configured() =>
+            {
                 Some(marks.mark_ranges[side])
             }
             Some(PreparedFamily::SummaryLine(marks)) => Some(marks.mark_ranges()[side]),
@@ -1111,11 +1113,19 @@ fn prepare_overlay_registration<'src>(
     match source.kind() {
         PlotKind::Scatter => {
             let data = panel.data(operation)?;
-            let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, data)?;
-            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), [None, None])?);
+            let (marks, ranges, cats) = crate::plots::scatter::PreparedScatter::new(source, data)?;
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
+                &panel,
+                ranges.map(Some),
+                cats,
+            )?);
             panel.family = Some(PreparedFamily::Scatter(marks));
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             let data = panel.data(operation)?;
             let (marks, ranges, conditions, hues) =
                 crate::plots::line::PreparedLine::new_with_host_domain(
@@ -1134,7 +1144,7 @@ fn prepare_overlay_registration<'src>(
                 .as_mut()
                 .expect("prepared color binding")
                 .set_local_keys(hues)?;
-            panel.axes = Some(prepare_pair_axes(
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
                 &panel,
                 ranges.map(Some),
                 [conditions, None],
@@ -1168,7 +1178,7 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Errorbar(marks));
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let data = panel.data(operation)?;
             let (marks, ranges, cats, hues) =
                 crate::plots::fills::prepare(source, data, None, None)?;
@@ -1199,7 +1209,12 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Strip(marks));
         }
-        PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
+        PlotKind::Waffle
+        | PlotKind::Table
+        | PlotKind::Marginal
+        | PlotKind::Matrix
+        | PlotKind::Drawing
+        | PlotKind::Indicator => {
             return Err(Error::Data(
                 format!(
                     "scientific overlay layer expected a single-panel scientific family, got {}",
@@ -1328,7 +1343,12 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !sci.from_read_element
             && !matches!(
                 panel.source.kind(),
-                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap
+                PlotKind::Indicator
+                    | PlotKind::Drawing
+                    | PlotKind::Table
+                    | PlotKind::Heatmap
+                    | PlotKind::ConfusionMatrix
+                    | PlotKind::CalendarHeatmap
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
@@ -1337,8 +1357,10 @@ pub(crate) fn prepare_panel_scientific_overlays(
                 && crate::orchestrator::registration::channel_guides_visible(panel)
                 && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
                 && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
-        let destination = (panel.source.kind() != PlotKind::Heatmap
-            && panel.source.payload.element_overrides.is_empty())
+        let destination = (!matches!(
+            panel.source.kind(),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::CalendarHeatmap
+        ) && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
         if sci.source.is_host_axis_function() {
             overlays.push(ScientificOverlaySlot::DeferredHostAxis {
@@ -1387,7 +1409,7 @@ pub(crate) fn resolve_deferred_host_axis_overlays(
     if !has_deferred_host_axis_overlays(panel) {
         return Ok(());
     }
-    let destination = (panel.source.kind() != PlotKind::Heatmap
+    let destination = (!panel.source.kind().uses_heatmap()
         && panel.source.payload.element_overrides.is_empty())
     .then_some(&panel.appearance);
     let added = panel.source.added_layers_spec();
@@ -1984,7 +2006,7 @@ fn measure_registered_marks(
                 bare_surface,
             )
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             let PreparedFamily::Heatmap(ref prepared) = registered.family else {
                 return Err(Error::Render("Heatmap overlay preparation missing".into()).into());
             };
@@ -2013,6 +2035,12 @@ fn measure_registered_marks(
                 return Err(Error::Render("Waterfall overlay preparation missing".into()).into());
             };
             crate::plots::waterfall::measure_overlay_marks(source, prepared, projection, request)
+        }
+        PlotKind::StageFunnel => {
+            let PreparedFamily::StageFunnel(ref prepared) = registered.family else {
+                return Err(Error::Render("StageFunnel overlay preparation missing".into()).into());
+            };
+            crate::plots::stage_funnel::measure_overlay_marks(source, prepared, projection, request)
         }
         _ => measure_selected_interior(context, layout, request).map(|m| m.marks),
     }

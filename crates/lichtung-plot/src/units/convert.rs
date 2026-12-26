@@ -312,6 +312,92 @@ impl Converter {
         })
     }
 
+    /// Round a certified exact rational to finite binary64, rejecting overflow and nonzero underflow.
+    pub(crate) fn round_rational(value: &Q) -> Result<f64> {
+        math::rounded(value)
+    }
+
+    /// Compute `convert(value) - convert(reference)` in a common display unit in one certified
+    /// rounding step, without intermediate binary64 rounding or offset leakage.
+    pub(crate) fn difference_in_target(
+        value_conv: &Self,
+        value: &Q,
+        reference_conv: &Self,
+        reference: &Q,
+    ) -> Result<f64> {
+        crate::operation::check()?;
+        value_conv.validate(value > &Q::zero(), value < &Q::zero())?;
+        reference_conv.validate(reference > &Q::zero(), reference < &Q::zero())?;
+        if let (Some(v_map), Some(r_map)) = (&value_conv.0.affine, &reference_conv.0.affine) {
+            let diff = v_map.rational(value.clone()) - r_map.rational(reference.clone());
+            return math::rounded(&diff);
+        }
+        math::certify(|bits| {
+            let (v_lo, v_hi) = if let Some(v_map) = &value_conv.0.affine {
+                let exact = v_map.rational(value.clone());
+                (exact.clone(), exact)
+            } else {
+                let arg = if value_conv.0.reciprocal {
+                    value.recip()
+                } else {
+                    value.clone()
+                };
+                calculus::evaluate(
+                    value_conv.source().0.log.as_ref(),
+                    value_conv.target().0.log.as_ref(),
+                    &value_conv.0.scale,
+                    &arg,
+                    bits,
+                )?
+            };
+            let (r_lo, r_hi) = if let Some(r_map) = &reference_conv.0.affine {
+                let exact = r_map.rational(reference.clone());
+                (exact.clone(), exact)
+            } else {
+                let arg = if reference_conv.0.reciprocal {
+                    reference.recip()
+                } else {
+                    reference.clone()
+                };
+                calculus::evaluate(
+                    reference_conv.source().0.log.as_ref(),
+                    reference_conv.target().0.log.as_ref(),
+                    &reference_conv.0.scale,
+                    &arg,
+                    bits,
+                )?
+            };
+            Ok((v_lo - r_hi, v_hi - r_lo))
+        })
+    }
+
+    /// Compute dimensionless relative change `(convert(value) - reference) / reference`
+    /// on compatible ratio scales in one certified rounding step.
+    /// Caller must verify that both units are ratio scales and `reference != 0`.
+    pub(crate) fn relative_change(&self, value: &Q, reference: &Q) -> Result<f64> {
+        crate::operation::check()?;
+        if reference.is_zero() {
+            return Err(error("relative change requires a nonzero reference"));
+        }
+        if let Some(map) = &self.0.affine {
+            let v_in_ref = map.rational(value.clone());
+            let ratio = (&v_in_ref - reference) / reference;
+            return math::rounded(&ratio);
+        }
+        let inv_ref = reference.recip();
+        math::certify(|bits| {
+            let (v_lo, v_hi) = calculus::evaluate(
+                self.source().0.log.as_ref(),
+                self.target().0.log.as_ref(),
+                &self.0.scale,
+                value,
+                bits,
+            )?;
+            let (d_lo, d_hi) = (v_lo - reference, v_hi - reference);
+            Ok(calculus::times((d_lo, d_hi), &inv_ref))
+        })
+    }
+
     fn evaluate(&self, mut value: Q) -> Result<f64> {
         if self.0.reciprocal {
             value = value.recip();

@@ -27,8 +27,18 @@ pub enum NumericRole {
     TableValues,
     /// Available point-only estimates.
     CoefficientLabels,
+    /// Prepared numeric bar labels.
+    BarLabels,
     /// Eligible base/terminal totals.
     WaterfallTotals,
+    /// Stage funnel formatted stage value labels.
+    StageFunnelValues,
+    /// Stage funnel formatted stage percentage labels.
+    StageFunnelPercents,
+    /// Single-metric indicator primary value.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta.
+    IndicatorDelta,
     /// Original representative values or thresholds of a point-alpha guide.
     PointAlphaLabels,
     /// Original representative values or thresholds of a line-alpha guide.
@@ -121,9 +131,9 @@ pub enum NumericIdentity<'a> {
     /// Raw cell keys.
     HeatmapCell {
         /// Raw row level.
-        row: &'a str,
+        row: &'a crate::data::RawKey,
         /// Raw column level.
-        column: &'a str,
+        column: &'a crate::data::RawKey,
     },
     /// Original address of a numeric table body cell.
     TableCell {
@@ -139,10 +149,28 @@ pub enum NumericIdentity<'a> {
         /// Raw category level.
         category: &'a str,
     },
+    /// Raw prepared bar entity keys.
+    BarEntity {
+        /// Raw category level.
+        category: &'a str,
+        /// Optional raw series level.
+        series: Option<&'a str>,
+    },
     /// Base total.
     WaterfallBase,
     /// Terminal total.
     WaterfallTerminal,
+    /// Stage funnel stage record (original stage key and optional series key).
+    StageFunnelStage {
+        /// Original stage key.
+        stage: &'a crate::data::RawKey,
+        /// Optional original series key.
+        series: Option<&'a crate::data::RawKey>,
+    },
+    /// Single-metric indicator primary value.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta.
+    IndicatorDelta,
     /// An intrinsic low/mid/high preference.
     Probe {
         /// Probe occurrence.
@@ -230,11 +258,18 @@ impl<'a> NumericOwner<'a> {
 pub(crate) enum Identity {
     Tick(AxisRef, usize),
     GuideTick(usize),
-    Heatmap(String, String),
+    Heatmap(crate::data::RawKey, crate::data::RawKey),
     Table(usize, Option<usize>, crate::data::RawKey),
     Estimate(String),
+    BarEntity(String, Option<String>),
     Base,
     Terminal,
+    StageFunnel {
+        stage: crate::data::RawKey,
+        series: Option<crate::data::RawKey>,
+    },
+    IndicatorNumber,
+    IndicatorDelta,
     Probe(usize),
 }
 impl Identity {
@@ -254,8 +289,18 @@ impl Identity {
                 column_key,
             },
             Self::Estimate(category) => NumericIdentity::EstimateRow { category },
+            Self::BarEntity(category, series) => NumericIdentity::BarEntity {
+                category,
+                series: series.as_deref(),
+            },
             Self::Base => NumericIdentity::WaterfallBase,
             Self::Terminal => NumericIdentity::WaterfallTerminal,
+            Self::StageFunnel { stage, series } => NumericIdentity::StageFunnelStage {
+                stage,
+                series: series.as_ref(),
+            },
+            Self::IndicatorNumber => NumericIdentity::IndicatorNumber,
+            Self::IndicatorDelta => NumericIdentity::IndicatorDelta,
             Self::Probe(index) => NumericIdentity::Probe { index: *index },
         }
     }

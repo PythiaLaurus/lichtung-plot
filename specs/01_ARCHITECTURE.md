@@ -115,7 +115,7 @@ edits separate them without live external child aliases. Plot Clone shares nativ
 values/Theme but may copy text, ticks and layer vectors; no general constant-cost
 configuration-copy claim is made.
 
-There are 43 scientific families, the general 2D `Drawing` family, and
+There are 54 scientific families, the general 2D `Drawing` family, and
 the layout-only `Table` family. Matrix owns a native variable grid. Table,
 Matrix and Marginal are Canvas-admissible but not generic-facetable. The other families
 retain their sealed capabilities and data-dependent restrictions. A Canvas
@@ -131,6 +131,40 @@ editing contract match the requested `kind::ExactFamily`. This moves
 the same description, including bindings and element identities, without
 preparing the plot or running callbacks. Enabling Drawing edits on a scientific
 plot does not change that check.
+
+`Plot::geometry(Geometry2D)` returns `Result<Plot<kind::Drawing>>`.
+Python `geometry(shapes)` returns `Drawing`. Both declare X and Y and
+install one `Layer::geometry` at `LayerSlot::Added(0)` with no primary.
+The same input can be attached to an existing plot. The declaration,
+member overrides, panel filtering, picking and frozen ink use the authored
+layer lifecycle. A geometry declaration produces no statistical result.
+
+`points(x,y)`, `segments(x0,y0,x1,y1)` and `rects(x0,x1,y0,y1)` own
+equal-length axis columns in that order. Rectangle edges are positions,
+distinct from the displacements of `Element::rect`. Components keep their
+field identities, original slots, missingness and units. Each coordinate
+uses its declared data axis or local frame. The layer binds the columns
+once; readback exposes one `Geometry` role with a `Geometry2D` payload.
+The original domain has one entry per row, path or face, including hidden
+records. Explicit row IDs are independent of slot order. Template and
+recipe rebinding use the same axis and alignment validation as construction.
+
+`paths` preserves ordered command streams, including moves, directed arcs,
+close commands and individual fill rules. Each stream starts a new traversal.
+`polygons` preserves face order, exterior rings, holes and per-face metadata.
+Each face uses the collection fill rule separately. A single `MultiPolygon`
+declaration remains one compound region. A direct path or compound polygon
+retains its `Path2D` or `MultiPolygon` payload. No tessellation, ring repair
+or connection across records changes the supplied data. `Geometry2D::to_path2d`
+is fallible: column geometry and a batch without exactly one path cannot
+supply a single path. Clips store the validated path with its fill rule.
+
+A supplied layer admits at most 1,000,000 records. Independent paths or
+faces admit 8,000,000 commands or vertices in total, counting holes.
+Preparation checks cancellation during traversal. Full recipes store
+column bindings or inline commands and rings, preserve the authored slot
+and reject a replacement that fails the same contract. The `geometry`
+template task emits an ordinary `drawing` recipe.
 
 A `Plot<kind::Table>` owns its cells independently of scientific layers.
 It has no primary layer, axis pair or `IntoDrawing` capability. Hand-authored

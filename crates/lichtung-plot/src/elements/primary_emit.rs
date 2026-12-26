@@ -79,6 +79,8 @@ pub(crate) struct PrimaryMarkTag {
     pub(crate) row_id: Option<usize>,
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
     pub(crate) member_rows: Option<Arc<SourceRows>>,
+    /// Contributing span when distinct spans share one selectable level.
+    pub(crate) source_span: Option<[usize; 2]>,
     pub(crate) source_members: Option<Arc<crate::data::SourceMembers>>,
     /// A point batch can address another domain than the primary observations.
     pub(crate) point_domain: Option<Arc<crate::data::DataDomainInfo>>,
@@ -223,6 +225,11 @@ fn resolve_exact_tag_data_position(
                 return Some(DataCoordinate::key(key));
             }
         }
+        if let Some(raw_keys) = source.automatic_axis_raw_keys(is_x) {
+            if let Some(key) = raw_keys.get(row).flatten() {
+                return Some(DataCoordinate::key(key.clone()));
+            }
+        }
         let unit = source.payload.axes[usize::from(!is_x)].effective_unit();
         if let Some(c) = fb {
             // Batched scatter tags contain displayed magnitudes. Capture the
@@ -270,6 +277,14 @@ fn resolve_exact_tag_data_position(
 }
 
 impl PrimaryMarkTag {
+    fn ordinal(&self, kind: crate::plots::PlotKind) -> usize {
+        crate::elements::model::primary_child_ordinal(
+            kind,
+            self.role,
+            self.axis.as_ref(),
+            self.group_key.is_some(),
+        )
+    }
     #[must_use]
     pub(crate) const fn role(role: ElementRole) -> Self {
         Self {
@@ -282,6 +297,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -325,6 +341,15 @@ impl PrimaryMarkTag {
         } else {
             with_mark_tag(backend, &self, |b| text.draw(b))
         }
+    }
+
+    pub(crate) fn draw_hidden_label(
+        mut self,
+        backend: &mut dyn Backend,
+        font_size: f64,
+    ) -> Result<()> {
+        self.label = true;
+        backend.hidden_label(&self, font_size)
     }
 
     #[must_use]
@@ -381,6 +406,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -388,6 +414,62 @@ impl PrimaryMarkTag {
             data_pos: None,
             panel_override: None,
             auxiliary_layer: Some((slot, id)),
+            is_chrome: false,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_cell(
+        role: ElementRole,
+        member_key: MemberKey,
+        row_slot: Option<usize>,
+        row_id: Option<usize>,
+        member_rows: Option<Arc<SourceRows>>,
+        source_members: Option<Arc<crate::data::SourceMembers>>,
+        data_pos: Option<DataPosition>,
+    ) -> Self {
+        Self {
+            role,
+            side: None,
+            axis: None,
+            label: role == ElementRole::DataLabel,
+            connector: None,
+            connection_members: None,
+            row_slot,
+            row_id,
+            member_rows,
+            source_span: None,
+            source_members,
+            point_domain: None,
+            group_key: None,
+            member_key: Some(member_key),
+            data_pos,
+            panel_override: None,
+            auxiliary_layer: None,
+            is_chrome: false,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn role_only(role: ElementRole) -> Self {
+        Self {
+            role,
+            side: None,
+            axis: None,
+            label: false,
+            connector: None,
+            connection_members: None,
+            row_slot: None,
+            row_id: None,
+            member_rows: None,
+            source_span: None,
+            source_members: None,
+            point_domain: None,
+            group_key: None,
+            member_key: None,
+            data_pos: None,
+            panel_override: None,
+            auxiliary_layer: None,
             is_chrome: false,
         }
     }
@@ -404,6 +486,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -688,11 +771,7 @@ impl PrimaryRenderContext {
             (Some(*slot), Some(r))
         } else {
             let obs_rev = crate::elements::ops::primary_obs_revision(source, &self.layer_identity);
-            let ordinal = crate::elements::model::primary_child_ordinal(
-                source.kind,
-                tag.role,
-                tag.axis.as_ref(),
-            );
+            let ordinal = tag.ordinal(source.kind);
             let r = source
                 .payload
                 .primary_child_ids
@@ -718,6 +797,20 @@ impl PrimaryRenderContext {
             (self.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
+            if source.kind() == crate::plots::PlotKind::Horizon
+                && tag.role == crate::elements::ElementRole::Area
+                && tag.auxiliary_layer.is_none()
+            {
+                if source.payload.horizon.width.is_none() {
+                    return tag
+                        .group_key
+                        .as_ref()
+                        .map_or_else(|| d.clone(), |g| d.group(g.clone()));
+                }
+                if let Some(key) = &tag.member_key {
+                    return d.member(key.clone());
+                }
+            }
             if let Some(mk) = tag
                 .member_key
                 .as_ref()
@@ -807,6 +900,7 @@ impl ChildCapture {
             row_id,
             group_id,
             member_id,
+            role: None,
         });
     }
 
@@ -839,6 +933,7 @@ impl ChildCapture {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PrimaryPickOwnerKey {
+    source_span: Option<[usize; 2]>,
     panel: PanelPath,
     aux: Option<(LayerSlot, InstanceId)>,
     role: ElementRole,
@@ -849,6 +944,14 @@ struct PrimaryPickOwnerKey {
     group_key: Option<GroupKey>,
     member_key: Option<MemberKey>,
 }
+
+type ChildCaptureKey = (
+    ElementRole,
+    Option<ElementSide>,
+    Option<crate::coordinates::AxisRef>,
+    PanelPath,
+    usize,
+);
 
 /// Wrapping [`Backend`] used during `PlotRenderResult::draw_body`.
 pub(crate) struct PrimaryOverrideBackend<'a> {
@@ -868,15 +971,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     group_interner: PaletteInterner<GroupKey>,
     member_interner: PaletteInterner<MemberKey>,
     primary_root_capture: ChildCapture,
-    child_captures: HashMap<
-        (
-            ElementRole,
-            Option<ElementSide>,
-            Option<crate::coordinates::AxisRef>,
-            PanelPath,
-        ),
-        ChildCapture,
-    >,
+    child_captures: HashMap<ChildCaptureKey, ChildCapture>,
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
     cell_sources: Option<crate::input::series::CoordinateSources>,
@@ -1101,27 +1196,25 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             // A bound declaration exists even when this facet contains
             // only null or excluded labels. It owns no drawable fragment.
-            if self.source.payload.point_labels.is_some() {
+            if self.source.payload.point_labels.is_some() || self.source.bar_labels_spec().is_some()
+            {
                 self.child_captures
                     .entry((
                         ElementRole::DataLabel,
                         None,
                         None,
                         self.ctx.panel_path.clone(),
+                        0,
                     ))
                     .or_default();
             }
-            for ((role, side, axis, panel), mut cap) in self.child_captures {
-                let bound_label =
-                    role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
+            for ((role, side, axis, panel, ordinal), mut cap) in self.child_captures {
+                let bound_label = role == ElementRole::DataLabel
+                    && (self.source.payload.point_labels.is_some()
+                        || self.source.bar_labels_spec().is_some());
                 if cap.is_empty() && !bound_label {
                     continue;
                 }
-                let ordinal = crate::elements::model::primary_child_ordinal(
-                    self.source.kind,
-                    role,
-                    axis.as_ref(),
-                );
                 let Some(cid) = self
                     .source
                     .payload
@@ -1253,7 +1346,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.member_key.as_ref(),
             facet_panel,
         );
-        if tag.role == ElementRole::DataLabel && self.source.payload.point_labels.is_some() {
+        if matches!(
+            tag.role,
+            ElementRole::IndicatorNumber | ElementRole::IndicatorDelta
+        ) || tag.role == ElementRole::DataLabel
+            && (self.source.payload.point_labels.is_some()
+                || self.source.bar_labels_spec().is_some())
+        {
             // The complete text, including local edits and position, was
             // selected before capture. Only the compositing scope remains.
             return Some(LocalEditRecord {
@@ -1261,6 +1360,16 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 blend: rec.blend,
                 isolation: rec.isolation,
                 clip: rec.clip,
+                transform: if self.source.bar_labels_spec().is_some() {
+                    rec.transform
+                } else {
+                    None
+                },
+                path_effects: if self.source.bar_labels_spec().is_some() {
+                    rec.path_effects
+                } else {
+                    None
+                },
                 ..LocalEditRecord::default()
             });
         }
@@ -1415,10 +1524,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
+        let ordinal = tag.ordinal(self.source.kind);
         self.primary_root_capture.push_op_index(idx);
         let cap = self
             .child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel, ordinal))
             .or_default();
         cap.push_op_index(idx);
         cap.push_member_index(
@@ -1435,7 +1545,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
         self.child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel.clone()))
+            .entry((
+                tag.role,
+                tag.side,
+                tag.axis.clone(),
+                panel.clone(),
+                tag.ordinal(self.source.kind),
+            ))
             .or_default()
     }
 
@@ -1525,6 +1641,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 .push(batch);
             return;
         }
+        let ordinal = tag.ordinal(self.source.kind);
         let panel = tag
             .panel_override
             .unwrap_or_else(|| self.ctx.panel_path.clone());
@@ -1532,7 +1649,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .scatter_batches
             .push(batch.clone());
         self.child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel, ordinal))
             .or_default()
             .scatter_batches
             .push(batch);
@@ -1551,7 +1668,25 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
-        let key = PrimaryPickOwnerKey {
+        // A stroke piece carries an endpoint key for editing and extraction.
+        // Picking keeps one path owner with the ordered scientific parts.
+        let path_tag;
+        let tag = if tag.connection_members.is_some() && tag.member_key.is_some() {
+            path_tag = PrimaryMarkTag {
+                member_key: None,
+                ..tag.clone()
+            };
+            &path_tag
+        } else {
+            tag
+        };
+        // Each Waffle polygon is a separate painted cell. Allocated cells
+        // deliberately share their category's editable member key.
+        let separate_cell = self.source.kind() == crate::plots::PlotKind::Waffle
+            && tag.role == ElementRole::Cell
+            && tag.auxiliary_layer.is_none();
+        let key = (!separate_cell).then(|| PrimaryPickOwnerKey {
+            source_span: tag.source_span,
             panel: panel.clone(),
             aux: tag.auxiliary_layer.clone(),
             role: tag.role,
@@ -1561,8 +1696,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             row_id: tag.row_id,
             group_key: tag.group_key.clone(),
             member_key: tag.member_key.clone(),
-        };
-        if let Some(&existing) = self.pick_owner_cache.get(&key) {
+        });
+        if let Some(&existing) = key.as_ref().and_then(|key| self.pick_owner_cache.get(key)) {
             if let Ok(mut guard) = pick_arc.lock() {
                 guard.add_owner_geometry_kind(existing, geom_kind);
             }
@@ -1629,7 +1764,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         } else {
             pick_arc.lock().ok()?.register_primary_owner(&panel, el)?
         };
-        self.pick_owner_cache.insert(key, owner_id);
+        if let Some(key) = key {
+            self.pick_owner_cache.insert(key, owner_id);
+        }
         Some(owner_id)
     }
 
@@ -1690,6 +1827,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 DataRole::Close,
                 DataRole::BarWidth,
             ],
+            (
+                ElementRole::FunnelStage | ElementRole::Connector | ElementRole::DataLabel,
+                PlotInput::StageFunnel { .. },
+            ) => &[DataRole::Stage, DataRole::Value, DataRole::Series],
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint
@@ -1790,7 +1931,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         match clip {
             DataClip::Panel | DataClip::Visible => None,
             DataClip::Path { shape, transform } => {
-                let raw = shape.to_path2d();
+                let raw = shape;
                 let h = self.ctx.root_size.1;
                 let frame = crate::coordinates::space::FrameContext::from_projection(
                     &self.ctx.projection,
@@ -1806,7 +1947,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         (px, h - py)
                     })
                 };
-                Some((mapped.into(), FillRule::EvenOdd))
+                Some((mapped.into(), raw.get_fill_rule()))
             }
         }
     }
@@ -3270,6 +3411,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         group_key: tag.group_key.clone(),
                         member_key: tag.member_key.clone(),
                         data_pos: None,
+                        role: None,
                     };
                     let metas = vec![m; points.len()];
                     CompactScatterBatch::try_from_tagged(
@@ -3586,12 +3728,19 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 placement.position.x += dx;
                 placement.position.y -= dy;
             }
-            let needs_color_or_font = r.text_style.is_some()
-                || r.text_color.is_some()
-                || r.text_alpha.is_some()
-                || r.font_size.is_some()
-                || r.family.is_some()
-                || r.weight.is_some();
+            // Euler measures the edited label in its final equal-scale frame.
+            // Keep that shaped plan when capturing the selected scene.
+            let measured_label = self.source.kind == crate::spec::PlotKind::Euler
+                && self
+                    .current_tag()
+                    .is_some_and(|tag| tag.role == ElementRole::DataLabel);
+            let needs_color_or_font = !measured_label
+                && (r.text_style.is_some()
+                    || r.text_color.is_some()
+                    || r.text_alpha.is_some()
+                    || r.font_size.is_some()
+                    || r.family.is_some()
+                    || r.weight.is_some());
             let needs_group = r.opacity.is_some()
                 || r.blend.is_some_and(|b| b != BlendMode::Normal)
                 || r.isolation == Some(Isolation::Isolate);

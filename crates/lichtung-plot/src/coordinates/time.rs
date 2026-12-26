@@ -11,7 +11,7 @@ use crate::{Error, Result};
 mod calendar;
 #[cfg(test)]
 mod calendar_tests;
-mod concise;
+pub(crate) mod concise;
 
 use calendar::{calendar_positions, CalendarPolicy};
 pub use calendar::{CalendarAmbiguous, CalendarNonexistent};

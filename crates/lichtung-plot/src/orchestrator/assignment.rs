@@ -931,12 +931,7 @@ pub(crate) fn completion_frame(
             frame.y0 + selected.content_preference.unwrap_or(frame.height()),
         )
     } else if selected.content_height
-        && matches!(
-            kind,
-            crate::plots::PlotKind::Heatmap
-                | crate::plots::PlotKind::Beeswarm
-                | crate::plots::PlotKind::Matrix
-        )
+        && (kind.has_colorbar_track() || kind == crate::plots::PlotKind::Matrix)
     {
         let top = result.layout.projection.panel_box().y1 + selected.insets.assigned_gutters()[3];
         let top = result

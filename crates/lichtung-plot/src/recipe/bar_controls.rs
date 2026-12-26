@@ -471,7 +471,7 @@ pub(crate) struct WidthPlan {
 }
 
 impl WidthPlan {
-    fn resolve(self, resolver: &mut Resolver<'_>) -> Result<MarkWidth> {
+    pub(crate) fn resolve(self, resolver: &mut Resolver<'_>) -> Result<MarkWidth> {
         let value = self.quantity.resolve(resolver)?;
         let width = match self.unit {
             WidthUnit::Slot => MarkWidth::slot(value)?,
@@ -553,9 +553,9 @@ impl Plans {
             .map(|plan| plan.resolve(resolver))
             .transpose()?;
         if let Some(baseline) = &baseline {
-            if baseline.get_unit().is_some() && description.kind() != crate::plots::PlotKind::Area {
+            if baseline.get_unit().is_some() && description.area_value_side().is_none() {
                 return Err(invalid(
-                    "baseline.unit is supported only for numeric scalar Area baselines",
+                    "baseline.unit is supported only for numeric scalar Area or Horizon baselines",
                 ));
             }
         }
@@ -696,6 +696,53 @@ fn decode_align(value: &str) -> Result<BarAlign> {
     }
 }
 
+pub(crate) fn read_width(
+    item: &Item,
+    path: &str,
+    domain: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<WidthPlan> {
+    let table_fields = table(
+        item,
+        &[
+            "unit",
+            "kind",
+            "value",
+            "value_type",
+            "value_unit",
+            "value_cf_time",
+            "value_duration_unit",
+        ],
+    )?;
+    let unit: String = field(table_fields, "unit", None)?;
+    let unit = decode_width_unit(&unit)?;
+    let quantity = parse_quantity(item, path, domain, fallback, requirements)?;
+    let physical_unit = table_fields
+        .get("value_unit")
+        .map(crate::recipe::units::decode_unit)
+        .transpose()?;
+    Ok(WidthPlan {
+        unit,
+        quantity,
+        physical_unit,
+    })
+}
+
+pub(crate) fn capture_width(
+    width: &MarkWidth,
+    path: &str,
+    role: &str,
+    context: &mut Capture,
+) -> Result<Value> {
+    let mut table = capture_quantity(width.get_value(), path, role, context)?;
+    table.insert("unit", Value::from(width.get_unit().name()));
+    if let Some(unit) = width.get_physical_unit() {
+        table.insert("value_unit", crate::recipe::units::encode_unit(unit)?);
+    }
+    Ok(Value::InlineTable(table))
+}
+
 pub(crate) fn read(
     fields: &dyn TableLike,
     path: &str,
@@ -703,40 +750,18 @@ pub(crate) fn read(
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<Plans> {
     let domain = format!("{path}.rows");
-    let width = if let Some(item) = fields.get("bar_width") {
-        let table_fields = table(
-            item,
-            &[
-                "unit",
-                "kind",
-                "value",
-                "value_type",
-                "value_unit",
-                "value_cf_time",
-                "value_duration_unit",
-            ],
-        )?;
-        let unit: String = field(table_fields, "unit", None)?;
-        let unit = decode_width_unit(&unit)?;
-        let physical_unit = table_fields
-            .get("value_unit")
-            .map(crate::recipe::units::decode_unit)
-            .transpose()?;
-        let quantity = parse_quantity(
-            item,
-            &format!("{path}.bar_width"),
-            &domain,
-            fallback,
-            requirements,
-        )?;
-        Some(WidthPlan {
-            unit,
-            quantity,
-            physical_unit,
+    let width = fields
+        .get("bar_width")
+        .map(|item| {
+            read_width(
+                item,
+                &format!("{path}.bar_width"),
+                &domain,
+                fallback,
+                requirements,
+            )
         })
-    } else {
-        None
-    };
+        .transpose()?;
     let baseline = if let Some(item) = fields.get("baseline") {
         Some(read_baseline(item, path, &domain, fallback, requirements)?)
     } else {
@@ -1194,7 +1219,7 @@ pub(crate) fn capture(
     }
     if let Some(baseline) = &payload.bar_baseline {
         let scalar_unit = baseline.get_unit().or_else(|| {
-            (description.kind() == crate::plots::PlotKind::Area && baseline.is_numeric_scalar())
+            (description.area_value_side().is_some() && baseline.is_numeric_scalar())
                 .then(|| description.area_configuration_unit())
                 .flatten()
         });

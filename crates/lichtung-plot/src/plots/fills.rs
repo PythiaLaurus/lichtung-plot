@@ -2,6 +2,9 @@
 //! the sibling filled-region families [`crate::kind::Area`],
 //! [`crate::kind::Ribbon`], and [`crate::kind::FillBetween`].
 
+mod horizon;
+pub(crate) use horizon::{strips, HorizonSpec};
+pub use horizon::{HorizonNegative, HorizonObservation, HorizonResult};
 mod draw;
 mod geometry;
 mod prepare;
@@ -116,6 +119,7 @@ pub(crate) struct AxisCurve {
 /// `display_face` holds the converted display-unit coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct FillSpan {
+    band: Option<horizon::Band>,
     /// Display-unit polygon vertices in `(predictor, response)` order (3 or 4 vertices).
     pub(crate) display_face: Vec<[f64; 2]>,
     /// Optional source-unit polygon vertices when either axis uses a nonlinear unit map.
@@ -136,6 +140,8 @@ pub(crate) struct FillGroup {
 /// Prepared filled-region geometry shared across `Area`, `Ribbon`, and `FillBetween`.
 #[derive(Debug)]
 pub(crate) struct PreparedFill {
+    caps: Vec<(f64, f64, usize, horizon::Band)>,
+    pub(crate) horizon: Option<std::sync::Arc<HorizonResult>>,
     pub(crate) kind: PlotKind,
     pub(crate) orientation: Orientation,
     pub(crate) order: AxisOrder,
@@ -185,11 +191,20 @@ pub(crate) type PreparedFillResult = (
     Vec<CategoryKey>,
 );
 
+pub(crate) fn prepare_for_strips(
+    chart: &crate::builder::PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    facet_conditions: Option<&[String]>,
+    collectives: Option<&[CollectivePair]>,
+    trained: &mut Option<std::sync::Arc<HorizonResult>>,
+) -> crate::Result<PreparedFillResult> {
+    prepare::prepare_fills(chart, data, facet_conditions, collectives, trained)
+}
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
     facet_conditions: Option<&[String]>,
     collectives: Option<&[CollectivePair]>,
 ) -> crate::Result<PreparedFillResult> {
-    prepare::prepare_fills(chart, data, facet_conditions, collectives)
+    prepare_for_strips(chart, data, facet_conditions, collectives, &mut None)
 }

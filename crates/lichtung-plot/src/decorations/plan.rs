@@ -659,10 +659,7 @@ pub(crate) fn plan_plot(
 
     // Native tracks place their own descriptor. Transporting it does not
     // create a second, outer guide on a Canvas mount.
-    let discrete_guide = if matches!(
-        kind,
-        PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
-    ) {
+    let discrete_guide = if kind.has_colorbar_track() || kind == PlotKind::Matrix {
         None
     } else {
         discrete_guide
@@ -685,7 +682,7 @@ pub(crate) fn plan_plot(
             == LegendPolicy::Hidden
         || (position != LegendPosition::Auto && !is_outside(position));
     if entry.content_height
-        && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm)
+        && !kind.has_colorbar_track()
         && (!entry.fill_content_height || bypass_outside_guide)
     {
         let (frame, preferred) = content_frame(factory, &entry, &request, round, address, None)?;
@@ -1486,6 +1483,7 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Interaction(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Beeswarm(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Waterfall(payload) => payload.domain_expansions,
+            crate::layout::interior::MarkPayload::StageFunnel(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Marginal(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Estimate(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Dumbbell(payload) => payload.domain_expansions,
@@ -1493,6 +1491,7 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Errorbar(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Ticks(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Timeline(payload) => payload.domain_expansions,
+            crate::layout::interior::MarkPayload::Ellipse(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Ohlc(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
@@ -1680,6 +1679,13 @@ fn plan_plot_attempt(
     }
     if let Some(crate::layout::interior::SelectedMarkPlan {
         payload: crate::layout::interior::MarkPayload::Waterfall(payload),
+        ..
+    }) = result.marks.as_deref()
+    {
+        payload.observe_sources(round)?;
+    }
+    if let Some(crate::layout::interior::SelectedMarkPlan {
+        payload: crate::layout::interior::MarkPayload::StageFunnel(payload),
         ..
     }) = result.marks.as_deref()
     {
@@ -1996,7 +2002,7 @@ fn plan_plot_attempt(
                     result
                         .producer_text
                         .iter()
-                        .filter(|_| kind == PlotKind::Waterfall)
+                        .filter(|_| matches!(kind, PlotKind::Waterfall | PlotKind::StageFunnel))
                         .map(|text| &text.plan),
                 )
                 .chain(

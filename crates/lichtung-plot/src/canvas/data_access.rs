@@ -102,8 +102,9 @@ impl Canvas {
                     return Ok(false);
                 }
                 let scientific = !scientific_only
-                    || desc.kind() != PlotKind::Drawing
-                    || crate::plots::drawing::declares_projection(desc, &path)?;
+                    || (desc.kind() != PlotKind::Indicator
+                        && (desc.kind() != PlotKind::Drawing
+                            || crate::plots::drawing::declares_projection(desc, &path)?));
                 if scientific && unique.is_some() {
                     unique = None;
                     return Ok(false);
@@ -421,7 +422,11 @@ impl Canvas {
             (inset_slots.is_root() && facets.has_mapping())
                 || matches!(
                     inset_slots.steps(),
-                    [PanelStep::Matrix(..) | PanelStep::Marginal(_)]
+                    [
+                        PanelStep::Matrix(..)
+                            | PanelStep::Marginal(_)
+                            | PanelStep::UpsetAttribute(_)
+                    ]
                 )
         }) {
             let (plot, owner) = placements.facet_edit(leaf);

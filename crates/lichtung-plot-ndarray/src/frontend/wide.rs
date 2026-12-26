@@ -283,7 +283,7 @@ paired_coordinates!(Scatter, cells, cells_from_data, scatter_cells);
 macro_rules! numeric_family {
     ($family:ident,$native:ident,$group:expr,$bound:ident,$vector:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {
-            /// Bind actual numeric or temporal x coordinates and one numeric variable or an explicit many-y matrix/selection.
+            /// Bind actual numeric, categorical, or temporal x coordinates and one numeric variable or an explicit many-y matrix/selection.
             pub fn new(
                 x: impl AxisInput,
                 y: impl NumericSeriesInput,
@@ -307,14 +307,7 @@ macro_rules! numeric_family {
                 let (y, shape) = capture.series(y, "y")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
                 let x = capture.bind_scoped(x, copies, shape.is_some(), |input, source| {
-                    let bound = input.bind_axis_repeated(source, "x", copies)?;
-                    if matches!(bound, AxisValues::Category(_)) {
-                        return Err(binding(
-                            "x",
-                            "categorical values are not supported as continuous x coordinates",
-                        ));
-                    }
-                    Ok(bound)
+                    input.bind_axis_repeated(source, "x", copies)
                 })?;
                 length("y", y.name(), x.len(), y.len())?;
                 let expansion = shape
@@ -412,13 +405,118 @@ macro_rules! numeric_family {
         }
     };
 }
-numeric_family!(
-    Scatter,
-    scatter,
-    |plot: Plot<kind::Scatter>, _: CategoryValues| plot,
-    ColumnsInput,
-    |_| Err(binding("indexed", "expected selected columns"))
-);
+impl<'source> PlotAdapter<'source, kind::Scatter> {
+    /// Bind numeric, categorical, or temporal x and y coordinates, or an explicit many-y numeric matrix/selection.
+    pub fn new(
+        x: impl AxisInput,
+        y: impl crate::binding::AxisSeriesInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::wide_input(None, x, y)
+    }
+    /// Bind logical source columns/direct variables and retain later column lookup.
+    pub fn from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl crate::binding::AxisSeriesInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::wide_input(context(source)?, x, y)
+    }
+    fn wide_input(
+        source: Context<'source>,
+        x: impl AxisInput,
+        y: impl crate::binding::AxisSeriesInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let (y, shape) = capture.axis_series(y, "y")?;
+        let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
+        let x = capture.bind_scoped(x, copies, shape.is_some(), |input, source| {
+            input.bind_axis_repeated(source, "x", copies)
+        })?;
+        length("y", y.name(), x.len(), y.len())?;
+        let (y, expansion, len) = if let Some((rows, indices, local)) = shape {
+            let AxisValues::Numeric(y_num) = y else {
+                return Err(binding("y", "wide expansion requires numeric y columns"));
+            };
+            let expansion = Expansion::new(
+                rows,
+                indices,
+                local,
+                source.as_deref(),
+                x.name(),
+                y_num.get_source(),
+            )?;
+            let origin = y_num
+                .get_source()
+                .clone()
+                .with_column_generation_from(expansion.categories.get_source());
+            let y_num = y_num.with_source(origin)?;
+            let len = y_num.len();
+            (AxisValues::Numeric(y_num), Some(expansion), len)
+        } else {
+            let len = y.len();
+            (y, None, len)
+        };
+        let mut plot = Plot::scatter(x, y);
+        if let Some(expansion) = &expansion {
+            plot = plot.hue(expansion.categories.clone());
+        }
+        let reference = capture.reference();
+        let mut adapter = Self::bound(plot, source, Some(len), reference);
+        adapter.install_expansion(expansion);
+        Ok(adapter)
+    }
+    /// Explicitly choose zero-based logical row position as x.
+    pub fn indexed(variables: impl ColumnsInput) -> std::result::Result<Self, AdapterError> {
+        Self::indexed_input(None, variables)
+    }
+    /// Use row positions for selected responses; `..` means every logical column.
+    pub fn indexed_from_data(
+        source: impl ArraySource + 'source,
+        columns: impl ColumnsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::indexed_input(context(source)?, columns)
+    }
+    /// Explicit numeric discovery on a homogeneous source uses all columns.
+    pub fn indexed_numeric_from_data(
+        source: impl ArraySource + 'source,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::indexed_from_data(source, crate::input::NumericColumns)
+    }
+    fn indexed_input(source: Context<'source>, columns: impl ColumnsInput) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let (values, shape) = capture.series(columns, "y")?;
+        let Some((rows, indices, local)) = shape else {
+            return Err(binding("indexed", "expected selected columns"));
+        };
+        let origin = values.get_source();
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "row positions use ordinary f64 normalization"
+        )]
+        let x = NumericValues::new(
+            "Row",
+            (0..rows).flat_map(|row| std::iter::repeat_n(row as f64, indices.len())),
+        );
+        let x = x.with_repeated_source(
+            origin
+                .clone()
+                .generated(BindingGeneration::RowPosition, vec![rows]),
+            indices.len(),
+        )?;
+        let expansion = Expansion::new(rows, indices, local, source.as_deref(), "Row", origin)?;
+        let origin = values
+            .get_source()
+            .clone()
+            .with_column_generation_from(expansion.categories.get_source());
+        let values = values.with_source(origin)?;
+        let len = values.len();
+        let plot = Plot::scatter(x, values).hue(expansion.categories.clone());
+        let reference = capture.reference();
+        let mut adapter = Self::bound(plot, source, Some(len), reference);
+        adapter.install_expansion(Some(expansion));
+        Ok(adapter)
+    }
+}
 numeric_family!(
     Line,
     line,

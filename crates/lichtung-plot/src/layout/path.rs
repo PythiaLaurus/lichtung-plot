@@ -22,6 +22,7 @@ pub(crate) enum PanelStep {
     Facet(FacetCell),
     Matrix(RawKey, RawKey),
     Marginal(MarginalRegion),
+    UpsetAttribute(usize),
     Inset(usize),
     ComponentRail(usize),
     FloatingComponent(usize),
@@ -37,6 +38,7 @@ impl PanelStep {
             Self::Facet(cell) => Self::Facet(cell.try_copy()?),
             Self::Matrix(x, y) => Self::Matrix(x.clone(), y.clone()),
             Self::Marginal(region) => Self::Marginal(*region),
+            Self::UpsetAttribute(index) => Self::UpsetAttribute(*index),
             Self::Inset(slot) => Self::Inset(*slot),
             Self::FloatingComponent(index) => Self::FloatingComponent(*index),
             Self::ComponentRail(rail) => Self::ComponentRail(*rail),
@@ -97,6 +99,13 @@ impl PanelPath {
     #[must_use]
     pub fn marginal(mut self, region: MarginalRegion) -> Self {
         self.0.push(PanelStep::Marginal(region));
+        self
+    }
+
+    /// Select an actual UpSet attribute sub-panel by zero-based declaration index.
+    #[must_use]
+    pub fn upset_attribute(mut self, index: usize) -> Self {
+        self.0.push(PanelStep::UpsetAttribute(index));
         self
     }
 
@@ -172,7 +181,9 @@ impl PanelPath {
     #[doc(hidden)]
     #[must_use]
     pub fn split_region(&self) -> Option<(Self, Self)> {
-        let [region @ (PanelStep::Marginal(_) | PanelStep::Matrix(..)), rest @ ..] = self.steps()
+        let [region
+        @ (PanelStep::Marginal(_) | PanelStep::Matrix(..) | PanelStep::UpsetAttribute(_)), rest @ ..] =
+            self.steps()
         else {
             return None;
         };

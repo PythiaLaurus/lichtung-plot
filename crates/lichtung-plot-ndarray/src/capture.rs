@@ -286,6 +286,33 @@ impl<'source> Capture<'source> {
         Ok(input.projected_units())
     }
 
+    pub(super) fn axis_series(
+        &self,
+        input: impl crate::binding::AxisSeriesInput,
+        role: &'static str,
+    ) -> BindingResult<crate::input::AxisSeriesBinding> {
+        let native = input.native_slots();
+        let units = self.column_units(&input)?;
+        let selection = Self::column_selection(&input)?;
+        let (mut values, shape) = input.bind_axis_series(self.source, role)?;
+        if !native {
+            let mut info = self.describe(selection, values.len())?;
+            if shape.is_some() {
+                let shape = info.selected_shape().to_vec();
+                info = info.generated(BindingGeneration::WideExpansion, shape);
+            }
+            let field = if shape.is_none() { info.field(0) } else { None };
+            values = values.retain(info, 1, field)?;
+        }
+        let values = match values {
+            crate::data::AxisValues::Numeric(num) => {
+                crate::data::AxisValues::Numeric(crate::unit_input::wide(num, units)?)
+            }
+            other => other,
+        };
+        Ok((values, shape))
+    }
+
     pub(super) fn series(
         &self,
         input: impl NumericSeriesInput,

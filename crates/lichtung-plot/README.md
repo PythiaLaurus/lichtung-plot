@@ -2,7 +2,7 @@
 
 Draw scientific figures in Rust. Compare measurements over time, show how a
 distribution changes, or put a calibration curve and its residuals side by side.
-Choose from 43 plot families and arrange plots, tables and annotations on one
+Choose from 54 plot families and arrange plots, tables and annotations on one
 canvas. Measurements keep their recorded units while each axis chooses the units
 to display.
 

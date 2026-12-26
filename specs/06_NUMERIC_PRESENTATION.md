@@ -51,6 +51,24 @@ A common explanation occupies its own measured row under the headers.
 The operation prepares labels and explanations before font discovery;
 layout retries and frozen exports reuse them.
 
+## Bar Entity Labels
+
+`NumericTarget::BAR_LABEL` (`"bar_label"`) and `Plot::bar_label_format`
+configure numeric presentation for `Bar`, `HorizontalBar`, `StackedBar`, and
+`StackedHorizontalBar` when `BarLabels` displays `endpoint` or `segment`
+values. Prepared bar entities form one `NumericRole::BarLabels` actual set in
+entity order, carrying `NumericIdentity::BarEntity { category, series }` raw
+keys before display aliases. All formatting, rounding, prefixes, locales,
+callbacks, and explanations run through the shared native presentation engine
+before font discovery.
+
+Authored per-entity text (`BarLabels::text`) supplies `DataRole::Text` directly
+without numeric parsing or numeric format callbacks. Element edits permit
+`ElementEditField::Text` only when authored text is bound; numeric bar labels
+retain their scientific values and change spelling exclusively through
+`bar_label_format` or `numeric_format`.
+
+
 ## Formatting Functions And Semantic Materialization
 
 `value_function` and `set_function` replace only emission, retaining the normalized
@@ -319,7 +337,7 @@ consumes retained plans without additional font planning.
 | Consuming attachment | Applicability / owner |
 | --- | --- |
 | x_tick_format / y_tick_format | Existing sealed NumericX/NumericY; generated axis presentation |
-| color_label_format | ContinuousColor: Heatmap and Beeswarm guide numbers |
+| color_label_format | ContinuousColor: active numeric color guide, including the default for component axes |
 | `LegendGroup::format` | ContinuousColor: independent Canvas colorbar numbers |
 | cell_value_format | Finite active prepared Heatmap cells, displayed only with `annotations(true)` |
 | estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
@@ -337,11 +355,19 @@ omitted-format profile. The actual target must be applicable even when clearing
 through the dynamic entry. A missing override is distinct from explicit
 NumericFormat.default. Fixed targets use x_tick, y_tick, color_label, cell_value,
 estimate_label, total, point_alpha_label, line_alpha_label and fill_alpha_label.
+For a numeric color guide, the unqualified target, a root primary `Color`
+reference and its concrete channel address the same formatter. A panel, added
+layer or component keeps its own override across channel aliases. A returned
+Python format keeps its callback alive independently of the original plot.
+Clearing or replacing the override releases the plot's own reference.
 Family capability does not waive actual categorical-axis rejection before fonts.
 Exact ticks suppress replaced numeric conversion and text admission in either order,
 without suppressing actual-axis semantic validation.
 
 Heatmap and Coefficient annotation visibility is independent of numeric format.
+`NumericIdentity::HeatmapCell` carries the original row and column `RawKey`
+values, including after axis reordering or triangular transposition. Python
+`NumericIdentity.row` and `.column` expose the corresponding typed keys.
 Hiding retains the declared format, but does not execute it or consume its font
 requirements. Showing without an override formats the complete actual value set
 with the native automatic magnitude profile, permitting repeated labels as with
@@ -1065,3 +1091,17 @@ its typed misses without implicitly lowering precision, clipping required text,
 truncating affixes or introducing another convergence driver. Explicit TextLayout
 adaptation derives a display view of the retained final spelling, never another
 numeric conversion or callback invocation.
+
+## Indicator numbers and changes
+
+`IndicatorNumber` and `IndicatorDelta` each have a separate one-value
+numeric set, identity and formatting target (`indicator_number` and
+`indicator_delta`). An omitted number format preserves exact integer
+digits and uses general notation for binary64. Relative changes in unit
+one default to percent formatting: the result 0.2 yields 20%. An explicit
+percent measurement already uses percent coordinates. The native formatter
+owns scaling, rounding, decoration and explanations. The label and result
+belong to the same preparation. A zero denominator preserves the primary
+number and produces an unavailable delta with a reason; no numeric
+operand is sent to a formatter for that delta. Both visible labels use
+ordinary font admission, measurement, clipping and text mark capture.

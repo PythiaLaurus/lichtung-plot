@@ -25,26 +25,32 @@ use crate::values::numeric::AxisRoots;
 // owners never cross an erased Plot<Any> boundary.
 macro_rules! ordinary_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [] $consumer, $($args)*)
+        all_families!(@with [ConfusionMatrix] $consumer, $($args)*)
     };
 }
 
-macro_rules! non_table_families {
+macro_rules! legend_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [MappedMarginal, MappedMatrix] $consumer, $($args)*)
+        all_families!(@guided [ConfusionMatrix, MappedMarginal, MappedMatrix] $consumer, $($args)*)
     };
 }
 
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
+        all_families! { @with [ConfusionMatrix, MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families! { @guided [Indicator $(,$additional)*] $consumer, $($args)* }
+    };
+    (@guided [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families! { @axes [Waffle $(,$additional)*] $consumer, $($args)* }
+    };
+    (@axes [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
-            [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
-             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
+            [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Ohlc, Stackplot, Horizon, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory,
+             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, CalendarHeatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, StageFunnel, Upset, Euler, Drawing $(,$additional)*]
             $($args)*
         }
     };
@@ -102,11 +108,11 @@ impl NativePlot {
             ([$($kind:ident),+]) => {
                 match self {
                     $(NativePlot::$kind(config) => config.native.mounted_guides(path),)+
-                    NativePlot::Table(_) => None,
+                    NativePlot::Table(_) | NativePlot::Indicator(_) => None,
                 }
             };
         }
-        non_table_families!(content,)
+        legend_families!(content,)
     }
 }
 
@@ -131,13 +137,19 @@ pub(crate) enum ElementRootSlot {
 impl ElementRootSlot {
     // Keep each primary callback in its own slot. A detached panel must
     // restore the exact formatter or transform, even for shared holders.
-    const PRIMARY: [Self; 9] = [
+    const PRIMARY: [Self; 15] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
         Self::PrimaryMark(CallbackSlot::ColorScale.index()),
         Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
+        Self::PrimaryMark(CallbackSlot::ConfusionProportion.index()),
         Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
+        Self::PrimaryMark(CallbackSlot::BarLabels.index()),
         Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StageValueFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StagePercentFormat.index()),
+        Self::PrimaryMark(CallbackSlot::IndicatorNumber.index()),
+        Self::PrimaryMark(CallbackSlot::IndicatorDelta.index()),
         Self::PrimaryProjection(CallbackSlot::XScale.index()),
         Self::PrimaryProjection(CallbackSlot::YScale.index()),
         Self::PrimaryProjection(CallbackSlot::Coordinates.index()),
@@ -187,8 +199,11 @@ enum CallbackSlot {
     YFormat,
     ColorFormat,
     HeatmapValues,
+    ConfusionProportion,
     EstimateLabels,
     TotalFormat,
+    IndicatorNumber,
+    IndicatorDelta,
     XTick,
     YTick,
     PointAlphaFormat,
@@ -210,6 +225,9 @@ enum CallbackSlot {
     HistogramBins,
     Position,
     CurveFunction,
+    BarLabels,
+    StageValueFormat,
+    StagePercentFormat,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -220,6 +238,8 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
+    const FIXED_COUNT: usize = 33;
+
     // Primary-mark callbacks move to the Canvas index on attachment.
     // They use the same ownership rule there as in a standalone plot.
     fn replaced_by_style(index: usize, style: MountedPlotStyle<'_>) -> bool {
@@ -244,6 +264,21 @@ impl CallbackSlot {
                 CallbackSlot::FillAlphaFormat,
                 NumericTarget::FILL_ALPHA_LABEL,
             ),
+            (
+                CallbackSlot::ConfusionProportion,
+                NumericTarget::CONFUSION_PROPORTION,
+            ),
+            (CallbackSlot::BarLabels, NumericTarget::BAR_LABEL),
+            (CallbackSlot::StageValueFormat, NumericTarget::STAGE_VALUE),
+            (
+                CallbackSlot::StagePercentFormat,
+                NumericTarget::STAGE_PERCENT,
+            ),
+            (
+                CallbackSlot::IndicatorNumber,
+                NumericTarget::INDICATOR_NUMBER,
+            ),
+            (CallbackSlot::IndicatorDelta, NumericTarget::INDICATOR_DELTA),
         ];
         if index == Self::XTick.index() {
             return !style.locator_callbacks()[0];
@@ -265,6 +300,7 @@ impl CallbackSlot {
             Self::YFormat => 1,
             Self::ColorFormat => 2,
             Self::HeatmapValues => 3,
+            Self::ConfusionProportion => 32,
             Self::EstimateLabels => 4,
             Self::TotalFormat => 5,
             Self::XTick => 6,
@@ -288,6 +324,11 @@ impl CallbackSlot {
             Self::HistogramBins => 24,
             Self::Position => 25,
             Self::CurveFunction => 26,
+            Self::BarLabels => 27,
+            Self::StageValueFormat => 28,
+            Self::StagePercentFormat => 29,
+            Self::IndicatorNumber => 30,
+            Self::IndicatorDelta => 31,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -654,11 +695,10 @@ struct PlotRoots {
     declarations: Vec<PlotInsetDeclaration>,
 }
 
-#[derive(Default)]
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 27],
+    slots: [CallbackRoots; CallbackSlot::FIXED_COUNT],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -668,6 +708,24 @@ struct PlotScopeRoots {
     local_axes: AxisPins,
     components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
+}
+
+impl Default for PlotScopeRoots {
+    fn default() -> Self {
+        Self {
+            host_axes: None,
+            slots: std::array::from_fn(|_| Vec::new()),
+            matrix: HashMap::new(),
+            dynamic: HashMap::new(),
+            layer_point_color: HashMap::new(),
+            layer_extra: HashMap::new(),
+            extra: Vec::new(),
+            projection_extra: Vec::new(),
+            local_axes: AxisPins::default(),
+            components: Vec::new(),
+            legend_content: crate::values::LegendContentRoots::default(),
+        }
+    }
 }
 
 impl PlotForest {
