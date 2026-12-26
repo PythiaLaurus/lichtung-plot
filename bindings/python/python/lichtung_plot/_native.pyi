@@ -3169,6 +3169,29 @@ class Element:
     @staticmethod
     def ribbon(*, x: Sequence[float] | MappingExpression | None = None, lower: Sequence[float] | MappingExpression | None = None, upper: Sequence[float] | MappingExpression | None = None, line_color: _ColorInput | MappingExpression | None = None, fill: _PaintInput | MappingExpression | Literal[False] | None = None) -> Element: ...
     @staticmethod
+    def crossbar_template() -> Element: ...
+    @staticmethod
+    def crossbar(
+        *,
+        x: object | None = None,
+        lower: object | None = None,
+        middle: object | None = None,
+        upper: object | None = None,
+        notch_lower: object | None = None,
+        notch_upper: object | None = None,
+        body_width: MarkWidth | float | str | None = None,
+        orientation: Literal["vertical", "horizontal"] = "vertical",
+        notch_width_ratio: float = 0.5,
+        notches_enabled: bool = True,
+        fill: _PaintInput | MappingExpression | Literal[False] | None = None,
+        line_color: _ColorInput | MappingExpression | None = None,
+        stroke: _StrokeInput | Literal[False] | None = None,
+        middle_stroke: _StrokeInput | Literal[False] | None = None,
+        middle_color: _ColorInput | None = None,
+        middle_width: float | None = None,
+        position: Position | None = None,
+    ) -> Element: ...
+    @staticmethod
     def text(text: str | Text) -> Element: ...
     @staticmethod
     def pathtext(
@@ -3222,6 +3245,13 @@ class Element:
         """
         ...
     def point_shape(self, shape: PointShape | _PointShape) -> Element: ...
+    def notches(self, lower: object, upper: object) -> Element: ...
+    def body_width(self, width: MarkWidth | float) -> Element: ...
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Element: ...
+    def notch_width_ratio(self, ratio: float) -> Element: ...
+    def notches_enabled(self, enabled: bool) -> Element: ...
+    def middle_stroke(self, stroke: _StrokeInput) -> Element: ...
+    def position(self, position: Position) -> Element: ...
     def point_size(self, expression: MappingExpression, /, *, scale: SizeScale) -> Element: ...
     def point_radius(self, radius: float) -> Element: ...
     def point_outline(self, stroke: _StrokeInput | Literal[False] | None) -> Element:
@@ -3299,7 +3329,12 @@ class Layer:
         x1: object | None = None,
         y1: object | None = None,
         lower: object | None = None,
+        middle: object | None = None,
         upper: object | None = None,
+        notch_lower: object | None = None,
+        notch_upper: object | None = None,
+        body_width: MarkWidth | float | None = None,
+        position: Position | None = None,
         text: object | None = None,
         cx: object | None = None,
         cy: object | None = None,

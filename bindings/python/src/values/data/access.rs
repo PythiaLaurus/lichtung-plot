@@ -969,21 +969,30 @@ impl PyLayer {
 fn collect_elements(
     py: Python<'_>,
     elements: &Bound<'_, PyAny>,
-) -> PyResult<(Vec<lichtung_plot::Element>, crate::callbacks::CallbackRoots)> {
+) -> PyResult<(
+    Vec<lichtung_plot::Element>,
+    crate::callbacks::CallbackRoots,
+    Option<crate::values::elements::CrossbarColumnSpecs>,
+)> {
     use crate::values::elements::PyElement;
     if let Ok(single) = elements.extract::<PyRef<'_, PyElement>>() {
         let (native, roots) = single.snapshot(py)?;
-        return Ok((vec![native], roots));
+        let cols = single.crossbar_columns(py);
+        return Ok((vec![native], roots, cols));
     }
     let mut out = Vec::new();
     let mut roots = Vec::new();
+    let mut cols = None;
     for item in elements.try_iter()? {
         let el = item?.extract::<PyRef<'_, PyElement>>()?;
         let (native, child_roots) = el.snapshot(py)?;
+        if cols.is_none() {
+            cols = el.crossbar_columns(py);
+        }
         out.push(native);
         roots.extend(child_roots);
     }
-    Ok((out, roots))
+    Ok((out, roots, cols))
 }
 
 #[pymethods]
@@ -1014,7 +1023,12 @@ impl PyLayer {
         x1=None,
         y1=None,
         lower=None,
+        middle=None,
         upper=None,
+        notch_lower=None,
+        notch_upper=None,
+        body_width=None,
+        position=None,
         text=None,
         cx=None,
         cy=None,
@@ -1053,7 +1067,12 @@ impl PyLayer {
         x1: Option<&Bound<'_, PyAny>>,
         y1: Option<&Bound<'_, PyAny>>,
         lower: Option<&Bound<'_, PyAny>>,
+        middle: Option<&Bound<'_, PyAny>>,
         upper: Option<&Bound<'_, PyAny>>,
+        notch_lower: Option<&Bound<'_, PyAny>>,
+        notch_upper: Option<&Bound<'_, PyAny>>,
+        body_width: Option<&Bound<'_, PyAny>>,
+        position: Option<&Bound<'_, PyAny>>,
         text: Option<&Bound<'_, PyAny>>,
         cx: Option<&Bound<'_, PyAny>>,
         cy: Option<&Bound<'_, PyAny>>,
@@ -1093,7 +1112,7 @@ impl PyLayer {
                 "frequency weights require exact integer values",
             ));
         }
-        let (els, mut roots) = collect_elements(py, elements)?;
+        let (els, mut roots, crossbar_cols) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
         if let Some(stat) = stat {
             let value = stat.try_borrow()?;
@@ -1209,10 +1228,95 @@ impl PyLayer {
                 .lower(l_num!(v, "lower"))
                 .map_err(crate::native_error)?;
         }
+        if let Some(v) = middle {
+            layer = layer
+                .middle(l_num!(v, "middle"))
+                .map_err(crate::native_error)?;
+        }
         if let Some(v) = upper {
             layer = layer
                 .upper(l_num!(v, "upper"))
                 .map_err(crate::native_error)?;
+        }
+        if notch_lower.is_some() != notch_upper.is_some() {
+            let missing = if notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Layer notches require both notch_lower and notch_upper (missing role `{missing}`)"
+            )));
+        }
+        if let (Some(nlo), Some(nhi)) = (notch_lower, notch_upper) {
+            layer = layer
+                .notches(l_num!(nlo, "notch_lower"), l_num!(nhi, "notch_upper"))
+                .map_err(crate::native_error)?;
+        }
+        if let Some(bw) = body_width {
+            let mw = crate::values::elements::extract_crossbar_body_width(bw)?;
+            layer = layer.body_width(mw).map_err(crate::native_error)?;
+        }
+        if let Some(pos) = position {
+            let pos_ref = pos.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+            layer = layer
+                .position(pos_ref.0.clone())
+                .map_err(crate::native_error)?;
+        }
+        if let Some(cols) = crossbar_cols {
+            if data.is_none() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Element.crossbar column bindings require data= on Layer or area.add(..., data=d)",
+                ));
+            }
+            if x.is_none() {
+                if let Some(v) = cols.x {
+                    let b = v.bind(py);
+                    layer = layer.x(l_axis!(b, "x")).map_err(crate::native_error)?;
+                }
+            }
+            if lower.is_none() {
+                if let Some(v) = cols.lower {
+                    let b = v.bind(py);
+                    layer = layer
+                        .lower(l_num!(b, "lower"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if middle.is_none() {
+                if let Some(v) = cols.middle {
+                    let b = v.bind(py);
+                    layer = layer
+                        .middle(l_num!(b, "middle"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if upper.is_none() {
+                if let Some(v) = cols.upper {
+                    let b = v.bind(py);
+                    layer = layer
+                        .upper(l_num!(b, "upper"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if notch_lower.is_none() && notch_upper.is_none() {
+                if let (Some(nlo), Some(nhi)) = (cols.notch_lower, cols.notch_upper) {
+                    let b_lo = nlo.bind(py);
+                    let b_hi = nhi.bind(py);
+                    layer = layer
+                        .notches(l_num!(b_lo, "notch_lower"), l_num!(b_hi, "notch_upper"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if body_width.is_none() {
+                if let Some(bw) = cols.body_width {
+                    let b = bw.bind(py);
+                    let vals = l_num!(b, "body_width");
+                    let mw =
+                        lichtung_plot::plots::MarkWidth::data(vals).map_err(crate::native_error)?;
+                    layer = layer.body_width(mw).map_err(crate::native_error)?;
+                }
+            }
         }
         if let Some(v) = text {
             layer = layer.text(l_cat!(v, "text")).map_err(crate::native_error)?;
@@ -1413,7 +1517,7 @@ impl PyLayer {
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
         let (native, existing_roots) = slf.try_borrow()?.snapshot_parts(py)?;
-        let (els, mut new_roots) = collect_elements(py, elements)?;
+        let (els, mut new_roots, _) = collect_elements(py, elements)?;
         let updated = native.set_elements(els).map_err(crate::native_error)?;
         new_roots.extend(existing_roots);
         let new_roots =

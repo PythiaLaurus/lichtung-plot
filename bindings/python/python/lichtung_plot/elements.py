@@ -127,6 +127,7 @@ class ElementRole(_Enum):
     WHISKER = "whisker"
     WHISKER_CAP = "whisker_cap"
     MEDIAN = "median"
+    MIDDLE_LINE = "middle_line"
     MEAN = "mean"
     OUTLIER = "outlier"
     VIOLIN_BODY = "violin_body"

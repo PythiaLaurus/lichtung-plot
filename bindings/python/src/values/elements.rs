@@ -247,6 +247,7 @@ fn with_paint_template_args(
         native: Some(updated),
         roots: selected,
         layout_root: element.layout_root,
+        crossbar_columns: element.crossbar_columns,
     })
 }
 
@@ -2673,11 +2674,65 @@ impl PyCustomElementContext {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct CrossbarColumnSpecs {
+    pub(crate) x: Option<Py<PyAny>>,
+    pub(crate) lower: Option<Py<PyAny>>,
+    pub(crate) middle: Option<Py<PyAny>>,
+    pub(crate) upper: Option<Py<PyAny>>,
+    pub(crate) notch_lower: Option<Py<PyAny>>,
+    pub(crate) notch_upper: Option<Py<PyAny>>,
+    pub(crate) body_width: Option<Py<PyAny>>,
+}
+
+impl CrossbarColumnSpecs {
+    fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self {
+            x: self.x.as_ref().map(|v| v.clone_ref(py)),
+            lower: self.lower.as_ref().map(|v| v.clone_ref(py)),
+            middle: self.middle.as_ref().map(|v| v.clone_ref(py)),
+            upper: self.upper.as_ref().map(|v| v.clone_ref(py)),
+            notch_lower: self.notch_lower.as_ref().map(|v| v.clone_ref(py)),
+            notch_upper: self.notch_upper.as_ref().map(|v| v.clone_ref(py)),
+            body_width: self.body_width.as_ref().map(|v| v.clone_ref(py)),
+        }
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for item in [
+            &self.x,
+            &self.lower,
+            &self.middle,
+            &self.upper,
+            &self.notch_lower,
+            &self.notch_upper,
+            &self.body_width,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            visit.call(item)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn extract_crossbar_body_width(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<lichtung_plot::plots::MarkWidth> {
+    if let Ok(mw) = value.extract::<PyRef<'_, crate::values::bar::PyMarkWidth>>() {
+        return Ok(mw.native.clone());
+    }
+    let width: f64 = numeric_argument(value)?;
+    lichtung_plot::plots::MarkWidth::slot(width).map_err(native_error)
+}
+
 #[pyclass(name = "Element", module = "lichtung_plot", weakref)]
 pub(crate) struct PyElement {
     native: Option<Element>,
     roots: CallbackRoots,
     layout_root: Option<Py<callbacks::CallbackHolder>>,
+    crossbar_columns: Option<CrossbarColumnSpecs>,
 }
 
 impl PyElement {
@@ -2686,6 +2741,7 @@ impl PyElement {
             native: Some(native),
             roots: Vec::new(),
             layout_root: None,
+            crossbar_columns: None,
         }
     }
 
@@ -2694,7 +2750,12 @@ impl PyElement {
             native: Some(native),
             roots,
             layout_root: None,
+            crossbar_columns: None,
         }
+    }
+
+    pub(crate) fn crossbar_columns(&self, py: Python<'_>) -> Option<CrossbarColumnSpecs> {
+        self.crossbar_columns.as_ref().map(|c| c.clone_ref(py))
     }
 
     /// Local panels and rails have no scientific data bindings. Their
@@ -2740,6 +2801,7 @@ impl PyElement {
             native: Some(native),
             roots,
             layout_root,
+            crossbar_columns: None,
         }
     }
 
@@ -3352,6 +3414,169 @@ impl PyElement {
     }
 
     #[staticmethod]
+    fn crossbar_template() -> Self {
+        Self::plain(Element::crossbar_template())
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "public Element.crossbar keyword arguments match native options"
+    )]
+    #[pyo3(signature = (
+        *,
+        x=None,
+        lower=None,
+        middle=None,
+        upper=None,
+        notch_lower=None,
+        notch_upper=None,
+        body_width=None,
+        orientation="vertical",
+        notch_width_ratio=0.5,
+        notches_enabled=true,
+        fill=None,
+        line_color=None,
+        stroke=None,
+        middle_stroke=None,
+        middle_color=None,
+        middle_width=None,
+        position=None,
+    ))]
+    fn crossbar(
+        py: Python<'_>,
+        x: Option<&Bound<'_, PyAny>>,
+        lower: Option<&Bound<'_, PyAny>>,
+        middle: Option<&Bound<'_, PyAny>>,
+        upper: Option<&Bound<'_, PyAny>>,
+        notch_lower: Option<&Bound<'_, PyAny>>,
+        notch_upper: Option<&Bound<'_, PyAny>>,
+        body_width: Option<&Bound<'_, PyAny>>,
+        orientation: &str,
+        #[pyo3(from_py_with = numeric_argument)] notch_width_ratio: f64,
+        notches_enabled: bool,
+        fill: Option<&Bound<'_, PyAny>>,
+        line_color: Option<&Bound<'_, PyAny>>,
+        stroke: Option<&Bound<'_, PyAny>>,
+        middle_stroke: Option<&Bound<'_, PyAny>>,
+        middle_color: Option<&Bound<'_, PyAny>>,
+        middle_width: Option<&Bound<'_, PyAny>>,
+        position: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if notch_lower.is_some() != notch_upper.is_some() {
+            let missing = if notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(PyValueError::new_err(format!(
+                "crossbar notches require both notch_lower and notch_upper (missing role `{missing}`)"
+            )));
+        }
+        let is_col_selector = |v: &Bound<'_, PyAny>| -> bool {
+            v.is_instance_of::<pyo3::types::PyString>()
+                || (v.is_instance_of::<pyo3::types::PyInt>()
+                    && !v.is_instance_of::<pyo3::types::PyBool>())
+        };
+        let mut pending_cols: Option<CrossbarColumnSpecs> = None;
+        let mut element = if let Some(el) = mapping::template_crossbar(
+            Element::crossbar_template(),
+            [x, lower, middle, upper, notch_lower, notch_upper],
+        )? {
+            el
+        } else {
+            match (x, lower, middle, upper) {
+                (None, None, None, None) => Self::plain(Element::crossbar_template()),
+                (Some(xv), Some(lo), Some(mid), Some(hi)) => {
+                    if is_col_selector(xv)
+                        || is_col_selector(lo)
+                        || is_col_selector(mid)
+                        || is_col_selector(hi)
+                        || notch_lower.is_some_and(is_col_selector)
+                        || notch_upper.is_some_and(is_col_selector)
+                    {
+                        pending_cols = Some(CrossbarColumnSpecs {
+                            x: Some(xv.clone().unbind()),
+                            lower: Some(lo.clone().unbind()),
+                            middle: Some(mid.clone().unbind()),
+                            upper: Some(hi.clone().unbind()),
+                            notch_lower: notch_lower.map(|v| v.clone().unbind()),
+                            notch_upper: notch_upper.map(|v| v.clone().unbind()),
+                            body_width: body_width
+                                .filter(|v| is_col_selector(v))
+                                .map(|v| v.clone().unbind()),
+                        });
+                        Self::plain(Element::crossbar_template())
+                    } else {
+                        let x_vals = bind_layer_axis(None, None, xv, "x")?;
+                        let lo_vals = bind_layer_numeric(None, None, lo, "lower")?;
+                        let mid_vals = bind_layer_numeric(None, None, mid, "middle")?;
+                        let hi_vals = bind_layer_numeric(None, None, hi, "upper")?;
+                        let mut el = Element::crossbar(x_vals, lo_vals, mid_vals, hi_vals)
+                            .map_err(native_error)?;
+                        if let (Some(nlo), Some(nhi)) = (notch_lower, notch_upper) {
+                            let nlo_vals = bind_layer_numeric(None, None, nlo, "notch_lower")?;
+                            let nhi_vals = bind_layer_numeric(None, None, nhi, "notch_upper")?;
+                            el = el.notches(nlo_vals, nhi_vals).map_err(native_error)?;
+                        }
+                        Self::plain(el)
+                    }
+                }
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "Element.crossbar requires x, lower, middle, and upper together, or none for a layer-bound template",
+                    ));
+                }
+            }
+        };
+        let orient = lichtung_plot::coordinates::Orientation::from_name(orientation)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "unknown crossbar orientation {orientation:?}; expected 'vertical' or 'horizontal'"
+                ))
+            })?;
+        let mut native = element.native.take().expect("fresh crossbar element");
+        native = native
+            .orientation(orient)
+            .and_then(|e| e.notch_width_ratio(notch_width_ratio))
+            .and_then(|e| e.notches_enabled(notches_enabled))
+            .map_err(native_error)?;
+        if let Some(bw) = body_width {
+            if !is_col_selector(bw) {
+                let mw = extract_crossbar_body_width(bw)?;
+                native = native.body_width(mw).map_err(native_error)?;
+            }
+        }
+        if let Some(st) = stroke {
+            native = native.stroke(extract_stroke_override(st)?);
+        }
+        if let Some(ms) = middle_stroke {
+            native = native
+                .middle_stroke(extract_stroke_override(ms)?)
+                .map_err(native_error)?;
+        } else if middle_color.is_some() || middle_width.is_some() {
+            let color = match middle_color {
+                Some(c) => extract_color(c)?,
+                None => lichtung_plot::Color::rgb(0, 0, 0),
+            };
+            let width = match middle_width {
+                Some(w) => numeric_argument(w)?,
+                None => 2.0,
+            };
+            let st = lichtung_plot::style::Stroke::new(color, width).map_err(native_error)?;
+            native = native.middle_stroke(st).map_err(native_error)?;
+        }
+        if let Some(pos) = position {
+            let pos_ref = pos.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+            native = native.position(pos_ref.0.clone()).map_err(native_error)?;
+        }
+        element.native = Some(native);
+        element.crossbar_columns = pending_cols;
+        with_paint_template_args(py, element, fill, line_color)
+    }
+
+    #[staticmethod]
     fn text(text: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self::plain(Element::text(extract_text(text)?)))
     }
@@ -3880,6 +4105,103 @@ impl PyElement {
         ))
     }
 
+    fn notches(
+        &self,
+        py: Python<'_>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let lo = bind_layer_numeric(None, None, lower, "notch_lower")?;
+        let hi = bind_layer_numeric(None, None, upper, "notch_upper")?;
+        let mut out = Self::from_parts_with_layout(
+            native.notches(lo, hi).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn body_width(&self, py: Python<'_>, width: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mw = extract_crossbar_body_width(width)?;
+        let mut out = Self::from_parts_with_layout(
+            native.body_width(mw).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn orientation(&self, py: Python<'_>, orientation: &str) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let orient = lichtung_plot::coordinates::Orientation::from_name(orientation)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "unknown crossbar orientation {orientation:?}; expected 'vertical' or 'horizontal'"
+                ))
+            })?;
+        let mut out = Self::from_parts_with_layout(
+            native.orientation(orient).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn notch_width_ratio(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] ratio: f64,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mut out = Self::from_parts_with_layout(
+            native.notch_width_ratio(ratio).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn notches_enabled(&self, py: Python<'_>, enabled: bool) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mut out = Self::from_parts_with_layout(
+            native.notches_enabled(enabled).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn middle_stroke(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let st = extract_stroke_override(stroke)?;
+        let mut out = Self::from_parts_with_layout(
+            native.middle_stroke(st).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn position(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let pos_ref = position.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+        let mut out = Self::from_parts_with_layout(
+            native.position(pos_ref.0.clone()).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
     fn viewport(&self, py: Python<'_>, rect: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let r = if let Ok(pr) = rect.extract::<PyRef<'_, PyRect>>() {
@@ -4117,6 +4439,9 @@ impl PyElement {
         if let Some(layout_root) = &self.layout_root {
             visit.call(layout_root)?;
         }
+        if let Some(cols) = &self.crossbar_columns {
+            cols.traverse(&visit)?;
+        }
         Ok(())
     }
 
@@ -4126,6 +4451,7 @@ impl PyElement {
                 inner.native.take(),
                 std::mem::take(&mut inner.roots),
                 inner.layout_root.take(),
+                inner.crossbar_columns.take(),
             ))
         } else {
             None
