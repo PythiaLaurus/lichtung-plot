@@ -1065,3 +1065,17 @@ its typed misses without implicitly lowering precision, clipping required text,
 truncating affixes or introducing another convergence driver. Explicit TextLayout
 adaptation derives a display view of the retained final spelling, never another
 numeric conversion or callback invocation.
+
+## Indicator numbers and changes
+
+`IndicatorNumber` and `IndicatorDelta` each have a separate one-value
+numeric set, identity and formatting target (`indicator_number` and
+`indicator_delta`). An omitted number format preserves exact integer
+digits and uses general notation for binary64. Relative changes in unit
+one default to percent formatting: the result 0.2 yields 20%. An explicit
+percent measurement already uses percent coordinates. The native formatter
+owns scaling, rounding, decoration and explanations. The label and result
+belong to the same preparation. A zero denominator preserves the primary
+number and produces an unavailable delta with a reason; no numeric
+operand is sent to a formatter for that delta. Both visible labels use
+ordinary font admission, measurement, clipping and text mark capture.

@@ -55,6 +55,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
+| `indicator` | One number, an absolute or relative change, or a supplied change | [Single indicators](#single-indicators) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 
 Each family defines which data channels are required; optional hue, group or
@@ -63,6 +64,32 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### Single indicators
+
+Use `indicator(value=120, reference=100, delta="relative")` in Python or
+`Plot::indicator(120).delta(100, Delta::Relative)` in Rust. The change is
+0.2 and the default label is 20%. For the signed difference 20, choose
+`"absolute"`. With no delta request only the value appears. With a delta
+request and no reference the comparison uses this same reading, even
+after earlier renders. A zero reference leaves the relative change
+unavailable and keeps the reading visible.
+
+For a measured difference use `indicator(value=1.2, unit="m", reference=100,
+reference_unit="cm", delta="absolute")`. Temperature points subtract to
+intervals; use a scale with a physical zero for relative comparisons.
+If the only measurement is a decrease of three metres, use
+`indicator(delta_value=-3, delta_kind="absolute", unit="m")` or
+`Plot::indicator_delta(-3, Delta::Absolute).unit("m")?`.
+
+Select a reading explicitly with `indicator(data, value="reading",
+reduction="last_valid")`. Use `"mean"`, `"median"`, `"sum"` or a quantile
+probability for an estimate. Read `stat_result().value_members` to trace
+the contributing slots. The number and change have separate
+`number_format` and `delta_format` controls and editable roles
+`INDICATOR_NUMBER` and `INDICATOR_DELTA`. Start a CSV recipe with
+`lichtung-plot template indicator --input-mode records`, then supply the
+file path and select the reading column.
 
 #### What each dot represents
 

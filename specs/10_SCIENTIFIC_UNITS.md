@@ -628,3 +628,24 @@ column keeps its column unit without double conversion. Captured scalar
 references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
+
+## Indicator differences and ratios
+
+A common `unit` declaration covers bare value and reference operands;
+`reference_unit` can declare a different compatible source representation.
+An intrinsically measured value requires a measured or explicitly declared
+reference. `target_unit` selects display coordinates. Interpret absolute
+change as signed subtraction in those coordinates, with
+`target.difference()` for the change. Convert both operands before rounding
+the difference. For example 20 °C compared with 32 °F yields 20 Δ°C.
+A supplied absolute change must already use a linear or difference unit;
+temperature points and log positions are invalid.
+
+Relative change is (value − reference) / reference on compatible ratio
+scales. Reject affine units with nonzero origin, unspecified temperature
+roles and logarithmic positions on either source or the display target.
+To compare thermodynamic temperatures relatively, supply both as absolute
+temperatures on a zero-origin scale. Differences may be compared to other
+differences. An exact zero reference makes only the ratio unavailable.
+Computed ratios have unit one. A supplied relative change must be
+dimensionless and retains its declared scale unless converted explicitly.

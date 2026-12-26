@@ -54,11 +54,34 @@
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
 | `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
+| `indicator` | 单个读数、绝对或相对差量，或直接给定的差量 | [单指标](#单指标) |
 | `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
+
+#### 单指标
+
+Python 用 `indicator(value=120, reference=100, delta="relative")`，Rust 用
+`Plot::indicator(120).delta(100, Delta::Relative)`。相对差为 0.2，默认显示
+20%。改用 `"absolute"` 得到带符号的差 20。未选差量时只显示读数；选了差量
+而省略参照时，使用本次读数作参照，之前的渲染不会影响结果。参照为零时
+仍显示读数，并说明相对差不可得。
+
+以米为单位比较两个读数，可用 `indicator(value=1.2, unit="m", reference=100,
+reference_unit="cm", delta="absolute")`。温度点相减得到温差；计算相对差时
+需要有物理零点的比例标度。若只知道减少了三米，用
+`indicator(delta_value=-3, delta_kind="absolute", unit="m")`，或
+`Plot::indicator_delta(-3, Delta::Absolute).unit("m")?`。
+
+从表中明选最后一个有效读数，用 `indicator(data, value="reading",
+reduction="last_valid")`。要显示估计值，可选 `"mean"`、`"median"`、
+`"sum"` 或分位概率。通过 `stat_result().value_members` 追溯参与计算的原槽。
+原值和差量分别用 `number_format` 和 `delta_format` 设置格式，可独立编辑
+`INDICATOR_NUMBER` 和 `INDICATOR_DELTA` 图元。用
+`lichtung-plot template indicator --input-mode records` 生成 CSV 配方模板，
+再填写文件路径并选择读数列。
 
 #### 点堆图中每个点的含义
 

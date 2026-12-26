@@ -141,6 +141,7 @@ from lengths or a similar upstream plotting signature.
 | Rugplot | value | Standalone one-dimensional marginal rugplot accepting numeric, temporal, categorical, or raw-key observations; `side` (`bottom`, `top`, `left`, `right`), `length` (theme `sampled_rug_height` or `RelativeSpacing` in `[0, 1]`), and `baseline` (`Edge` or finite `Coordinate`) with readback. |
 | Strip | category, value | Individual-observation strip plot accepting categorical, key, numeric, or temporal positions; default `identity` placement with shared `Position` (`jitter`, `dodge`, `jitter_dodge`, `nudge`, `swarm`), `native_scale`, `orientation` (`vertical` or `horizontal`), and shared observation point channels. |
 | Eventplot | time (or `sets`) | Flat single- or multi-lane (`lane`) event raster or independent ragged keyed `sets` (preserving empty lanes, original keys, and duplicate timestamps); independent per-lane `line_offsets` and `line_lengths` (`DataRole::LineOffsets`, `DataRole::LineLengths`), `orientation` (`horizontal` default or `vertical`), and style `length` with readback. |
+| Indicator | scalar value with optional reference, or supplied delta | Both adapters expose `Indicator::value(v)?.delta(r, Delta::Relative)`, `delta_value(d, kind)?`, `from_values` / `from_data` and exact `from_integers` / `from_integer_data`. Column constructors require an `IndicatorReduction`. |
 | Dotplot | value (or `bins(centers, counts)`, `bin_edges(edges, counts)`, `quantile_dots(probabilities, values)`) | Standalone binned dotplot (`dotdensity` / `histodot`, `bin_scope`, exact integer frequency weights/counts) and equal-probability quantile dotplot (`.quantiles(k)?` or supplied midpoints, `QuantileDotLayout::{Stack, Weave, Swarm}`), with `stack_direction`, `dot_size`, `stack_ratio`, `orientation`, and `position`. |
 | Timeline | start, end (or `durations(start, duration)`) | Horizontal interval spans (`DataRole::Start`, mutually exclusive `DataRole::End` or `DataRole::Duration`) with optional categorical `lane` (`DataRole::Lane`) and `overlap` (`overlay` default or per-lane isolated `pack`), or mutually exclusive paired per-entity `lane_extent(lane_lower, lane_height)` (`DataRole::LaneLower`, `DataRole::LaneHeight`). |
 | Ohlc | time, open, high, low, close | Open-high-low-close candlesticks (`OhlcStyle::Candle`) or tick bars (`OhlcStyle::Ticks`) on continuous numeric or exact temporal `time`, with raw-unit price validation and scalar or column `bar_width` (`px`, `data`, or `duration`). |
@@ -4548,3 +4549,29 @@ All commands report actual failures to stderr with a nonzero exit status.
 Recipe input I/O failures retain the actual local path, consuming declaration
 context and original OS error; Python preserves its OSError classification,
 errno and filename. Image publication uses the common atomic native terminal.
+
+## Single indicators
+
+`Plot::indicator(v)` owns a rank-zero `Value`. An explicitly supplied
+`Reference` has its own original domain. `delta_kind(kind)` with no reference
+compares the current value to itself. The effective reference is available
+in the result; its source, members and reduction are absent.
+`Plot::indicator_delta(d, kind)` owns only `DeltaValue`. Scalar payloads are
+`NumericScalar` or `IntegerScalar`, shape `[]`; direct scalars have no row IDs.
+A length-one vector still requires a reduction.
+
+For columns, retain the original vector, validity and selection. Use
+`last_valid` for the last non-null input in observation order, or an explicit
+summary over all non-null observations. Reject nonfinite observations and
+empty samples. Preserve the contributing original slots and any assigned
+row IDs. Two columns must align. Python uses `reduction` and
+`reference_reduction`; a number selects the type-7 quantile probability,
+and `value_type="integer"` or `reference_type="integer"` requests exact
+integer binding. A supplied delta is scalar only.
+
+Full recipes use `input.value`, `input.delta`, `input.records` (value column)
+or `input.reference_records` (scalar value and reference column).
+Preserve the actual selectors, scalar declarations, reductions, delta mode,
+unit declarations and numeric formats. Rebinding prepares the new inputs
+and verifies measurement compatibility again. Process-local callbacks
+follow the common recipe restrictions.
