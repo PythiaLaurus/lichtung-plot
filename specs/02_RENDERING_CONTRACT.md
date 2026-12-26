@@ -583,6 +583,24 @@ layout, appearance and offset operate on this anchor. Record the selected
 text once with the same row owner, clip and compositing as the stroke;
 text metrics, outlines, picks and frozen extraction use that occurrence.
 
+A native `Element::crossbar(x, lower, middle, upper)` (or the layer-bound
+`Element::crossbar_template()`) draws supplied box bounds and a supplied
+middle line without estimating medians, whiskers, or outliers. Each entity
+emits a `BoxBody` polygon spanning `[lower, upper]` and an independent
+`MiddleLine` segment at `middle`, with separate fill/stroke styling and
+independent picking and editing. Optional paired notches (`notches(nlo, nhi)`,
+with waist fraction `notch_width_ratio` in `(0, 1]` and toggleable
+`notches_enabled`) indent the box body while keeping `MiddleLine` when
+disabled. `body_width(MarkWidth)` controls entity full width in `slot`,
+`data`, `duration`, or `px` units alongside `Position::dodge()` slots;
+`orientation(Orientation::Horizontal)` swaps display axes while retaining
+original measurement units and row keys. Misordered bounds (`lower > upper`,
+`middle` outside `[lower, upper]`, `notch_lower > notch_upper`), half-set
+notches, or widths incompatible with the axis or dodged slot fail with the
+entity identity and role name. When `middle` falls outside the visible
+window or inside an axis break, `MiddleLine` is omitted rather than moved
+to the window edge.
+
 Each `Element::arc()` record is one directed `ArcSegment` in a source
 `Path2D`. Read the centre, radius and angles together. In the declared
 `AngleUnit`, `Layer::arc_stop` travels by stop minus start, whereas

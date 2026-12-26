@@ -1901,6 +1901,11 @@ coordinates through that layer's own source, never the primary plot table.
 Binding or attachment failure leaves the plot reusable. The same explicit
 template can be grouped or used for replacement inside a bound layer.
 
+Both ndarray and Polars `LayerAdapter` also provide `middle`, atomic
+`notches(lower, upper)`, `body_width(MarkWidth)`, and `position(Positions)`
+alongside `x`, `lower`, and `upper` for binding `Element::crossbar_template()`
+layers from column indices, column names, or direct typed arrays.
+
 Binding returns standard `Result<_, AdapterError>`, without a public result alias.
 AdapterError retains structural/lookup/dtype/shape/slot context and original native
 or upstream sources, with lossless From<native Error> for combined `?` workflows.

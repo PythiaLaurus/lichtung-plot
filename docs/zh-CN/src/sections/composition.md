@@ -1109,3 +1109,14 @@ Plot 生成的文字按图层名（无名时按默认图层位置）和声明路
 例如，放置 `Element::text(Text::math(r"\frac{11}{23}"))`
 会在目标位置重新排版一个新分式。若要复用已经渲染过的分式，把它的
 `DrawnElement` 传给 `Element::frozen`；即使之后编辑源元素，片段仍保留原来的字形和分数线。
+
+#### 给定盒界与中线的 Crossbar
+
+`Element::crossbar(x, lower, middle, upper)`（Python `Element.crossbar(...)`）
+作为普通二维图层元素直接绘制给定的盒界（`BoxBody`）与中线（`MiddleLine`），
+不估计中位数，也不生成箱须或离群点。可直接传入数组、在
+`area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)`
+或 ndarray／Polars 的 `LayerAdapter`（`x`／`lower`／`middle`／`upper`／`notches`）
+中选择列，或承接统计层的 `after_stat(...)` 输出。支持成对缺口（`.notches(nlo, nhi)`、
+`notch_width_ratio`、`notches_enabled`，禁用缺口时保留中线）、`body_width(MarkWidth)`、
+`Position::dodge()` 并排与水平横置（保持原单位与行键），完整支持配方往返、换源重校验及精确裁窗（中线越窗时不造假边）。
