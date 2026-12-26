@@ -1890,7 +1890,10 @@ number of missing cells. Neither the merged row nor a missing cell supplies
 a value label. Waterfall `DataLabel` uses `MemberKey::level("base")` and
 `MemberKey::level("terminal")` (fixed total slots 0 and 1). Eligibility,
 reversal, shelf assignment, visibility and authored names never renumber
-them. An ineligible total has no placement. Estimate `DataLabel` and
+them. Staged series have only terminal labels, each in slot 1 with its
+own original series group key. The displayed series prefix is a plain
+sibling of the authored terminal name. Reference lines use the same
+slots and groups. An ineligible total has no placement. Estimate `DataLabel` and
 `StatusLabel` select distinct occurrences by original observation.
 Preserve scientific member keys even for hidden occurrences.
 

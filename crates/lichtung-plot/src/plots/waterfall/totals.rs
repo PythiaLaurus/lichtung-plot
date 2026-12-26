@@ -2,13 +2,87 @@
 //! selects an already prepared result or recorded precision refusal.
 
 use super::PreparedWaterfall;
+use crate::layout::AddressRole;
 use crate::numeric::set::{FormattedSet, NumericPresentation};
 use crate::orchestrator::registration::DisplayExtent;
 use crate::{Error, Result};
 
+/// A shelf, facet or viewport can omit any number of earlier labels.
+/// Preserve the endpoint and the original series independently of placement.
+#[derive(Clone, Debug)]
+pub(super) enum Target {
+    Base,
+    Terminal,
+    Series {
+        ordinal: usize,
+        key: crate::data::GroupKey,
+    },
+}
+
+impl Target {
+    pub(super) fn slot(&self) -> usize {
+        usize::from(!matches!(self, Self::Base))
+    }
+
+    pub(super) fn group(&self) -> Option<crate::data::GroupKey> {
+        match self {
+            Self::Series { key, .. } => Some(key.clone()),
+            Self::Base | Self::Terminal => None,
+        }
+    }
+
+    pub(super) fn scope(
+        &self,
+        parent: &crate::layout::fit::FitScope,
+    ) -> Result<crate::layout::fit::FitScope> {
+        match self {
+            Self::Base => parent.child(AddressRole::WaterfallBaseLabel, 0),
+            Self::Terminal => parent.child(AddressRole::WaterfallTerminalLabel, 1),
+            Self::Series { ordinal, .. } => {
+                parent.child(AddressRole::WaterfallTerminalLabel, *ordinal)
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Candidate {
+    pub(super) value: f64,
+    pub(super) name: crate::Text,
+    pub(super) target: Target,
+    pub(super) prefix: Option<String>,
+}
+
+impl Candidate {
+    pub(super) fn endpoints(base: f64, end: f64, names: [crate::Text; 2]) -> Vec<Self> {
+        let [first, last] = names;
+        vec![
+            Self {
+                value: base,
+                name: first,
+                target: Target::Base,
+                prefix: None,
+            },
+            Self {
+                value: end,
+                name: last,
+                target: Target::Terminal,
+                prefix: None,
+            },
+        ]
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Label {
+    pub(super) value: f64,
+    pub(super) text: Option<crate::Text>,
+    pub(super) target: Target,
+}
+
 #[derive(Debug)]
 pub(super) struct PreparedTotals {
-    pub(super) totals: Vec<(f64, Option<crate::Text>)>,
+    pub(super) totals: Vec<Label>,
     pub(super) numeric: Option<std::sync::Arc<NumericPresentation>>,
 }
 
@@ -117,7 +191,7 @@ impl PreparedWaterfall {
         crate::data::source::collect_source(
             self.total_candidates
                 .iter()
-                .map(|(value, _)| Ok(projection.contains_data(*value, row_position))),
+                .map(|item| Ok(projection.contains_data(item.value, row_position))),
         )
     }
 
@@ -148,88 +222,87 @@ impl PreparedWaterfall {
         input: &super::WaterfallTotalsPrepare<'_>,
     ) -> Result<TotalVariant> {
         let axes = input.axes;
-        let mut members = Vec::new();
-        for (index, (value, _)) in self.total_candidates.iter().enumerate() {
-            if mask.get(index).copied().unwrap_or(false) {
-                members.push(*value);
-            }
-        }
-        let count = members.len();
-        let set = if let Some(format) = input.format {
-            let values = crate::numeric::source::collect_values(
-                count,
-                self.total_candidates
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| mask.get(*index).copied().unwrap_or(false))
-                    .map(|(index, (value, _))| {
+        let eligible = self
+            .total_candidates
+            .iter()
+            .zip(mask)
+            .filter_map(|(item, &present)| present.then_some(item));
+        let count = mask.iter().filter(|&&present| present).count();
+        let set =
+            if let Some(format) = input.format {
+                let values = crate::numeric::source::collect_values(
+                    count,
+                    eligible.map(|item| {
                         Ok(crate::numeric::context::ContextValue {
-                            operand: crate::numeric::operand::Operand::number(*value, false),
-                            identity: if index == 0 && self.series.is_empty() {
-                                crate::numeric::context::Identity::Base
-                            } else {
-                                crate::numeric::context::Identity::Terminal
+                            operand: crate::numeric::operand::Operand::number(item.value, false),
+                            identity: match item.target {
+                                Target::Base => crate::numeric::context::Identity::Base,
+                                Target::Terminal | Target::Series { .. } => {
+                                    crate::numeric::context::Identity::Terminal
+                                }
                             },
                         })
                     }),
-            )?;
-            let range = axes[0].extent()?.pair();
-            let domain = crate::numeric::context::DomainInfo::axis(
-                range,
-                crate::coordinates::AxisScale::Linear,
-                axes[0].provenance(),
-                Some(range),
-            );
-            let mut info = input.numeric.context(
-                crate::formatting::NumericRole::WaterfallTotals,
-                crate::formatting::NumericPurpose::ActualSet,
-                values,
-                Some(domain),
-            )?;
-            let [x, y] = axes.map(|axis| axis.extent().map(DisplayExtent::pair));
-            info.window = Some([x?, y?].map(|(a, b)| (a.to_bits(), b.to_bits())));
-            let Some(set) = format.materialize(input.numeric.operation, info, false)? else {
-                return Ok(TotalVariant::Collision);
+                )?;
+                let range = axes[0].extent()?.pair();
+                let domain = crate::numeric::context::DomainInfo::axis(
+                    range,
+                    crate::coordinates::AxisScale::Linear,
+                    axes[0].provenance(),
+                    Some(range),
+                );
+                let mut info = input.numeric.context(
+                    crate::formatting::NumericRole::WaterfallTotals,
+                    crate::formatting::NumericPurpose::ActualSet,
+                    values,
+                    Some(domain),
+                )?;
+                let [x, y] = axes.map(|axis| axis.extent().map(DisplayExtent::pair));
+                info.window = Some([x?, y?].map(|(a, b)| (a.to_bits(), b.to_bits())));
+                let Some(set) = format.materialize(input.numeric.operation, info, false)? else {
+                    return Ok(TotalVariant::Collision);
+                };
+                set
+            } else {
+                FormattedSet {
+                    members: crate::data::source::collect_source(eligible.clone().map(|item| {
+                        Ok(crate::numeric::operand::Operand::number(item.value, false))
+                    }))?,
+                    labels: crate::data::source::collect_source(eligible.map(|item| {
+                        crate::numeric::profiles::BuiltinProfile::WaterfallTotal.format(item.value)
+                    }))?,
+                    precision: 3,
+                    ..FormattedSet::default()
+                }
             };
-            set
-        } else {
-            FormattedSet {
-                members: crate::data::source::collect_source(
-                    members
-                        .iter()
-                        .map(|value| Ok(crate::numeric::operand::Operand::number(*value, false))),
-                )?,
-                labels: crate::data::source::collect_source(members.iter().map(|value| {
-                    crate::numeric::profiles::BuiltinProfile::WaterfallTotal.format(*value)
-                }))?,
-                precision: 3,
-                ..FormattedSet::default()
-            }
-        };
         let mut labels = set.labels.iter();
-        let mut totals: Vec<(f64, Option<crate::Text>)> = self
-            .total_candidates
-            .iter()
-            .map(|(value, _)| (*value, None))
-            .collect();
-        for (index, ((_, name), (_, source))) in
-            self.total_candidates.iter().zip(&mut totals).enumerate()
-        {
-            if !mask.get(index).copied().unwrap_or(false) {
-                continue;
-            }
-            let number = labels
-                .next()
-                .ok_or_else(|| Error::Render("Waterfall numeric occurrence missing".into()))?;
-            let mut suffix = String::new();
-            let length = number
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| Error::Render("Waterfall total source length overflow".into()))?;
-            crate::data::source::reserve_source_string(&mut suffix, length)?;
-            suffix.push(' ');
-            suffix.push_str(number);
-            *source = Some(name.try_append_literal(suffix)?);
+        let mut totals = Vec::new();
+        crate::data::source::reserve_source(&mut totals, self.total_candidates.len())?;
+        for (item, &present) in self.total_candidates.iter().zip(mask) {
+            crate::operation::check()?;
+            let text = if present {
+                let number = labels
+                    .next()
+                    .ok_or_else(|| Error::Render("Waterfall numeric occurrence missing".into()))?;
+                let mut suffix = String::new();
+                let length = number.len().checked_add(1).ok_or_else(|| {
+                    Error::Render("Waterfall total source length overflow".into())
+                })?;
+                crate::data::source::reserve_source_string(&mut suffix, length)?;
+                suffix.push(' ');
+                suffix.push_str(number);
+                Some(
+                    item.name
+                        .try_with_literals(item.prefix.as_deref(), suffix)?,
+                )
+            } else {
+                None
+            };
+            totals.push(Label {
+                value: item.value,
+                text,
+                target: item.target.clone(),
+            });
         }
         Ok(TotalVariant::Ready(PreparedTotals {
             totals,
@@ -256,14 +329,14 @@ impl PreparedWaterfall {
                     .totals
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, (_, source))| source.as_ref().map(|_| index))
+                    .filter_map(|(index, item)| item.text.as_ref().map(|_| index))
                     .collect();
                 prepared
                     .totals
                     .iter()
                     .enumerate()
-                    .filter_map(move |(index, (_, source))| {
-                        let text = source.as_ref()?;
+                    .filter_map(move |(index, item)| {
+                        let text = item.text.as_ref()?;
                         let request = text.get_layout().or(layout);
                         request
                             .and_then(|request| request.instructions().visibility.as_ref())

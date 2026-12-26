@@ -636,14 +636,21 @@ impl Text {
         })
     }
 
-    /// Extend this declaration at block scope. The old block description
-    /// covers only the name; a suffix inherits no local run instructions.
-    pub(crate) fn try_append_literal(&self, suffix: String) -> crate::Result<Self> {
+    /// Series and value are plain siblings. The name keeps its own
+    /// description and run instructions within the original block layout.
+    pub(crate) fn try_with_literals(
+        &self,
+        prefix: Option<&str>,
+        suffix: String,
+    ) -> crate::Result<Self> {
         use crate::data::source::{
             collect_source, copy_source_string, reserve_source_string, source_arc,
         };
         if !self.needs_prose() {
-            let mut literal = copy_source_string(self.required_source("literal prefix")?)?;
+            let name = self.required_source("literal name")?;
+            let mut literal = copy_source_string(prefix.unwrap_or_default())?;
+            reserve_source_string(&mut literal, name.len())?;
+            literal.push_str(name);
             reserve_source_string(&mut literal, suffix.len())?;
             literal.push_str(&suffix);
             return self.try_copy_with_source(literal);
@@ -654,6 +661,9 @@ impl Text {
             name = name.alt_text(copy_source_string(alt)?);
         }
         let mut parts = Vec::new();
+        if let Some(prefix) = prefix {
+            push(&mut parts, TextRun::from(copy_source_string(prefix)?))?;
+        }
         push(&mut parts, name)?;
         push(&mut parts, TextRun::from(suffix))?;
         let mut composed = self.try_copy()?;
