@@ -1441,6 +1441,12 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
     );
     let category_side = usize::from(horizontal);
     let value_side = 1 - category_side;
+    if let (Some(matrix), Some(QuantityValues::Matrix(crate::data::ArrayValues::F64D2(base)))) = (
+        chart.bar_input().and_then(BarInput::matrix),
+        chart.bar_baseline_spec().and_then(Baseline::get_values),
+    ) {
+        matrix.check_shape("baseline", base)?;
+    }
     let width_decl = chart.bar_width_spec().cloned();
     let keyed_width = width_decl
         .as_ref()
@@ -1547,6 +1553,13 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
             }
             BarSource::Spans { start, end, .. } => {
                 finalize_spans(chart, ctx.data, prepared, start, end, value_side)?;
+            }
+            BarSource::Estimates { error: Some(_), .. } if input.matrix().is_some() => {
+                let unit = value_target_unit(chart, value_side);
+                for bar in &mut prepared.bars {
+                    bar.interval =
+                        direct_interval(input, ctx.data, bar, bar.end, false, unit.as_ref())?;
+                }
             }
             BarSource::Samples { .. }
             | BarSource::Estimates { .. }

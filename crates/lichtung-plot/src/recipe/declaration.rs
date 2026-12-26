@@ -747,6 +747,21 @@ impl<'a, 'r> Group<'a, 'r> {
         value_type: BindingValueType,
         scope: Option<ValueScope>,
     ) -> Vec<String> {
+        if self.axes.is_some_and(|(kind, _)| {
+            matches!(
+                kind,
+                crate::spec::PlotKind::Bar | crate::spec::PlotKind::HorizontalBar
+            )
+        }) && self.fields.contains_key("series_keys")
+        {
+            let categories = format!("{}.categories", self.path);
+            let series = format!("{}.series", self.path);
+            return match key {
+                "category" => vec![categories],
+                "series_keys" => vec![series],
+                _ => vec![categories, series],
+            };
+        }
         if let Some(owner) = &self.rectangle {
             match scope {
                 Some(ValueScope::Rows) => vec![format!("{owner}.rows")],

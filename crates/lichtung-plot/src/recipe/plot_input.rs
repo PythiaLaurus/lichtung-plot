@@ -5,7 +5,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     data::{AxisValues, VariableValues},
-    input::{bar_matrix_inputs, HistogramInput, PlotInput, Positions, RaincloudInput},
+    input::{captured_bar_matrix, HistogramInput, PlotInput, Positions, RaincloudInput},
     plots::{
         BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, PlotKind,
         RaincloudGeometry,
@@ -1590,48 +1590,37 @@ pub(crate) fn read(
                 if heights { "heights" } else { "estimates" },
                 NumericVariables,
             )?;
+            let errors = match (
+                group.optional("lower", NumericVariables)?,
+                group.optional("upper", NumericVariables)?,
+                group.optional("error_minus", NumericVariables)?,
+                group.optional("error_plus", NumericVariables)?,
+            ) {
+                (None, None, None, None) => None,
+                (Some(lo), Some(hi), None, None) => Some((lo, hi, false)),
+                (None, None, Some(minus), Some(plus)) => Some((minus, plus, true)),
+                _ => {
+                    return Err(invalid(
+                        "bar matrix errors require exactly one complete pair: lower/upper or error_minus/error_plus",
+                    ))
+                }
+            };
             Ok(Box::new(move |resolver| {
                 let category = category.resolve(resolver)?;
                 let series = resolve_axis(&series, &series_kind, series_dur, resolver)?;
-                let (_, variables) = resolver
-                    .variables(&values, None)
-                    .map_err(|error| values.context(error))?;
-                if variables.len() != series.len() {
-                    return Err(invalid(format!(
-                        "bar matrix expects {} series columns, got {}",
-                        series.len(),
-                        variables.len()
-                    )));
+                let shape = [category.len(), series.len()];
+                let values = resolve_bar_matrix(&values, shape, resolver)?;
+                let (expanded_categories, mut input) =
+                    captured_bar_matrix(category, series, values, heights)?;
+                if let Some((first, second, offsets)) = errors {
+                    input.set_matrix_errors(
+                        [
+                            resolve_bar_matrix(&first, shape, resolver)?,
+                            resolve_bar_matrix(&second, shape, resolver)?,
+                        ],
+                        offsets,
+                    )?;
                 }
-                let categories = category.len();
-                let rows = categories.saturating_mul(series.len());
-                let mut flat = Vec::new();
-                flat.try_reserve_exact(rows).map_err(|error| {
-                    crate::Error::Data(format!("bar matrix allocation: {error}").into())
-                })?;
-                for category_index in 0..categories {
-                    for column in &variables {
-                        let value = column
-                            .get(category_index)
-                            .and_then(|value| value)
-                            .ok_or_else(|| {
-                                invalid(format!(
-                                    "bar matrix column {:?} has no finite value at category row {category_index}",
-                                    column.name()
-                                ))
-                            })?;
-                        if !value.is_finite() {
-                            return Err(invalid(format!(
-                                "bar matrix column {:?} has a non-finite value at category row {category_index}",
-                                column.name()
-                            )));
-                        }
-                        flat.push(value);
-                    }
-                }
-                let values = crate::data::NdArray::new([categories, series.len()], flat)?;
-                let (expanded_categories, _, input) =
-                    bar_matrix_inputs(category, series, values, heights);
                 let category = Positions::new(expanded_categories);
                 Ok(if kind == PlotKind::Bar {
                     PlotInput::Bar { category, input }
@@ -3404,15 +3393,40 @@ pub(crate) fn capture(
                         AxisValues::Duration(_) => "duration",
                     }),
                 );
-                let variables = matrix_variables(matrix)?;
-                let name = if matrix.heights {
-                    "heights"
-                } else {
-                    "estimates"
+                matrix.check_shape("values", &matrix.values)?;
+                let mut capture = |name: &'static str,
+                                   values: &crate::NumericValues,
+                                   array: &crate::data::NdArray<f64, 2>|
+                 -> Result<()> {
+                    let values = values.clone().with_source(array.get_source().clone())?;
+                    let value_path = format!("{path}.input.{mode}.{name}");
+                    let reference = context.with_nested_plot(|ctx| {
+                        ctx.primary_rectangle(&values, name, &value_path)
+                    })?;
+                    fields.insert(name, reference);
+                    Ok(())
                 };
-                let value_path = format!("{path}.input.{mode}.{name}");
-                let reference = context.matrix_values_reference(&variables, name, &value_path)?;
-                fields.insert(name, reference);
+                capture(
+                    if matrix.heights {
+                        "heights"
+                    } else {
+                        "estimates"
+                    },
+                    input.numeric_values().expect("matrix values"),
+                    &matrix.values,
+                )?;
+                if let Some([first, second]) = matrix.errors.as_deref() {
+                    match input.error_spec().expect("matrix error columns") {
+                        crate::spec::BarErrorSpec::Bounds(bounds) => {
+                            capture("lower", bounds.lower(), first)?;
+                            capture("upper", bounds.upper(), second)?;
+                        }
+                        crate::spec::BarErrorSpec::Offsets { minus, plus } => {
+                            capture("error_minus", minus, first)?;
+                            capture("error_plus", plus, second)?;
+                        }
+                    }
+                }
                 return Ok(group_record(mode, fields));
             }
             let mode = if input.is_samples() {
@@ -3902,30 +3916,27 @@ fn capture_raincloud(
     Ok(group_record("geometry", fields))
 }
 
-fn matrix_variables(matrix: &crate::spec::BarMatrix) -> Result<VariableValues> {
-    let categories = matrix.categories.len();
-    let series = matrix.series.len();
-    let mut columns = Vec::with_capacity(series);
-    for series_index in 0..series {
-        let key = matrix
-            .series
-            .position_key(series_index)
-            .ok_or_else(|| invalid("bar matrix series axis contains a missing key"))?;
-        let name = crate::labels::format_raw_key_display(&key);
-        let mut values = Vec::with_capacity(categories);
-        for category_index in 0..categories {
-            values.push(
-                matrix
-                    .values
-                    .get([category_index, series_index])
-                    .flatten()
-                    .copied(),
-            );
-        }
-        let column = crate::NumericValues::nullable(name.clone(), values).with_field_key(key, name);
-        columns.push(column);
+fn resolve_bar_matrix(
+    requirement: &BindingRequirement,
+    shape: [usize; 2],
+    resolver: &mut Resolver<'_>,
+) -> Result<crate::NumericValues> {
+    let values = resolver.with_nested_layer(|r| requirement.primary_rectangle(r, "bar", None))?;
+    let source = values.get_source();
+    if source.selected_shape() != shape {
+        return Err(requirement.context(invalid(format!(
+            "bar matrix expects [categories, series] = {shape:?}, got shape {:?}",
+            source.selected_shape()
+        ))));
     }
-    Ok(VariableValues::from_columns(columns))
+    if let Some(slot) = values.iter().position(|v| v.is_none_or(|v| !v.is_finite())) {
+        return Err(requirement.context(invalid(format!(
+            "bar matrix requires a finite value at [category, series] = [{}, {}]",
+            slot / shape[1],
+            slot % shape[1]
+        ))));
+    }
+    Ok(values)
 }
 
 pub(crate) const DURATION_UNITS: &[&str] = modes::DURATION_UNITS;

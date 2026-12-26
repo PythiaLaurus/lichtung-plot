@@ -1102,7 +1102,15 @@ impl<'a> RoleInventory<'a> {
             }
         }
         let name = component.name().map(str::to_owned);
-        let slot = if matches!(
+        let slot = if matches!(role, Role::Category | Role::Series)
+            && self
+                .description
+                .and_then(PlotDescription::bar_input)
+                .and_then(crate::plots::BarInput::matrix)
+                .is_some()
+        {
+            DomainSlot::Variable(role, 0)
+        } else if matches!(
             role,
             Role::TrueLabels | Role::PredictedLabels | Role::Weights
         ) && self
@@ -1113,7 +1121,15 @@ impl<'a> RoleInventory<'a> {
         } else {
             DomainSlot::Observations
         };
-        let domain = self.domain(slot, self.length, vec![component]);
+        let domain = self.domain(
+            slot,
+            if matches!(slot, DomainSlot::Variable(..)) {
+                length
+            } else {
+                self.length
+            },
+            vec![component],
+        );
         self.push(
             role,
             payload,
@@ -1881,6 +1897,98 @@ impl<'a> RoleInventory<'a> {
         self.push(role, payload, Some(shape), None, vec![domain]);
     }
 
+    fn bar_matrix(
+        &mut self,
+        plot: &PlotDescription,
+        input: &crate::plots::BarInput,
+        matrix: &crate::spec::BarMatrix,
+    ) {
+        let role = if matrix.heights {
+            Role::Height
+        } else {
+            Role::Estimate
+        };
+        let side = plot.payload.axis_order.pair([0, 1])
+            [usize::from(plot.kind() == crate::plots::PlotKind::Bar)];
+        let unit = plot.input_unit(side);
+        let delta = |values: &NumericValues| {
+            values
+                .get_unit()
+                .or(unit)
+                .and_then(|unit| unit.difference().ok())
+        };
+        let component =
+            |path, values: &data::NdArray<f64, 2>, original_unit: Option<&crate::units::Unit>| {
+                DataComponentInfo::ndarray_2d(
+                    path,
+                    None,
+                    values,
+                    &data::VectorSource::new(values.get_source().clone()),
+                    original_unit,
+                )
+            };
+        let mut array =
+            |field, values: &data::NdArray<f64, 2>, original_unit: Option<&crate::units::Unit>| {
+                let payload = DataPayload::Array(data::ArrayValues::F64D2(values.clone()));
+                let component = component(vec!["values".into()], values, original_unit);
+                let domain = self
+                    .domain(DomainSlot::Cells(role), values.len(), vec![component])
+                    .rectangular(values.shape());
+                self.push(
+                    field,
+                    payload,
+                    Some(values.shape().to_vec()),
+                    None,
+                    vec![domain],
+                );
+            };
+        let values = input.numeric_values().expect("bar matrix");
+        if matrix.heights {
+            array(role, &matrix.values, delta(values).as_ref());
+        } else {
+            array(role, &matrix.values, values.get_unit().or(unit));
+        }
+        let Some([first, second]) = matrix.errors.as_deref() else {
+            return;
+        };
+        if let Some(bounds) = input.bounds() {
+            array(Role::Lower, first, bounds.lower().get_unit().or(unit));
+            array(Role::Upper, second, bounds.upper().get_unit().or(unit));
+        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) = input.error_spec()
+        {
+            let (minus_unit, plus_unit) = (delta(minus), delta(plus));
+            let mut offsets = data::RangeErrors::offsets(first.clone(), second.clone());
+            if let Some(unit) = minus_unit.as_ref().filter(|_| minus_unit == plus_unit) {
+                offsets = offsets
+                    .unit(unit.clone())
+                    .expect("resolved difference unit");
+            }
+            let (axis, arms) = if side == 1 {
+                ("y", data::ErrorArms::vertical(offsets))
+            } else {
+                ("x", data::ErrorArms::horizontal(offsets))
+            };
+            let components = vec![
+                component(
+                    vec![axis.into(), "minus".into()],
+                    first,
+                    minus_unit.as_ref(),
+                ),
+                component(vec![axis.into(), "plus".into()], second, plus_unit.as_ref()),
+            ];
+            let domain = self
+                .domain(DomainSlot::Cells(role), first.len(), components)
+                .rectangular(first.shape());
+            self.push(
+                Role::ErrorArms,
+                DataPayload::ErrorArms(arms),
+                Some(first.shape().to_vec()),
+                None,
+                vec![domain],
+            );
+        }
+    }
+
     fn normal_band_roles(&mut self, plot: &PlotDescription) {
         let Some(normal_band) = &plot.payload.normal_band else {
             return;
@@ -1919,6 +2027,27 @@ impl<'a> RoleInventory<'a> {
                 let name = values.name().to_owned();
                 let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
                 self.push(role, payload, shape, Some(&name), vec![domain]);
+            }
+            data::QuantityValues::Matrix(data::ArrayValues::F64D2(values))
+                if role == Role::Baseline
+                    && self
+                        .description
+                        .and_then(PlotDescription::bar_input)
+                        .and_then(crate::plots::BarInput::matrix)
+                        .is_some() =>
+            {
+                let source = data::VectorSource::new(values.get_source().clone());
+                let component = DataComponentInfo::ndarray_2d(path, None, values, &source, None);
+                let domain = self
+                    .domain(DomainSlot::Cells(role), values.len(), vec![component])
+                    .rectangular(values.shape());
+                self.push(
+                    role,
+                    payload,
+                    Some(values.shape().to_vec()),
+                    None,
+                    vec![domain],
+                );
             }
             data::QuantityValues::Matrix(array) => {
                 let shape = array.shape();
@@ -2597,14 +2726,7 @@ impl<'a> RoleInventory<'a> {
                 if let Some(matrix) = input.matrix() {
                     self.axis(Role::Category, &matrix.categories);
                     self.axis(Role::Series, &matrix.series);
-                    self.array(
-                        if matrix.heights {
-                            Role::Height
-                        } else {
-                            Role::Estimate
-                        },
-                        crate::data::ArrayValues::F64D2(matrix.values.clone()),
-                    );
+                    self.bar_matrix(plot, input, matrix);
                 } else {
                     self.axis(Role::Category, category.values());
                     match &input.source {

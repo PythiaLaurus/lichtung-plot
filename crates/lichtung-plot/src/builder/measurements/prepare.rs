@@ -1553,6 +1553,18 @@ impl PlotInput {
                 Self::retain_addends(value, source, target, relation)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
+                let convert_error = |error: &mut Option<crate::spec::BarErrorSpec>| -> Result<()> {
+                    match error {
+                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                            convert_bounds(bounds, source, target, relation, rows)
+                        }
+                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                            convert_delta(minus, source, target, relation, rows)?;
+                            convert_delta(plus, source, target, relation, rows)
+                        }
+                        None => Ok(()),
+                    }
+                };
                 match &mut input.source {
                     BarSource::Samples {
                         values, statistic, ..
@@ -1566,15 +1578,11 @@ impl PlotInput {
                             _ => Self::retain_samples(values, source),
                         }
                     }
-                    BarSource::Estimates {
-                        values,
-                        bounds: None,
-                    } => convert(values, source, target, relation)?,
-                    BarSource::Estimates {
-                        values,
-                        bounds: Some(bounds),
+                    BarSource::Estimates { values, error } => {
+                        convert(values, source, target, relation)?;
+                        convert_error(error)?;
                     }
-                    | BarSource::Intervals { values, bounds } => {
+                    BarSource::Intervals { values, bounds } => {
                         convert(values, source, target, relation)?;
                         convert_bounds(bounds, source, target, relation, rows)?;
                     }
@@ -1582,14 +1590,7 @@ impl PlotInput {
                         if let AxisValues::Numeric(values) = values {
                             convert_delta(values, source, target, relation, rows)?;
                         }
-                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
-                            convert_bounds(bounds, source, target, relation, rows)?;
-                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
-                            error
-                        {
-                            convert_delta(minus, source, target, relation, rows)?;
-                            convert_delta(plus, source, target, relation, rows)?;
-                        }
+                        convert_error(error)?;
                     }
                     BarSource::Spans { start, end, error } => {
                         if let AxisValues::Numeric(start) = start {
@@ -1598,14 +1599,7 @@ impl PlotInput {
                         if let AxisValues::Numeric(end) = end {
                             convert(end, source, target, relation)?;
                         }
-                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
-                            convert_bounds(bounds, source, target, relation, rows)?;
-                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
-                            error
-                        {
-                            convert_delta(minus, source, target, relation, rows)?;
-                            convert_delta(plus, source, target, relation, rows)?;
-                        }
+                        convert_error(error)?;
                     }
                     BarSource::Counts { weights } => {
                         if let Some(crate::stats::FitWeights::Numeric(weights)) = weights {

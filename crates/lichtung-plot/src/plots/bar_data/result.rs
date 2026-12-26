@@ -30,6 +30,7 @@ fn source_roles(originals: &[crate::data::DataValue]) -> Vec<&crate::data::DataV
                         | DataRole::Baseline
                         | DataRole::BarWidth
                         | DataRole::Gap
+                        | DataRole::ErrorArms
                         | DataRole::Lower
                         | DataRole::Upper
                         | DataRole::Weights
@@ -38,6 +39,31 @@ fn source_roles(originals: &[crate::data::DataValue]) -> Vec<&crate::data::DataV
             )
         })
         .collect()
+}
+
+fn bar_members(
+    chart: &PlotDescription,
+    roles: &[&crate::data::DataValue],
+    slots: impl IntoIterator<Item = usize>,
+) -> Result<SourceMembers> {
+    use crate::data::MemberAddress;
+    let Some(matrix) = chart.bar_input().and_then(crate::plots::BarInput::matrix) else {
+        return SourceMembers::from_slots(roles, slots);
+    };
+    let slot = slots.into_iter().next().expect("one matrix cell per bar");
+    let row = slot / matrix.series.len();
+    let column = slot % matrix.series.len();
+    SourceMembers::from_addresses(roles.iter().map(|&value| {
+        let address = match value.info().role() {
+            Some(DataRole::Category) => MemberAddress::Slot(row),
+            Some(DataRole::Series) => MemberAddress::Slot(column),
+            _ if value.info().shape().is_some_and(|s| s.len() == 2) => {
+                MemberAddress::Index(vec![row, column])
+            }
+            _ => MemberAddress::Slot(slot),
+        };
+        (value, address)
+    }))
 }
 
 #[derive(Debug)]
@@ -55,7 +81,7 @@ impl PreparedBars {
         let chart = registered.source;
         if context.operation.pick_collector.is_none()
             || !chart.primary_present_spec()
-            || !super::reduces_rows(chart)
+            || !super::needs_pick_members(chart)
         {
             return Ok(Vec::new());
         }
@@ -76,8 +102,7 @@ impl PreparedBars {
                 .source_row_map()
                 .map(|ids| crate::data::source::source_arc(ids.select(&slots)?))
                 .transpose()?;
-            let members =
-                crate::data::source::source_arc(SourceMembers::from_slots(&roles, slots)?)?;
+            let members = crate::data::source::source_arc(bar_members(chart, &roles, slots)?)?;
             Ok(BarMembers { rows, members })
         }))
     }
@@ -296,7 +321,8 @@ impl PreparedBars {
         }
         let members = crate::data::source::collect_source(self.bars.iter().map(|bar| {
             let capture = bar.scientific.as_ref().expect("actual captured reduction");
-            Ok(Some(SourceMembers::from_slots(
+            Ok(Some(bar_members(
+                chart,
                 &source_roles,
                 capture.slots.iter().map(|&row| data.row_index(row)),
             )?))

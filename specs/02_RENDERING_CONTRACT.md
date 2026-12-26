@@ -201,10 +201,20 @@ conversion. Bar-matrix axes retain original keys and types (including exact
 integers, temporal values and explicit raw keys) across source binding,
 rebinding, recipes, results, legend, positioning, adapters and picking. Each
 matrix axis requires unique original keys by raw-key equality; duplicate keys
-reject with the axis and key named. Long-form height/span records may repeat
-original anchors. A point or label targeting one cell requires a unique measured
-center. Repeated rows with the same center share that anchor; distinct centers
-make the cell target ambiguous. A whole-mark width edit sets the full width in
+reject with the axis and key named. Both matrix modes accept one optional
+pair of `[category, series]` matrices: absolute `lower`/`upper` enclosing
+the actual end, or nonnegative `error_minus`/`error_plus` distances from it.
+For height `h` and baseline `b` the end is `b+h`; for estimate `e` it is `e`.
+A matrix baseline uses the same shape. Bounds are positions, offsets are
+differences. Each supplied matrix uses one source unit. Retain original
+units, ordered keys and cell addresses under `Height` or `Estimate`,
+`Lower`/`Upper` or `ErrorArms`. Recipes rebind each array independently and
+recheck both axes; no flattening, transposition or broadcasting is implicit.
+
+Long-form height/span records may repeat original anchors. A point or label
+targeting one cell requires a unique measured center. Repeated rows with
+the same center share that anchor; distinct centers make the cell target
+ambiguous. A whole-mark width edit sets the full width in
 category-axis slots before alignment and anchor resolution. Bound width, gap
 and baseline payloads are exposed under their
 roles; scalar/getter-only configuration remains declaration readback. Recipe

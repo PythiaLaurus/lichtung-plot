@@ -85003,6 +85003,34 @@
                           "additionalProperties": false,
                           "allOf": [
                             {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "not": {
+                                "required": [
+                                  "lower",
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
                               "if": {
                                 "required": [
                                   "category_cf_time"
@@ -85068,7 +85096,16 @@
                                 "duration"
                               ]
                             },
+                            "error_minus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
                             "heights": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "lower": {
                               "$ref": "#/$defs/CollectionReference"
                             },
                             "series_keys": {
@@ -85097,6 +85134,9 @@
                                 "instant",
                                 "duration"
                               ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/CollectionReference"
                             }
                           },
                           "required": [
@@ -85119,6 +85159,34 @@
                           "additionalProperties": false,
                           "allOf": [
                             {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "not": {
+                                "required": [
+                                  "lower",
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
                               "if": {
                                 "required": [
                                   "category_cf_time"
@@ -85184,7 +85252,16 @@
                                 "duration"
                               ]
                             },
+                            "error_minus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
                             "estimates": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "lower": {
                               "$ref": "#/$defs/CollectionReference"
                             },
                             "series_keys": {
@@ -85213,6 +85290,9 @@
                                 "instant",
                                 "duration"
                               ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/CollectionReference"
                             }
                           },
                           "required": [
@@ -87210,6 +87290,34 @@
                           "additionalProperties": false,
                           "allOf": [
                             {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "not": {
+                                "required": [
+                                  "lower",
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
                               "if": {
                                 "required": [
                                   "category_cf_time"
@@ -87275,7 +87383,16 @@
                                 "duration"
                               ]
                             },
+                            "error_minus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
                             "heights": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "lower": {
                               "$ref": "#/$defs/CollectionReference"
                             },
                             "series_keys": {
@@ -87304,6 +87421,9 @@
                                 "instant",
                                 "duration"
                               ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/CollectionReference"
                             }
                           },
                           "required": [
@@ -87326,6 +87446,34 @@
                           "additionalProperties": false,
                           "allOf": [
                             {
+                              "dependentRequired": {
+                                "lower": [
+                                  "upper"
+                                ],
+                                "upper": [
+                                  "lower"
+                                ]
+                              }
+                            },
+                            {
+                              "dependentRequired": {
+                                "error_minus": [
+                                  "error_plus"
+                                ],
+                                "error_plus": [
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
+                              "not": {
+                                "required": [
+                                  "lower",
+                                  "error_minus"
+                                ]
+                              }
+                            },
+                            {
                               "if": {
                                 "required": [
                                   "category_cf_time"
@@ -87391,7 +87539,16 @@
                                 "duration"
                               ]
                             },
+                            "error_minus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "error_plus": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
                             "estimates": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "lower": {
                               "$ref": "#/$defs/CollectionReference"
                             },
                             "series_keys": {
@@ -87420,6 +87577,9 @@
                                 "instant",
                                 "duration"
                               ]
+                            },
+                            "upper": {
+                              "$ref": "#/$defs/CollectionReference"
                             }
                           },
                           "required": [
