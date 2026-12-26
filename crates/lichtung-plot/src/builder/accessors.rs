@@ -343,21 +343,12 @@ impl PlotDescription {
         matches!(
             self.payload.input.as_ref(),
             PlotInput::Line {
-                x: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Line {
                 y: AxisValues::Keys(_),
                 ..
             } | PlotInput::Trajectory {
                 x: AxisValues::Keys(_),
                 ..
             } | PlotInput::Trajectory {
-                y: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Scatter {
-                x: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Scatter {
                 y: AxisValues::Keys(_),
                 ..
             } | PlotInput::Errorbar {
@@ -1891,6 +1882,7 @@ impl PlotDescription {
                 }
                 PlotKind::Interaction
                 | PlotKind::Heatmap
+                | PlotKind::Scatter
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
@@ -1920,6 +1912,7 @@ impl PlotDescription {
         } else {
             match kind {
                 PlotKind::PointInterval
+                | PlotKind::Scatter
                 | PlotKind::Errorbar
                 | PlotKind::Coefficient
                 | PlotKind::Forest
@@ -1959,6 +1952,17 @@ impl PlotDescription {
                 | DataColumn::Duration(_),
             )
             | None => None,
+        }
+    }
+
+    pub(crate) fn automatic_axis_raw_keys(
+        &self,
+        x_axis: bool,
+    ) -> Option<&crate::data::RawKeyValues> {
+        match (self.input_ref(), x_axis) {
+            (PlotInput::Scatter { x, .. } | PlotInput::Line { x, .. }, true) => x.get_keys(),
+            (PlotInput::Scatter { y, .. }, false) => y.get_keys(),
+            _ => None,
         }
     }
 

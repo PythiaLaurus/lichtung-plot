@@ -1111,8 +1111,12 @@ fn prepare_overlay_registration<'src>(
     match source.kind() {
         PlotKind::Scatter => {
             let data = panel.data(operation)?;
-            let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, data)?;
-            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), [None, None])?);
+            let (marks, ranges, cats) = crate::plots::scatter::PreparedScatter::new(source, data)?;
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
+                &panel,
+                ranges.map(Some),
+                cats,
+            )?);
             panel.family = Some(PreparedFamily::Scatter(marks));
         }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
@@ -1134,7 +1138,7 @@ fn prepare_overlay_registration<'src>(
                 .as_mut()
                 .expect("prepared color binding")
                 .set_local_keys(hues)?;
-            panel.axes = Some(prepare_pair_axes(
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
                 &panel,
                 ranges.map(Some),
                 [conditions, None],

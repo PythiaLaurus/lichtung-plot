@@ -6316,7 +6316,7 @@ impl Canvas {
                         .as_mut()
                         .expect("prepared color binding")
                         .set_local_keys(hues)?;
-                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
+                    panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
                         panel,
                         ranges.map(Some),
                         [conditions, None],
@@ -6327,12 +6327,12 @@ impl Canvas {
                     }
                 }
                 PlotKind::Scatter => {
-                    let (marks, ranges) =
+                    let (marks, ranges, cats) =
                         crate::plots::scatter::PreparedScatter::new(plot, panel.data(resources)?)?;
-                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
+                    panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
                         panel,
                         ranges.map(Some),
-                        [None, None],
+                        cats,
                     )?);
                     crate::orchestrator::registration::PreparedFamily::Scatter(marks)
                 }

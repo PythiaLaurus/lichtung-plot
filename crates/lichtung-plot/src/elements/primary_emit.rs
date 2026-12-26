@@ -223,6 +223,11 @@ fn resolve_exact_tag_data_position(
                 return Some(DataCoordinate::key(key));
             }
         }
+        if let Some(raw_keys) = source.automatic_axis_raw_keys(is_x) {
+            if let Some(key) = raw_keys.get(row).flatten() {
+                return Some(DataCoordinate::key(key.clone()));
+            }
+        }
         let unit = source.payload.axes[usize::from(!is_x)].effective_unit();
         if let Some(c) = fb {
             // Batched scatter tags contain displayed magnitudes. Capture the

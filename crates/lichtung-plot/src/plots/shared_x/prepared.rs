@@ -29,6 +29,105 @@ pub(crate) fn push_unique_category(out: &mut Vec<CategoryEntry>, entry: Category
     }
 }
 
+pub(crate) fn categorical_index(index: usize) -> Result<f64, Error> {
+    u32::try_from(index)
+        .map(f64::from)
+        .map_err(|_| Error::Data("categorical axis exceeds the supported coordinate range".into()))
+}
+
+/// Intern first occurrences by exact key, keeping the label separate.
+/// A shared facet axis uses the full order even if this panel lacks a level.
+pub(crate) fn categorical_positions<T>(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    axis: &crate::data::AxisValues,
+    is_x: bool,
+    role: &str,
+    wrap: fn(f64) -> T,
+) -> Result<(Vec<T>, PreparedCategorySource), Error> {
+    use crate::data::AxisValues;
+    use std::collections::HashMap;
+    if !matches!(axis, AxisValues::Category(_) | AxisValues::Keys(_)) {
+        return Err(Error::Data(
+            format!("{role} requires categorical coordinates").into(),
+        ));
+    }
+    let labels = chart.get_labels();
+    let mut map: HashMap<crate::data::RawKey, usize> = HashMap::new();
+    let mut order = PreparedCategorySource {
+        added_levels: 0,
+        raw: Vec::new(),
+        keys: Vec::new(),
+        source_displays: Vec::new(),
+        ticks: Vec::new(),
+    };
+    let mut register_slot = |slot: usize, key: crate::data::RawKey| -> Result<usize, Error> {
+        if let Some(&idx) = map.get(&key) {
+            return Ok(idx);
+        }
+        let idx = order.keys.len();
+        map.try_reserve(1)
+            .map_err(|e| Error::Render(format!("{role} category index: {e}").into()))?;
+        map.insert(key.clone(), idx);
+        crate::data::source::reserve_source(&mut order.raw, 1)?;
+        // A key column supplies no authored spelling. Preserve collisions for
+        // the axis label policy instead of displaying category storage suffixes.
+        let raw = match axis
+            .get_category()
+            .and_then(|values| values.get(slot))
+            .flatten()
+        {
+            Some(label) => crate::data::source::copy_source_string(label)?,
+            None => crate::labels::format_raw_key_display(&key),
+        };
+        crate::data::source::reserve_source(&mut order.source_displays, 1)?;
+        order.source_displays.push(
+            labels
+                .source_explicit_display(&raw, &key)
+                .map(crate::data::source::copy_source_string)
+                .transpose()?,
+        );
+        order.raw.push(raw);
+        crate::data::source::reserve_source(&mut order.keys, 1)?;
+        order.keys.push(key);
+        Ok(idx)
+    };
+    let free_side = match chart.facet_scales_spec() {
+        crate::spec::FacetScales::Fixed => false,
+        crate::spec::FacetScales::FreeX => is_x,
+        crate::spec::FacetScales::FreeY => !is_x,
+        crate::spec::FacetScales::Free => true,
+    };
+    if chart.has_facets() && !free_side {
+        for slot in 0..axis.len() {
+            crate::operation::check()?;
+            if let Some(key) = axis.position_key(slot) {
+                register_slot(slot, key)?;
+            }
+        }
+    }
+    let count = data.height();
+    let mut positions = Vec::new();
+    crate::data::source::reserve_source(&mut positions, count)?;
+    for row in 0..count {
+        crate::operation::check()?;
+        let slot = data.row_index(row);
+        let key = axis.position_key(slot).ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "{role}: value {:?} contains null at source row {}",
+                    axis.name(),
+                    data.source_row(row)
+                )
+                .into(),
+            )
+        })?;
+        let idx = register_slot(slot, key)?;
+        positions.push(wrap(categorical_index(idx)? + 0.5));
+    }
+    Ok((positions, order))
+}
+
 pub(crate) fn category_metadata_for_source(
     source: &PlotDescription,
     is_x: bool,
@@ -1073,8 +1172,9 @@ pub(crate) fn prepare_single_plot_axes(
     }
     let source_data = panel.data(resources)?;
     if kind == PlotKind::Scatter {
-        let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
-        panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
+        let (marks, ranges, cats) =
+            crate::plots::scatter::PreparedScatter::new(source, source_data)?;
+        panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
         panel.family = Some(PreparedFamily::Scatter(marks));
         prepare_panel_axes(panel, false, resources)?;
         return Ok(());
@@ -1098,7 +1198,7 @@ pub(crate) fn prepare_single_plot_axes(
             .as_mut()
             .expect("prepared color binding")
             .set_local_keys(hues)?;
-        panel.axes = Some(prepare_pair_axes(
+        panel.axes = Some(prepare_category_pair(
             panel,
             ranges.map(Some),
             [conditions, None],
@@ -1433,9 +1533,9 @@ pub(crate) fn prepare_registered(
                     [0, 1].map(|side| panel.policy.is_measurement(side)),
                 )?),
                 PlotKind::Scatter => {
-                    let (marks, ranges) =
+                    let (marks, ranges, cats) =
                         crate::plots::scatter::PreparedScatter::new(source, data)?;
-                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
+                    panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Scatter(marks)
                 }
                 PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
@@ -1454,7 +1554,7 @@ pub(crate) fn prepare_registered(
                         .as_mut()
                         .expect("prepared color binding")
                         .set_local_keys(hues)?;
-                    panel.axes = Some(prepare_pair_axes(
+                    panel.axes = Some(prepare_category_pair(
                         panel,
                         ranges.map(Some),
                         [conditions, None],
@@ -2110,46 +2210,13 @@ fn prepare(
                 windows[1].unwrap_or(ranges[1]),
             ]
         }
-        PlotKind::Scatter => {
-            marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
-            let axes = prepared_axes.as_ref().expect("prepared Scatter axes");
-            let mut ranges = axes.ranges();
-            let temporal_x = axes.sources()[0].temporal.is_some();
-            let temporal_y = axes.sources()[1].temporal.is_some();
-            if !temporal_x && windows[0].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    true,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[0],
-                )?;
+        PlotKind::Scatter | PlotKind::Errorbar => {
+            if chart.kind() == PlotKind::Scatter {
+                marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
+            } else {
+                marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
             }
-            if !temporal_y && windows[1].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    false,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[1],
-                )?;
-            }
-            [
-                if temporal_x {
-                    ranges[0]
-                } else {
-                    inputs[0].physical_range(ranges[0], "x-axis")?
-                },
-                if temporal_y {
-                    ranges[1]
-                } else {
-                    inputs[1].physical_range(ranges[1], "y-axis")?
-                },
-            ]
-        }
-        PlotKind::Errorbar => {
-            marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
-            let axes = prepared_axes.as_mut().expect("prepared Errorbar axes");
+            let axes = prepared_axes.as_mut().expect("prepared observation axes");
             let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();

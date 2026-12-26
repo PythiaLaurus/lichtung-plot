@@ -929,6 +929,14 @@ pub(crate) fn aligned_finite_rows(
 ) -> Result<Vec<(usize, f64, f64)>, Error> {
     let x = optional_finite_f64(data, x_column, plot)?;
     let y = optional_finite_f64(data, y_column, plot)?;
+    aligned_positions(x, y, plot)
+}
+
+pub(crate) fn aligned_positions(
+    x: Vec<Option<f64>>,
+    y: Vec<Option<f64>>,
+    plot: &str,
+) -> Result<Vec<(usize, f64, f64)>, Error> {
     if x.len() != y.len() {
         return Err(Error::Data(
             format!(
@@ -942,12 +950,12 @@ pub(crate) fn aligned_finite_rows(
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, x.len())?;
 
-    rows.extend(
-        x.into_iter()
-            .zip(y)
-            .enumerate()
-            .filter_map(|(row, (x, y))| Some((row, x?, y?))),
-    );
+    for (row, (x, y)) in x.into_iter().zip(y).enumerate() {
+        crate::operation::check()?;
+        if let (Some(x), Some(y)) = (x, y) {
+            rows.push((row, x, y));
+        }
+    }
     Ok(rows)
 }
 

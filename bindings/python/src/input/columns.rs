@@ -1540,7 +1540,7 @@ pub(super) fn profile_axis_scoped(
                 {
                     scalar.check_axis_precision()?;
                 }
-                return axis_values(&scalar, false, None);
+                return axis_values(&scalar, role, false, None);
             }
         }
     }
@@ -1629,14 +1629,20 @@ pub(super) fn key_axis(
     if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
         return Ok(values.native.clone());
     }
-    if let Some(temporal) = try_temporal_axis_scoped(source, value, role, 1, false, roots, aliases)?
-    {
-        return Ok(temporal);
-    }
     let selected = source
         .map(|source| source.resolve(value))
         .transpose()?
         .flatten();
+    if let Some(temporal) = resolved_temporal_axis(
+        source.zip(selected.as_ref()),
+        value,
+        role,
+        None,
+        roots,
+        aliases,
+    )? {
+        return Ok(temporal);
+    }
     let keys = key_values_with_source(value, role, selected, source, roots, aliases)?;
     match keys {
         KeyValues::Strings(values) => Ok(AxisValues::Category(values)),
@@ -1667,6 +1673,42 @@ pub(super) fn axis(
     bind_axis(source, value, role, None, None, roots, aliases)
 }
 
+// Classification and projection must use the same resolved column. In
+// particular, resolving a selector may call a stateful Python __index__.
+fn resolved_temporal_axis(
+    binding: Option<(&Source<'_>, &Selected)>,
+    value: &Bound<'_, PyAny>,
+    role: &str,
+    copies: Option<usize>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<AxisValues>> {
+    match binding {
+        Some((_, selected)) if selected.collection => Err(PyTypeError::new_err(format!(
+            "{role} requires one variable, not a collection"
+        ))),
+        Some((source, selected)) => temporal_selected_scoped(
+            value.py(),
+            source,
+            selected,
+            role,
+            copies.unwrap_or(1),
+            copies.is_some(),
+            roots,
+            aliases,
+        ),
+        None => try_temporal_axis_scoped(
+            None,
+            value,
+            role,
+            copies.unwrap_or(1),
+            copies.is_some(),
+            roots,
+            aliases,
+        ),
+    }
+}
+
 pub(super) fn bind_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -1683,34 +1725,29 @@ pub(super) fn bind_axis(
             return Ok(axis);
         }
     }
-    if let Some(temporal) = try_temporal_axis_scoped(
-        source,
-        value,
-        role,
-        copies.unwrap_or(1),
-        copies.is_some(),
-        roots,
-        aliases,
-    )? {
-        return Ok(temporal);
-    }
     let selected = source
         .map(|source| source.resolve(value))
         .transpose()?
         .flatten();
+    let temporal = resolved_temporal_axis(
+        source.zip(selected.as_ref()),
+        value,
+        role,
+        copies,
+        roots,
+        aliases,
+    )?;
+    if let Some(temporal) = temporal {
+        return Ok(temporal);
+    }
     let object = pandas_object_axis(source, selected.as_ref(), value, roots)?;
     if let Some(selected) = &selected {
-        if selected.collection {
-            return Err(PyTypeError::new_err(format!(
-                "{role} requires one variable, not a collection"
-            )));
-        }
         if let Some(source @ Source::Polars { .. }) = source {
             let column = source.polars_column(selected.indices[0], Role::Category)?;
             if column.dtype() == &DataType::Null {
-                return Err(PyTypeError::new_err(
-                    "untyped Null x is ambiguous; provide a typed variable",
-                ));
+                return Err(PyTypeError::new_err(format!(
+                    "untyped Null {role} is ambiguous; provide a typed variable"
+                )));
             }
             let values = Scalar::selected_values(
                 source,
@@ -1719,7 +1756,7 @@ pub(super) fn bind_axis(
                 roots,
                 aliases,
             )?;
-            return axis_values(&values, false, copies);
+            return axis_values(&values, role, false, copies);
         }
         let values = Scalar::selected(
             source.expect("selection has a source"),
@@ -1730,14 +1767,14 @@ pub(super) fn bind_axis(
             aliases,
         )?;
         if object != pandas_object_axis(source, Some(selected), value, roots)? {
-            return Err(crate::data_error(
-                "pandas x dtype changed during axis admission",
-            ));
+            return Err(crate::data_error(format!(
+                "pandas {role} dtype changed during axis admission"
+            )));
         }
         if matches!(source, Some(Source::External(_))) {
             values.check_axis_precision()?;
         }
-        return axis_values(&values, object, copies);
+        return axis_values(&values, role, object, copies);
     } else if super::native_sequence(value) {
         let entries = super::entries(value, role)?;
         let kind = match entries.iter().find(|entry| !entry.is_none()) {
@@ -1751,6 +1788,7 @@ pub(super) fn bind_axis(
         };
         return axis_values(
             &Scalar::prepare(None, value, kind, role, roots, aliases)?,
+            role,
             false,
             copies,
         );
@@ -1761,14 +1799,14 @@ pub(super) fn bind_axis(
     // numeric dtypes. The native ArraySource axis method distinguishes both.
     let values = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
     if object != pandas_object_axis(None, None, value, roots)? {
-        return Err(crate::data_error(
-            "pandas x dtype changed during axis admission",
-        ));
+        return Err(crate::data_error(format!(
+            "pandas {role} dtype changed during axis admission"
+        )));
     }
     if super::arrow::is_vector(value)? || super::quantity::is_vector(value)? {
         values.check_axis_precision()?;
     }
-    axis_values(&values, object, copies)
+    axis_values(&values, role, object, copies)
 }
 
 fn polars_axis(
@@ -1800,7 +1838,7 @@ fn polars_axis(
             Some(vec![RawKey::from(column.name().as_str())]),
         ),
     };
-    axis_values(&values, false, copies)
+    axis_values(&values, role, false, copies)
 }
 
 fn pandas_object_axis(
@@ -1830,6 +1868,7 @@ fn pandas_object_axis(
 
 fn axis_values(
     values: &Scalar,
+    role: &str,
     untyped_object: bool,
     copies: Option<usize>,
 ) -> PyResult<AxisValues> {
@@ -1841,17 +1880,25 @@ fn axis_values(
     if untyped_object
         && matches!(&values.values, ScalarValues::Imported(Scratch::String(values)) if values.iter().all(Option::is_none))
     {
-        return Err(PyTypeError::new_err(
-            "empty or all-missing object x is ambiguous; provide a typed variable",
-        ));
+        return Err(PyTypeError::new_err(format!(
+            "empty or all-missing object {role} is ambiguous; provide a typed variable"
+        )));
     }
+    let channel = match role {
+        "x" => "x",
+        "y" => "y",
+        _ => "axis",
+    };
     let repeat = copies.unwrap_or(1);
     let axis = values.with_nd(|projection| {
         match copies {
-            Some(copies) => {
-                nd::binding::AxisInput::bind_axis_repeated(0usize, Some(&projection), "x", copies)
-            }
-            None => nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x"),
+            Some(copies) => nd::binding::AxisInput::bind_axis_repeated(
+                0usize,
+                Some(&projection),
+                channel,
+                copies,
+            ),
+            None => nd::binding::AxisInput::bind_axis(0usize, Some(&projection), channel),
         }
         .map_err(super::nd_error)
     })?;

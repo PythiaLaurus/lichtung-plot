@@ -1053,6 +1053,16 @@ adapter before splitting again so its policy caches stay synchronized.
   explicit Labels/CategoryOrder remain native presentation policies. Ordinary
   `CategoryInput` text-category roles keep rejecting numeric and Boolean inputs;
   no implicit numeric-to-category formatting or continuous hue is introduced.
+- Scatter (`nd::Scatter`, `pl::Scatter`, Python `scatter`) admits numeric, exact
+  temporal, or categorical / explicit `RawKeyValues` coordinates independently
+  on `x` and `y` (via `AxisInput` and `AxisSeriesInput` in Rust adapters;
+  preserving wide multi-column numeric `y` expansion and keeping `scatter_cells`
+  numeric). Ordinary Line (`nd::Line`, `pl::Line`, Python `line`) admits
+  numeric, exact temporal, or categorical / explicit `RawKeyValues` `x` while
+  keeping `y` quantitative (`LinePath`, matrix, and cell-paired inputs remain
+  unchanged). Numeric columns still default to numeric axes; explicit
+  categorical large integers (such as `2^53` and `2^53 + 1`) stay exact
+  `RawKeyValues` without passing through `f64`.
 - Discrete `group` and `hue` roles (`PlotAdapter::{group, hue, group_cells,
   hue_cells}`, `LayerAdapter::{group, hue}`, Python optional `group`/`hue` plot
   channels, and Python `Layer` `group`/`hue`) use `binding::DiscreteKeyInput`.

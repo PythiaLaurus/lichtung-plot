@@ -1907,28 +1907,28 @@ fn automatic_category_labels(
                 .map(Some);
         }
     }
-    plot.automatic_axis_category_values(kind, x_axis)
-        .map(|values| {
-            let normalized = matches!(
-                (kind, x_axis),
-                (PlotKind::Trajectory | PlotKind::Heatmap, true)
-                    | (
-                        PlotKind::Dumbbell | PlotKind::PointInterval | PlotKind::Heatmap,
-                        false
-                    )
-            );
-            let levels = if normalized {
-                Cow::Owned(
-                    values
-                        .levels()
-                        .iter()
-                        .map(|value| crate::data::collapse_whitespace(value))
-                        .collect::<Vec<_>>(),
+    if let Some(values) = plot.automatic_axis_category_values(kind, x_axis) {
+        let normalized = matches!(
+            (kind, x_axis),
+            (PlotKind::Trajectory | PlotKind::Heatmap, true)
+                | (
+                    PlotKind::Dumbbell | PlotKind::PointInterval | PlotKind::Heatmap,
+                    false
                 )
-            } else {
-                Cow::Borrowed(values.levels())
-            };
-            plot.resolve_label_domain(
+        );
+        let levels = if normalized {
+            Cow::Owned(
+                values
+                    .levels()
+                    .iter()
+                    .map(|value| crate::data::collapse_whitespace(value))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            Cow::Borrowed(values.levels())
+        };
+        return plot
+            .resolve_label_domain(
                 if x_axis {
                     "x-axis categories"
                 } else {
@@ -1936,8 +1936,31 @@ fn automatic_category_labels(
                 },
                 levels.iter().map(String::as_str),
             )
-        })
-        .transpose()
+            .map(Some);
+    }
+    if let Some(keys) = plot.automatic_axis_raw_keys(x_axis) {
+        let names = crate::data::source::collect_source(
+            keys.levels()
+                .iter()
+                .map(|key| Ok(crate::labels::format_raw_key_display(key))),
+        )?;
+        let entries = crate::data::source::collect_source(
+            names
+                .iter()
+                .zip(keys.levels())
+                .map(|(name, key)| Ok((name.as_str(), key, None, true))),
+        )?;
+        let domain = if x_axis {
+            "x-axis categories"
+        } else {
+            "y-axis categories"
+        };
+        return plot
+            .get_labels()
+            .resolve_key_domain(domain, &entries)
+            .map(Some);
+    }
+    Ok(None)
 }
 
 #[expect(

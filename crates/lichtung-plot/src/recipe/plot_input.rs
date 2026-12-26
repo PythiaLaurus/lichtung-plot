@@ -181,8 +181,8 @@ pub(crate) fn read(
             let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
             let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
             let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
-            let x_bt = axis_binding_type(&x_type, false)?;
-            let y_bt = axis_binding_type(&y_type, false)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let y_bt = axis_binding_type(&y_type, true)?;
             let x = group.required("x", x_bt)?;
             let y = group.required("y", y_bt)?;
             Ok(Box::new(move |resolver| {

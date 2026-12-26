@@ -19,6 +19,7 @@ use crate::plots::connection::{
     clipped_edges, connection_piece, ConnectionCoordinate, ConnectionPoint, Projected,
     Sample as ConnectionSample,
 };
+use crate::plots::shared_x::prepared::categorical_index;
 use crate::plots::{ConnectionTemplate, GapPolicy};
 use crate::render::backend::{
     with_clip, with_paint, Backend, FillStyle, LineStyle, PlacedText, Point2D, PointStyle,
@@ -665,7 +666,7 @@ fn sample_coordinate(
 type LinePreparation = (
     PreparedLine,
     [(f64, f64); 2],
-    Option<Vec<String>>,
+    Option<crate::orchestrator::registration::PreparedCategorySource>,
     Vec<CategoryKey>,
 );
 
@@ -1236,10 +1237,17 @@ impl PreparedLine {
             ))
         }))?;
         chart.validate_categorical_colors(channels.hue_levels.iter().map(String::as_str))?;
-        let x_column = data.column(x_col)?;
+        let raw_key_x = chart.automatic_axis_raw_keys(true);
+        let x_column = if raw_key_x.is_some() {
+            None
+        } else {
+            Some(data.column(x_col)?)
+        };
         let y_column = data.column(y_col)?;
+        let x_is_temporal = x_column.as_ref().is_some_and(|c| c.is_temporal());
+        let x_is_numeric = x_column.as_ref().is_some_and(|c| c.is_numeric());
         let temporal_divisors = [
-            if x_column.is_temporal() {
+            if x_is_temporal {
                 Some(prepared_temporal_divisor(data, chart, 0, family)?)
             } else {
                 None
@@ -1252,7 +1260,7 @@ impl PreparedLine {
         ];
         let allow_gaps = chart.gaps != GapPolicy::FamilyDefault;
         let y = LineValues::read(data, y_col, family, allow_gaps)?;
-        let (x, conditions) = if x_column.is_numeric() || x_column.is_temporal() {
+        let (x, conditions) = if x_is_numeric || x_is_temporal {
             // Only source order locates a missing x without inventing a coordinate.
             (
                 LineValues::read(
@@ -1263,6 +1271,19 @@ impl PreparedLine {
                 )?,
                 None,
             )
+        } else if kind == PlotKind::Line {
+            let crate::input::PlotInput::Line { x, .. } = chart.input_ref() else {
+                return Err(Error::Render("line: inconsistent categorical input".into()));
+            };
+            let (positions, order) = crate::plots::shared_x::prepared::categorical_positions(
+                chart,
+                data,
+                x,
+                true,
+                "line x",
+                std::convert::identity,
+            )?;
+            (LineValues::Complete(positions), Some(order))
         } else if matches!(kind, PlotKind::Trajectory | PlotKind::Step) {
             if kind == PlotKind::Step && chart.step_where_spec() == crate::spec::StepWhere::Mid {
                 return Err(Error::Data(
@@ -1293,13 +1314,26 @@ impl PreparedLine {
                 })?;
                 Ok(categorical_index(index)? + 0.5)
             }))?;
-            (LineValues::Complete(positions), Some(levels))
+            let (keys, source_displays) =
+                crate::plots::shared_x::prepared::category_metadata_for_source(
+                    chart, true, &levels,
+                );
+            (
+                LineValues::Complete(positions),
+                Some(crate::orchestrator::registration::PreparedCategorySource {
+                    added_levels: 0,
+                    raw: levels,
+                    keys,
+                    source_displays,
+                    ticks: Vec::new(),
+                }),
+            )
         } else {
             return Err(Error::Data(format!("{family}: x must be numeric").into()));
         };
         let categorical_x = conditions.is_some();
         let converters = [
-            axis_converter(chart, 0, x_column.is_numeric(), chart.x_data_column())?,
+            axis_converter(chart, 0, x_is_numeric, chart.x_data_column())?,
             axis_converter(chart, 1, y_column.is_numeric(), chart.y_data_column())?,
         ];
         let height = data.height();
@@ -1355,7 +1389,11 @@ impl PreparedLine {
         let identities = collectives.unwrap_or(&channels.identities);
         let group_levels = &channels.group_levels;
         let collective = chart.line_uses_hue_partition();
-        let exact_x = |row| x_column.exact_temporal_at(data.row_index(row)).flatten();
+        let exact_x = |row| {
+            x_column
+                .and_then(|c| c.exact_temporal_at(data.row_index(row)))
+                .flatten()
+        };
         let compare_x = |a, b| match (exact_x(a), exact_x(b)) {
             (Some(a), Some(b)) => a.cmp(&b),
             // All sorted coordinates are finite; signed zero is one condition.
@@ -1569,6 +1607,10 @@ impl PreparedLine {
         }
         let layers = point_layers(chart, data)?;
         let mut ranges = point_ranges(&groups, &layers);
+        if let Some(cat_source) = &conditions {
+            let upper = categorical_index(cat_source.raw.len())?;
+            ranges[0] = (ranges[0].0.min(0.0), ranges[0].1.max(upper));
+        }
         for group in &mut groups {
             if bounds.is_some() || level_bands.is_some() {
                 // Single bounds were validated when each retained point was read.
@@ -1615,7 +1657,7 @@ impl PreparedLine {
         mut self,
         chart: &PlotDescription,
         data: PlotData<'_, '_>,
-        conditions: Option<Vec<String>>,
+        conditions: Option<crate::orchestrator::registration::PreparedCategorySource>,
         hues: Vec<CategoryKey>,
     ) -> Result<LinePreparation, Error> {
         let family = chart.kind().name();
@@ -1688,21 +1730,13 @@ impl PreparedLine {
         }
         self.mark_ranges = ranges;
         ranges[0] = if let Some(levels) = &conditions {
-            (0.0, categorical_index(levels.len())?)
+            (0.0, categorical_index(levels.raw.len())?)
         } else {
             data.primary_input(0).physical_range(ranges[0], "x-axis")?
         };
         ranges[1] = data.primary_input(1).physical_range(ranges[1], "y-axis")?;
         Ok((self, ranges, conditions, hues))
     }
-}
-
-fn categorical_index(index: usize) -> Result<f64, Error> {
-    u32::try_from(index).map(f64::from).map_err(|_| {
-        Error::Data(
-            "trajectory: categorical condition count exceeds the supported coordinate range".into(),
-        )
-    })
 }
 
 pub(crate) fn measure_marks(

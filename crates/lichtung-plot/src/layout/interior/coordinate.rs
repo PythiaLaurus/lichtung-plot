@@ -419,6 +419,7 @@ impl InteriorRoute {
             }
             // Both a categorical observation clock and keyed lanes are valid.
             Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,
+            Self::StandardCoordinate(StandardCoordinate::Scatter) => !logarithmic,
             Self::StandardCoordinate(StandardCoordinate::Dotplot | StandardCoordinate::Ohlc) => {
                 !has_categories[0] && !has_categories[1]
             }
@@ -429,7 +430,8 @@ impl InteriorRoute {
                     && (!has_categories[0]
                         || matches!(
                             family,
-                            StandardCoordinate::Trajectory
+                            StandardCoordinate::Line
+                                | StandardCoordinate::Trajectory
                                 | StandardCoordinate::Step
                                 | StandardCoordinate::SummaryLine
                         ))

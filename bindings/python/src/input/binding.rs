@@ -1585,26 +1585,28 @@ pub(super) fn fresh_series(
     }
 }
 
-fn prepare_x(
-    source: Option<&Source<'_>>,
-    value: &Bound<'_, PyAny>,
-    polars: bool,
-    copies: usize,
-    expanded: bool,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<AxisValues> {
-    if let Some(temporal) = super::columns::try_temporal_axis_scoped(
-        source, value, "x", copies, expanded, roots, aliases,
-    )? {
-        return Ok(temporal);
+// Inspect the call shape without resolving a column selector. Resolution can
+// execute a user-defined __index__, so it belongs to the selected input route.
+fn is_scatter_y_collection(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if value.is_instance_of::<selectors::ColumnsSelector>()
+        || value.is_instance_of::<super::panel::PreparedColumns>()
+    {
+        return Ok(true);
     }
-    let scalar =
-        super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?;
-    Ok(AxisValues::Numeric(scalar.adopt_rows(
-        scalar.numeric_on_route("x", copies, polars)?,
-        expanded,
-    )))
+    if super::instance(value, "pandas", "DataFrame")?
+        || super::instance(value, "polars", "DataFrame")?
+    {
+        return Ok(true);
+    }
+    if super::instance(value, "numpy", "ndarray")? {
+        return Ok(value.getattr("ndim")?.extract::<usize>()? > 1);
+    }
+    if super::native_sequence(value) {
+        return Ok(super::entries(value, "y")?
+            .first()
+            .is_some_and(super::native_sequence));
+    }
+    Ok(false)
 }
 
 pub(crate) fn defaults<K: kind::Marker>(
@@ -1663,10 +1665,25 @@ pub(super) fn flat_native(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         .is_some_and(super::native_sequence))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "preserves exact scatter mode validation and numeric/temporal fast paths"
-)]
+fn scatter_axis(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    copies: Option<usize>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    super::columns::bind_axis(
+        source,
+        value,
+        role,
+        Some(Role::Numeric),
+        copies,
+        roots,
+        aliases,
+    )
+}
+
 pub(crate) fn scatter(
     data: Option<&Bound<'_, PyAny>>,
     x: &Bound<'_, PyAny>,
@@ -1698,16 +1715,8 @@ pub(crate) fn scatter(
         // P1's exact extraction order and delayed alignment remain unchanged.
         let mut roots = InputRoots::default();
         let mut aliases = Vec::new();
-        let x = match super::columns::try_temporal_axis(None, x, "x", 1, &mut roots, &mut aliases)?
-        {
-            Some(axis) => axis,
-            None => AxisValues::Numeric(core_numeric(x, "x", &mut roots, &mut aliases)?),
-        };
-        let y = match super::columns::try_temporal_axis(None, y, "y", 1, &mut roots, &mut aliases)?
-        {
-            Some(axis) => axis,
-            None => AxisValues::Numeric(core_numeric(y, "y", &mut roots, &mut aliases)?),
-        };
+        let x = scatter_axis(None, x, "x", None, &mut roots, &mut aliases)?;
+        let y = scatter_axis(None, y, "y", None, &mut roots, &mut aliases)?;
         let hue = hue
             .filter(|hue| !hue.is_none())
             .map(|value| core_category(value, &mut roots, &mut aliases))
@@ -1728,83 +1737,48 @@ pub(crate) fn scatter(
             roots,
         });
     }
-    let source = data.map(Source::new).transpose()?;
-    let mut roots = InputRoots {
-        source: data.map(|data| data.clone().unbind()),
-        source_ref: data.map(|_| lichtung_plot::data::DataSourceRef::capture()),
-        ..InputRoots::default()
-    };
-    // This uses real container types only, never x key/dtype/value processing.
-    let polars = matches!(source, Some(Source::Polars { .. }))
-        || (source.is_none()
-            && (super::instance(y, "polars", "Series")?
-                || super::instance(y, "polars", "DataFrame")?
-                || super::instance(x, "polars", "Series")?
-                || super::instance(x, "polars", "DataFrame")?));
+    let (source, mut roots) = super::families::context(data)?;
+    let polars = super::columns::polars_route(source.as_ref(), &[y, x])?;
     let mut aliases = Vec::new();
-    if !by_row_position && !numeric_only {
-        if let Some(y_temporal) =
-            super::columns::try_temporal_axis(source.as_ref(), y, "y", 1, &mut roots, &mut aliases)?
-        {
-            let x_val = prepare_x(
-                source.as_ref(),
-                x,
-                polars,
-                1,
-                false,
-                &mut roots,
-                &mut aliases,
-            )?;
-            let config = Config {
-                native: Plot::scatter(x_val, y_temporal),
-                origin: Origin::Core,
-            };
-            let config = super::channels::initial_hue(
-                config,
-                source.as_ref(),
-                &mut roots,
-                &mut aliases,
-                hue,
-            )?;
-            if let Some(source) = &source {
-                source.verify()?;
-            }
-            return Ok(Prepared {
-                config: defaults(config, &roots, aliases),
-                roots,
-            });
+    let config = if !by_row_position && !is_scatter_y_collection(y)? {
+        // Bind y once before consulting x, including when the selected field is
+        // numeric. The adapters check alignment before optional channels.
+        let y = scatter_axis(source.as_ref(), y, "y", None, &mut roots, &mut aliases)?;
+        let x = scatter_axis(source.as_ref(), x, "x", None, &mut roots, &mut aliases)?;
+        if polars {
+            super::families::from_pl(pl::Scatter::new(x, y).map_err(super::pl_error)?)
+        } else {
+            super::families::from_nd(nd::Scatter::new(x, y).map_err(super::nd_error)?)
         }
-    }
-    let mut y = prepare_y(
-        source.as_ref(),
-        y,
-        numeric_only,
-        polars,
-        &mut roots,
-        &mut aliases,
-    )?;
-    if by_row_position && !y.collection() {
-        return Err(PyTypeError::new_err(
-            "by_row_position requires a column collection or direct rectangle",
-        ));
-    }
-    // Original authority: y bind -> x bind/repeat -> length -> Expansion.
-    // The native protocols, not a Python row-expansion loop, produce owned x.
-    let copies = y.copies()?;
-    let x = if by_row_position {
-        None
     } else {
-        Some(prepare_x(
+        let mut y = prepare_y(
             source.as_ref(),
-            x,
+            y,
+            numeric_only,
             polars,
-            copies,
-            y.collection(),
             &mut roots,
             &mut aliases,
-        )?)
+        )?;
+        if by_row_position && !y.collection() {
+            return Err(PyTypeError::new_err(
+                "by_row_position requires a column collection or direct rectangle",
+            ));
+        }
+        let copies = y.copies()?;
+        let x = if by_row_position {
+            None
+        } else {
+            Some(scatter_axis(
+                source.as_ref(),
+                x,
+                "x",
+                y.collection().then_some(copies),
+                &mut roots,
+                &mut aliases,
+            )?)
+        };
+        y.construct(x)?
     };
-    let config = y.construct(x)?;
     let config =
         super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, hue)?;
     if let Some(source) = &source {
@@ -1814,18 +1788,6 @@ pub(crate) fn scatter(
         config: defaults(config, &roots, aliases),
         roots,
     })
-}
-
-fn core_numeric(
-    value: &Bound<'_, PyAny>,
-    role: &'static str,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<NumericValues> {
-    if super::native_sequence(value) {
-        return super::numeric(value, role);
-    }
-    super::columns::Scalar::prepare(None, value, Role::Numeric, role, roots, aliases)?.numeric(role)
 }
 
 fn core_category(

@@ -1151,7 +1151,11 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-Both Rust adapters forward the same setting, and discrete `group` / `hue`
+Both Rust adapters forward the same setting. Ordinary `Scatter` also accepts
+categorical or explicit `RawKeyValues` coordinates on `x` and `y` independently,
+and ordinary `Line` accepts categorical or explicit `RawKeyValues` `x` while
+ordering each series along the real discrete axis order and preserving exact
+keys on projection, picking, and recipe rebinding. Discrete `group` / `hue`
 channels accept exact strings as well as unitless finite numeric, exact integer,
 or Boolean columns from the same table without formatting keys into strings or
 widening text-only category roles:

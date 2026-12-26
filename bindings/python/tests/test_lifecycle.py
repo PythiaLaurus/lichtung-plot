@@ -38,8 +38,11 @@ def test_mutation_alias_copy_and_rejected_edits() -> None:
 def test_native_input_grammar_is_explicit() -> None:
     with pytest.raises(TypeError, match=r"x\[0\]"):
         scatter(x=[True], y=[1.0])
-    with pytest.raises(TypeError, match=r"y\[0\]"):
-        scatter(x=[0.0], y=["1.0"])
+    # Numeric-looking text retains separate category keys on the vertical axis.
+    frame = scatter(x=[0., 0.], y=["1.0", "1"]).render_for_picking()
+    assert [e.data_position.y.value for e in frame.elements] == ["1.0", "1"]
+    with pytest.raises(TypeError, match=r"y\[1\]"):
+        scatter(x=[0., 1.], y=[1., "1.0"])
 
 
 def _context_plot():

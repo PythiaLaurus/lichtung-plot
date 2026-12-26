@@ -36430,6 +36430,7 @@
                             "x_type": {
                               "enum": [
                                 "numeric",
+                                "category",
                                 "date",
                                 "instant",
                                 "duration"
@@ -36456,6 +36457,7 @@
                             "y_type": {
                               "enum": [
                                 "numeric",
+                                "category",
                                 "date",
                                 "instant",
                                 "duration"

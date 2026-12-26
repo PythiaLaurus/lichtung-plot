@@ -3387,7 +3387,7 @@ class Scatter(
     _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, _ObservationPoints, Plot,
 ):
-    """Scatter plot with numeric or temporal coordinates."""
+    """Scatter plot with numeric, temporal or categorical coordinates on either axis."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
@@ -6221,8 +6221,8 @@ def _scatter_points(
 def scatter(
     data: _DataSource | None = None,
     *,
-    x: _NumericInput,
-    y: _NumericInput | _NumericRectangle,
+    x: _NumericInput | _CategoryInput,
+    y: _NumericInput | _CategoryInput | _NumericRectangle,
     hue: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
@@ -6269,9 +6269,9 @@ def scatter(
 def scatter(
     data: _DataSource | None = None,
     *,
-    x: _NumericInput = cast("_NumericInput", _UNSET),
-    y: _NumericInput | _NumericRectangle = cast(
-        "_NumericInput | _NumericRectangle", _UNSET
+    x: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
+    y: _NumericInput | _CategoryInput | _NumericRectangle = cast(
+        "_NumericInput | _CategoryInput | _NumericRectangle", _UNSET
     ),
     x_cells: _NumericRectangle | None = None,
     y_cells: _NumericRectangle | None = None,
@@ -7157,7 +7157,7 @@ def point_interval(
 
 @overload
 def line(
-    data: _DataSource | None = None, *, x: _NumericInput,
+    data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput | _NumericRectangle,
     hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
@@ -7215,7 +7215,7 @@ def line(
 
 def line(
     data: _DataSource | None = None, *,
-    x: _NumericInput = cast("_NumericInput", _UNSET),
+    x: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
     y: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,

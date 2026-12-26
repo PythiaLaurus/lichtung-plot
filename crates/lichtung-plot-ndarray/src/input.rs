@@ -777,14 +777,6 @@ impl AxisInput for crate::data::RawKeyValues {
     fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
         Ok(AxisValues::Keys(self))
     }
-    fn bind_axis_repeated(
-        self,
-        _: Option<&dyn ArraySource>,
-        _: &'static str,
-        _: usize,
-    ) -> BindingResult<AxisValues> {
-        Ok(AxisValues::Keys(self))
-    }
 }
 impl sealed::Sealed for lichtung_plot::data::RawKeyValues {
     fn native_slots(&self) -> bool {
@@ -1058,6 +1050,72 @@ pub(crate) fn multiple(
         )),
     ))
 }
+pub(crate) type AxisSeriesBinding = (AxisValues, Option<(usize, Vec<usize>, bool)>);
+
+/// One axis variable (numeric, temporal, or categorical/raw-key) or explicit
+/// logical-column/matrix numeric expansion.
+pub trait AxisSeriesInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_axis_series(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding>;
+}
+
+macro_rules! single_axis_series {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl AxisSeriesInput for $ty {
+            fn bind_axis_series(
+                self,
+                source: Option<&dyn ArraySource>,
+                role: &'static str,
+            ) -> BindingResult<AxisSeriesBinding> {
+                Ok((self.bind_axis(source, role)?, None))
+            }
+        }
+    )+};
+}
+single_axis_series!(
+    usize,
+    AxisValues,
+    NumericValues,
+    CategoryValues,
+    crate::data::RawKeyValues,
+    lichtung_plot::data::DateValues,
+    lichtung_plot::data::TimeValues,
+    lichtung_plot::data::DurationValues,
+);
+impl<T: ArrayElement> AxisSeriesInput for ArrayView1<'_, T> {
+    fn bind_axis_series(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding> {
+        Ok((self.bind_axis(source, role)?, None))
+    }
+}
+impl<T: ArrayElement> AxisSeriesInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
+    fn bind_axis_series(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding> {
+        Ok((self.bind_axis(source, role)?, None))
+    }
+}
+impl<T: ColumnsInput> AxisSeriesInput for T {
+    fn bind_axis_series(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<AxisSeriesBinding> {
+        let local = self.local_identities();
+        let (values, shape) = multiple(self.bind_columns(source)?, local, role)?;
+        Ok((AxisValues::Numeric(values), shape))
+    }
+}
+
 /// One numeric variable or explicit logical-column/matrix expansion.
 pub trait NumericSeriesInput: sealed::Sealed {
     #[doc(hidden)]

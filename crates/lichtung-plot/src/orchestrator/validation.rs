@@ -189,6 +189,19 @@ impl PlotDescription {
                 "y-axis: nonlinear numeric AxisScale cannot be applied to a temporal axis".into(),
             ));
         }
+        if matches!(kind, PlotKind::Scatter | PlotKind::Line) {
+            for (is_x, role, axis) in [
+                (true, "x", self.x_axis_spec()),
+                (false, "y", self.y_axis_spec()),
+            ] {
+                if axis.scale.is_nonlinear()
+                    && (self.automatic_axis_category_values(kind, is_x).is_some()
+                        || self.automatic_axis_raw_keys(is_x).is_some())
+                {
+                    return Err(Error::Data(format!("{role}-axis: nonlinear numeric AxisScale cannot be applied to a categorical axis").into()));
+                }
+            }
+        }
         if kind == PlotKind::Forest
             && !matches!(
                 self.axis_scale_spec(),
@@ -325,7 +338,6 @@ impl PlotDescription {
         if matches!(
             kind,
             PlotKind::Stackplot
-                | PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
@@ -342,10 +354,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if matches!(
-                kind,
-                PlotKind::Stackplot | PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
-            ) {
+            if matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) {
                 if let Some(crate::data::DataColumn::Category(values)) =
                     self.x_col().and_then(|col| self.data_column(col))
                 {
@@ -680,6 +689,28 @@ impl PlotDescription {
                             .unwrap_or_else(|| crate::data::RawKey::from(values.name())),
                     ),
                 ));
+            }
+        }
+        if matches!(self.kind(), PlotKind::Scatter | PlotKind::Line) {
+            for (is_x, role) in [(true, "x"), (false, "y")] {
+                if let Some(keys) = self.automatic_axis_raw_keys(is_x) {
+                    if keys.len() != expected {
+                        return Err(mismatch(
+                            keys.len(),
+                            format!(
+                                "plot value {:?} has length {}, expected {expected}",
+                                keys.name(),
+                                keys.len()
+                            ),
+                            ErrorContext::new()
+                                .with_binding(crate::data::RawKey::from(keys.name())),
+                        ));
+                    }
+                    keys.validate_discrete_keys(role)?;
+                } else if let Some(values) = self.automatic_axis_category_values(self.kind(), is_x)
+                {
+                    values.validate_discrete_keys(role)?;
+                }
             }
         }
         if let Some(statuses) = self.estimate_status_values() {

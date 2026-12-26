@@ -599,11 +599,11 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::pair(x.into(), y.into(), false)?))
     }
 
-    /// Construct a scatter plot accepting numeric or exact temporal axes.
+    /// Construct a scatter plot accepting numeric, categorical, or exact temporal axes.
     #[must_use]
     pub fn scatter(
-        x: impl crate::data::QuantitativeAxis,
-        y: impl crate::data::QuantitativeAxis,
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
     ) -> Plot<crate::kind::Scatter> {
         Self::new(PlotInput::Scatter {
             cells: false,
@@ -892,10 +892,11 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::Stackplot(Box::new(input))))
     }
 
-    /// Construct an ordered line plot accepting numeric or exact temporal axes.
+    /// Construct an ordered line plot accepting numeric, categorical, or exact temporal x-axis
+    /// and numeric or exact temporal y-axis.
     #[must_use]
     pub fn line(
-        x: impl crate::data::QuantitativeAxis,
+        x: impl Into<AxisValues>,
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Line> {
         Self::new(PlotInput::Line {

@@ -88,10 +88,10 @@ const SCATTER_XY: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
     custom("x_type", false, |_| {
-        grammar::choices(&["numeric", "date", "instant", "duration"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     }),
     custom("y_type", false, |_| {
-        grammar::choices(&["numeric", "date", "instant", "duration"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     }),
     optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
@@ -391,7 +391,9 @@ const TRAJECTORY: &[Field] = &[
 ];
 const STACK_LONG: &[Field] = &[
     SCATTER_XY[0],
-    SCATTER_XY[2],
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
     SCATTER_XY[4],
     SCATTER_XY[5],
     numeric("value", true),

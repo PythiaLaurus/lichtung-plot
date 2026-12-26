@@ -343,8 +343,20 @@ each closed family input; appearance cannot substitute another source policy.
 
 ### Paths, Layers And Specialized Inputs
 
+Scatter (`Plot::scatter(x, y)`) accepts numeric, exact temporal, or categorical /
+exact `RawKeyValues` coordinates independently on `x` and `y` (including two
+categorical axes). Ordinary Line (`Plot::line(x, y)`) accepts numeric, exact
+temporal, or categorical / exact `RawKeyValues` `x` with numeric or exact
+temporal `y`. Categorical coordinates on Scatter and Line preserve exact `RawKey`
+identities and first-observed axis order without sorting lexicographically,
+coercing large integers through `f64`, or merging distinct keys with identical
+display text. Distinct keys that resolve to one tick label require an explicit
+alias; storage suffixes are not axis labels. Overlays union shared categorical
+axes by `RawKey`, and nonlinear
+numeric `AxisScale` values are rejected on categorical axes with `Error::Data`.
 Ordinary Line sorts each series by x (exact temporal order for dates and
-instants) and rejects repeated x within a series. Step (`Plot::step(x, y)`)
+instants, or the real discrete axis order for categorical x) and rejects
+repeated x within a series. Step (`Plot::step(x, y)`)
 reuses the same sorted-series, grouping, hue, break, picking and line-element
 rendering path as Line, with `StepWhere::{Pre, Post, Mid}` (default `Post`,
 mapped to `ConnectionTemplate::vh`, `hv`, and `mid`), `show_markers` defaulting

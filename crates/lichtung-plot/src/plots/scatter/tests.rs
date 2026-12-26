@@ -14,7 +14,7 @@ fn filtering_keeps_the_original_alpha_slots_for_coincident_points() {
     )
     .erase();
     let operation = crate::font::canonical::OperationContext::new();
-    let (prepared, _) = crate::data::with_source_data_for_test(
+    let (prepared, _, _) = crate::data::with_source_data_for_test(
         &source,
         &operation,
         crate::orchestrator::registration::RowSelection::Full,
