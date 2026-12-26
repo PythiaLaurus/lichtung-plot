@@ -54,11 +54,51 @@
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
 | `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
+| `waffle` | 精确计数或对质量配额取整 | [整数格](#waffle) |
 | `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
+
+#### 华夫图：读懂整数格中的组成比例 {#waffle}
+
+三份样品质量相同。把十格分给它们，每份先得三格，还剩一格。
+余量相同，按输入顺序分给第一份。
+
+```python
+import lichtung_plot as lp
+
+labels = ["A", "B", "C"]
+p = lp.waffle(category=labels, mass=[1., 1., 1.], rows=2, columns=5)
+r = p.stat_result()
+assert list(r.blocks) == [4, 3, 3]
+assert list(r.proportions) == [1 / 3] * 3
+```
+
+报告 A 的质量份额时仍写三分之一。它的配额为 10/3 格，取整误差为 +2/3 格。
+`r.cells` 记录本次分配的位置。`order="column_major"` 按列填充，
+`start="bottom_right"` 从右下角开始，`gap=0.1` 表示间隙占格距的一成。
+这些设置都不改变份额。
+
+要固定每格代表的量，可用 `mass=[1., 3., 5.], unit_value=2., rows=2`。
+默认先对总配额 4.5 取整，恰逢一半时取偶数，得到四格。再按最大余数法
+分配，结果为 `[1, 1, 2]`。`rounding="nearest"` 对各类独立取整，得到
+`[0, 2, 2]`。`floor` 和 `ceil` 也逐类计算。质量总和须为正，使用同一
+可加单位。重复类别请先汇总。
+
+精确计数可用 `lp.waffle(category=labels, count=[2, 0, 3], rows=2)`。
+两行三列中占用五格。用类别和从零开始的类内重复号编辑单格，改变填充顺序
+后仍可选中它。按质量分配时可编辑整类。若需逐格编辑某次分配，保留原结果，
+用原类别顺序和 `count=list(r.blocks)` 新建计数图。
+
+Rust 写法为 `Plot::waffle(WaffleInput::mass(categories, mass)).grid(2, 5)?`
+或 `Plot::waffle(WaffleInput::counts(categories, counts)).rows(2)?`。
+选列可用 `nd::Waffle::mass_from_data(a.view(), 0, 1)?` 或
+`pl::Waffle::counts_from_data(&df, "category", "count")?`。
+读取 CSV 时，先用 `lichtung-plot template waffle --input-mode mass` 生成模板，
+填写绑定路径以及 `category` 和 `mass` 的列名，发布前运行
+`lichtung-plot check chart.toml`。
 
 #### 点堆图中每个点的含义
 

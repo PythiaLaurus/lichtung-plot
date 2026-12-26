@@ -55,6 +55,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
+| `waffle` | Exact counts or rounded mass allocations | [Integer cells](#waffle) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 
 Each family defines which data channels are required; optional hue, group or
@@ -63,6 +64,48 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### Waffle: reading a rounded composition {#waffle}
+
+Three samples have equal mass. After each receives three cells, one of
+the ten remains. The first sample wins the tie by input order.
+
+```python
+import lichtung_plot as lp
+
+labels = ["A", "B", "C"]
+p = lp.waffle(category=labels, mass=[1., 1., 1.], rows=2, columns=5)
+r = p.stat_result()
+assert list(r.blocks) == [4, 3, 3]
+assert list(r.proportions) == [1 / 3] * 3
+```
+
+Report one third for A. Its quota was 10/3 cells and its rounding error
+was +2/3 cell. Read `r.cells` for the positions in this allocation.
+`order="column_major"`, `start="bottom_right"` and `gap=0.1` change the
+placement and spacing. The gap is a fraction of the cell pitch.
+
+For a fixed amount per cell, use `mass=[1., 3., 5.], unit_value=2., rows=2`.
+The default rounds the total quota 4.5 to four (ties to even) and allocates
+by largest remainder: `[1, 1, 2]`. With `rounding="nearest"` each quota
+rounds independently to `[0, 2, 2]`. `floor` and `ceil` also act per
+category. Supply positive total mass in one additive unit and combine
+duplicate categories before plotting.
+
+For exact counts use `lp.waffle(category=labels, count=[2, 0, 3], rows=2)`.
+Five cells occupy a two-by-three grid. A category and its zero-based repeat
+number identify an editable cell even after changing traversal order.
+With mass, edit the category as a whole. To edit individual cells from a
+particular allocation, keep the result and pass `count=list(r.blocks)`
+with its original category order to a new plot.
+
+In Rust use `Plot::waffle(WaffleInput::mass(categories, mass)).grid(2, 5)?`
+or `Plot::waffle(WaffleInput::counts(categories, counts)).rows(2)?`.
+Select columns with `nd::Waffle::mass_from_data(a.view(), 0, 1)?`
+or `pl::Waffle::counts_from_data(&df, "category", "count")?`.
+For CSV, generate `lichtung-plot template waffle --input-mode mass`,
+set the binding path and the `category` and `mass` column names, then run
+`lichtung-plot check chart.toml` before publishing.
 
 #### What each dot represents
 

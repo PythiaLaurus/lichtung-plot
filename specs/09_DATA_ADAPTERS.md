@@ -4548,3 +4548,35 @@ All commands report actual failures to stderr with a nonzero exit status.
 Recipe input I/O failures retain the actual local path, consuming declaration
 context and original OS error; Python preserves its OSError classification,
 errno and filename. Image publication uses the common atomic native terminal.
+
+### Waffle
+
+Pair ordered unique Category keys with exact Count integers or finite Mass
+in one additive unit or without units. Require nonempty, complete, equal-length
+inputs and nonnegative values. Retain zero allocations and original source
+members. Cells never expand the observation domain.
+
+Supply at least one positive dimension. Infer a missing dimension by ceiling
+division of occupied cells, with minimum one. Reject insufficient capacity,
+overflow and grids exceeding 1,000,000 cells. Exact counts occupy their
+original number of cells, including an empty grid for total zero (missing
+shares). They accept neither rounding nor a declared amount per block.
+
+Mass requires positive total. Without a declared amount, require both dimensions
+and allocate full capacity K by largest remainder using quotas K times each
+original share. With finite positive `unit_value`, divide each mass by that
+amount. Largest remainder then targets the sum of quotas rounded to nearest
+with ties to even. In either case take floors and award remaining cells in
+descending exact fractional order, breaking ties by input order. With a
+declared amount, nearest (ties to even), floor and ceil can instead round
+each category independently. Compute using exact ratios of supplied binary64
+values, including when the sum exceeds binary64 range.
+
+WaffleResult retains keys, counts or mass, unit, totals, proportions, quotas,
+integer blocks, errors (blocks minus quota), effective block value,
+dimensions, capacity, occupancy and placements. A total mass or fixed-grid
+block value outside positive finite binary64 range may be absent. Original
+shares always use the source total. Recipes bind input.counts (category,
+count) or input.mass (category, mass) and retain grid policies and the
+declared amount's unit. Convert that amount on compatible measured rebind
+and recompute allocations. Reject incompatible dimensions.

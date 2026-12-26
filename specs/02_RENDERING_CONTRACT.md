@@ -4774,3 +4774,19 @@ syscalls: their exact-source claim assumes no external namespace mutation betwee
 final identity check and syscall. Callers exclude independent concurrent output
 namespace mutation. `crates/lichtung-plot/src/orchestrator/artifacts.rs` and `crates/lichtung-plot/src/output.rs` own these
 publication/conversion boundaries.
+
+### Waffle cells
+
+Center square cells in the assigned body without scientific axes. Traverse
+rows or columns from any corner (default row-major from top left); gap is
+a fraction of pitch in [0, 1). Result coordinates are zero-based from the
+top left. Traversal, theme, DPI and gap preserve allocation. Use categorical
+fills and a legend identifying exact counts or the rounded block amount.
+
+The Cell declaration accepts a category aggregate keyed by the raw category.
+For supplied counts, a repeat of that aggregate with zero-based ordinal
+below the count selects one cell. Apply category edits before repeat edits.
+For mass, only the aggregate persists; placements belong to the particular
+result and pick frame. A new count declaration from the returned blocks
+can freeze that allocation. Picks retain the contributing category and
+amount members without manufacturing source rows.
