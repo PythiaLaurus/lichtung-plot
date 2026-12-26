@@ -101,12 +101,13 @@ struct PreparedRecord {
     direction: TradeDirection,
     fill_alpha: ObservationAlpha,
     line_alpha: ObservationAlpha,
-    data_position: Option<DataPosition>,
+    time: DataCoordinate,
 }
 
 #[derive(Debug)]
 pub(crate) struct PreparedOhlc {
     records: Vec<PreparedRecord>,
+    price_unit: Option<Unit>,
     style: OhlcStyle,
     pub(crate) ranges: [Option<(f64, f64)>; 2],
 }
@@ -1218,10 +1219,12 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
     let low_to_disp = build_target("low", low_src_unit)?;
     let close_to_disp = build_target("close", close_src_unit)?;
 
+    let price_unit = y_target_unit.or(price_ref_unit).cloned();
     let count = data.height();
     if count == 0 {
         return Ok(PreparedOhlc {
             records: Vec::new(),
+            price_unit,
             style: *style,
             ranges: [None, None],
         });
@@ -1370,12 +1373,10 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
         y_min = y_min.min(row_y_lo);
         y_max = y_max.max(row_y_hi);
 
-        let x_coord = time_anchors[row].clone().or(num_x_anchor);
-        let y_coord = DataCoordinate::numeric(NumericCoordinate(
-            close_disp,
-            y_target_unit.or(price_ref_unit).cloned(),
-        ))?;
-        let data_position = x_coord.map(|x| DataPosition { x, y: y_coord });
+        let time = time_anchors[row]
+            .take()
+            .or(num_x_anchor)
+            .ok_or_else(|| Error::Render("missing OHLC time coordinate".into()))?;
         let fill_alpha = ObservationAlpha::resolve(data, &fill_alpha_spec, row)?;
         let line_alpha = ObservationAlpha::resolve(data, &line_alpha_spec, row)?;
 
@@ -1389,7 +1390,7 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
             direction,
             fill_alpha,
             line_alpha,
-            data_position,
+            time,
         });
     }
 
@@ -1398,6 +1399,7 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
 
     Ok(PreparedOhlc {
         records,
+        price_unit,
         style: *style,
         ranges: [x_range, y_range],
     })
@@ -1439,7 +1441,7 @@ struct DrawnOhlcMark {
     role: ElementRole,
     row_slot: usize,
     row_id: Option<usize>,
-    data_position: Option<DataPosition>,
+    data_position: DataPosition,
     geometry: DrawnOhlcGeometry,
 }
 
@@ -1448,7 +1450,7 @@ impl OhlcPayload {
         with_clip(backend, self.clip, |backend| {
             for item in &self.items {
                 let mut tag = PrimaryMarkTag::role(item.role).with_row(item.row_slot, item.row_id);
-                tag.data_pos.clone_from(&item.data_position);
+                tag.data_pos = Some(item.data_position.clone());
                 with_mark_tag(backend, &tag, |b| match &item.geometry {
                     DrawnOhlcGeometry::Polygons { range, fill } => self.polygons[range.clone()]
                         .iter()
@@ -1950,6 +1952,12 @@ pub(crate) fn measure_marks(
         for rec in &prepared.records {
             crate::operation::check()?;
             let row_id = chart.source_row_map().and_then(|sr| sr.get(rec.slot));
+            let position = |price| -> Result<DataPosition> {
+                Ok(DataPosition::new(
+                    rec.time.clone(),
+                    DataCoordinate::numeric(NumericCoordinate(price, prepared.price_unit.clone()))?,
+                ))
+            };
             let wick_base = match rec.direction {
                 TradeDirection::Rising => &rising_line,
                 TradeDirection::Falling => &falling_line,
@@ -2003,7 +2011,7 @@ pub(crate) fn measure_marks(
                             role: ElementRole::Wick,
                             row_slot: rec.slot,
                             row_id,
-                            data_position: rec.data_position.clone(),
+                            data_position: position(rec.close_disp)?,
                             geometry: DrawnOhlcGeometry::Lines {
                                 range: wick_start..segments.len(),
                                 style: wick_style.clone(),
@@ -2053,7 +2061,7 @@ pub(crate) fn measure_marks(
                                 role: ElementRole::CandleBody,
                                 row_slot: rec.slot,
                                 row_id,
-                                data_position: rec.data_position.clone(),
+                                data_position: position(rec.close_disp)?,
                                 geometry: DrawnOhlcGeometry::Lines {
                                     range: bar_start..segments.len(),
                                     style: cross_style,
@@ -2121,7 +2129,7 @@ pub(crate) fn measure_marks(
                                     role: ElementRole::CandleBody,
                                     row_slot: rec.slot,
                                     row_id,
-                                    data_position: rec.data_position.clone(),
+                                    data_position: position(rec.close_disp)?,
                                     geometry: DrawnOhlcGeometry::ClippedBody {
                                         fill_range: poly_start..polygons.len(),
                                         fill: fill_only,
@@ -2140,7 +2148,7 @@ pub(crate) fn measure_marks(
                                     role: ElementRole::CandleBody,
                                     row_slot: rec.slot,
                                     row_id,
-                                    data_position: rec.data_position.clone(),
+                                    data_position: position(rec.close_disp)?,
                                     geometry: DrawnOhlcGeometry::Polygons {
                                         range: poly_start..polygons.len(),
                                         fill: styled_fill,
@@ -2169,7 +2177,7 @@ pub(crate) fn measure_marks(
                             role: ElementRole::Wick,
                             row_slot: rec.slot,
                             row_id,
-                            data_position: rec.data_position.clone(),
+                            data_position: position(rec.close_disp)?,
                             geometry: DrawnOhlcGeometry::Lines {
                                 range: wick_start..segments.len(),
                                 style: wick_style.clone(),
@@ -2226,7 +2234,7 @@ pub(crate) fn measure_marks(
                             role: ElementRole::OpenTick,
                             row_slot: rec.slot,
                             row_id,
-                            data_position: rec.data_position.clone(),
+                            data_position: position(rec.open_disp)?,
                             geometry: DrawnOhlcGeometry::Lines {
                                 range: open_start..segments.len(),
                                 style: wick_style.clone(),
@@ -2283,7 +2291,7 @@ pub(crate) fn measure_marks(
                             role: ElementRole::CloseTick,
                             row_slot: rec.slot,
                             row_id,
-                            data_position: rec.data_position.clone(),
+                            data_position: position(rec.close_disp)?,
                             geometry: DrawnOhlcGeometry::Lines {
                                 range: close_start..segments.len(),
                                 style: wick_style,

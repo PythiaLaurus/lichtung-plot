@@ -4158,6 +4158,10 @@ when a per-record width column is bound).
   display unit conversion, axis reversal, or monotone-decreasing equivalencies.
   Null, non-finite, or out-of-order rows fail with their original source row
   identity.
+- **Picking.** Open and close ticks report their respective price in the
+  effective Y unit at the observed time. The candle body and wick use the
+  closing price as the trade's reference position. Clipping does not move
+  these scientific positions.
 - **Exact Time Spacing & `MarkWidth`.** Observed timestamps keep their exact
   spacing without compressing gaps, inventing missing trading days, or shifting
   duplicate/same-day timestamps. `bar_width` accepts a `MarkWidth` full entity
