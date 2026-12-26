@@ -51,6 +51,28 @@ pub(super) use matrix::MatrixRoots;
 mod regions;
 pub(super) use regions::RegionBinding;
 
+// There is one active color mapping per panel and layer. Callback ownership
+// is independent of whether the caller used Color or its concrete channel.
+// The original reference still goes to the core for channel validation.
+fn color_format_slot(reference: &core::scales::ScaleRef) -> CallbackSlot {
+    use core::scales::{ScaleChannel, ScaleRef};
+    if reference.panel().is_root()
+        && reference.slot() == core::elements::LayerSlot::Primary
+        && reference.component_index().is_none()
+    {
+        return CallbackSlot::ColorFormat;
+    }
+    let mut key = ScaleRef::at(
+        reference.panel().clone(),
+        reference.slot(),
+        ScaleChannel::Color,
+    );
+    if let Some(index) = reference.component_index() {
+        key = key.component(index);
+    }
+    CallbackSlot::DynamicFormat(core::formatting::NumericTarget::color_label_for(key))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one exhaustive target parser for all numeric format locations"
@@ -130,7 +152,7 @@ fn numeric_target(
                 .expect("owner present")
                 .extract::<PyRef<'_, crate::values::numeric::coords::PyScaleRef>>()?;
             let target = Target::color_label_for(sref.native.clone());
-            return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
+            return Ok((target, color_format_slot(&sref.native)));
         }
         "table_value" => {
             let owner_obj = owner.ok_or_else(|| {

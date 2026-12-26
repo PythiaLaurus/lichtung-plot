@@ -2539,12 +2539,11 @@ impl PlotDescription {
                 .any(|f| f.name.as_deref() == Some(name.as_str())),
             Target::ColorLabel => {
                 Capability::ContinuousColor.admits(kind)
-                    && (self.color_col().is_some()
-                        || self
-                            .payload
-                            .point_color
-                            .as_ref()
-                            .is_some_and(crate::scales::ColorChannel::is_numeric))
+                    && (self.scalar_color().is_some()
+                        || matches!(
+                            self.point_color_spec(),
+                            Some(crate::scales::ColorChannel::Components { .. })
+                        ))
             }
             Target::ColorLabelFor(scale_ref) => {
                 crate::scales::resolve::resolve_plot_scale(self, scale_ref).is_ok_and(|r| {

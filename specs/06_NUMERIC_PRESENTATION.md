@@ -319,7 +319,7 @@ consumes retained plans without additional font planning.
 | Consuming attachment | Applicability / owner |
 | --- | --- |
 | x_tick_format / y_tick_format | Existing sealed NumericX/NumericY; generated axis presentation |
-| color_label_format | ContinuousColor: Heatmap and Beeswarm guide numbers |
+| color_label_format | ContinuousColor: active numeric color guide, including the default for component axes |
 | `LegendGroup::format` | ContinuousColor: independent Canvas colorbar numbers |
 | cell_value_format | Finite active prepared Heatmap cells, displayed only with `annotations(true)` |
 | estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
@@ -337,6 +337,11 @@ omitted-format profile. The actual target must be applicable even when clearing
 through the dynamic entry. A missing override is distinct from explicit
 NumericFormat.default. Fixed targets use x_tick, y_tick, color_label, cell_value,
 estimate_label, total, point_alpha_label, line_alpha_label and fill_alpha_label.
+For a numeric color guide, the unqualified target, a root primary `Color`
+reference and its concrete channel address the same formatter. A panel, added
+layer or component keeps its own override across channel aliases. A returned
+Python format keeps its callback alive independently of the original plot.
+Clearing or replacing the override releases the plot's own reference.
 Family capability does not waive actual categorical-axis rejection before fonts.
 Exact ticks suppress replaced numeric conversion and text admission in either order,
 without suppressing actual-axis semantic validation.
