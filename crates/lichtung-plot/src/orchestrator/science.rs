@@ -503,6 +503,16 @@ macro_rules! stat_result_api {
 }
 pub(crate) use stat_result_api;
 
+stat_result_api!(
+    Indicator,
+    crate::plots::IndicatorResult,
+    |source, data, layer| {
+        let binding = data.numeric_binding()?;
+        let prepared = crate::plots::indicator::prepare(source, data, binding)?;
+        prepared.scientific_result(source, layer)
+    }
+);
+
 macro_rules! sample_result_api {
     ($kind:ident) => {
         impl crate::Plot<crate::kind::$kind> {

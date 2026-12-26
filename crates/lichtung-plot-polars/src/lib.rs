@@ -49,21 +49,22 @@ pub use error::AdapterError;
 pub use frontend::PanelIdInput;
 pub use frontend::{
     Area, Bar, Beeswarm, Boxenplot, Boxplot, Coefficient, Density, Dotplot, Dumbbell, Ecdf,
-    Errorbar, Eventplot, FillBetween, Forest, Heatmap, Histogram, HorizontalBar, Interaction, Line,
-    LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix, MatrixMark, Ohlc, PanelDraw,
-    PlotAdapter, PointInterval, Qq, Raincloud, Regression, Ribbon, Ridgeline, Rugplot, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, Strip, SummaryLine, Table,
-    Timeline, Trajectory, Violin, Waterfall,
+    Errorbar, Eventplot, FillBetween, Forest, Heatmap, Histogram, HorizontalBar, Indicator,
+    Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix, MatrixMark, Ohlc,
+    PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Ribbon, Ridgeline, Rugplot,
+    Scatter, StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, Strip, SummaryLine,
+    Table, Timeline, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     animation, composition, coordinates, data, errors, formatting, guides, kind, layout, operation,
     output, plots, recipe, scales, stats, style, text, theme, units, AlignmentBox, AlignmentEdges,
     AlignmentGroup, AlignmentOptions, AnnotationValues, BooleanValues, Canvas, CategoryValues,
-    CellValueData, CellValues, Color, Drawing, Element, Error, Faceted, FormulaBox, InsetOptions,
-    Layer, MathBreaks, MathDirection, MathStyle, NumericFormat, NumericValues, Output, Plot,
-    Result, Text, TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle,
-    TextSyntax, TextTarget, Theme,
+    CellValueData, CellValues, Color, Delta, Drawing, Element, Error, Faceted, FormulaBox,
+    IndicatorDeltaStatus, IndicatorNumberValue, IndicatorReduction, IndicatorResult,
+    IndicatorScalar, InsetOptions, Layer, MathBreaks, MathDirection, MathStyle, NumericFormat,
+    NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics, TextRun, TextRunKind,
+    TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
 };
 
 #[cfg(test)]

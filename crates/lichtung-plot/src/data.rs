@@ -408,6 +408,13 @@ impl<'src, 'op> PlotData<'src, 'op> {
         )
     }
 
+    pub(crate) fn numeric_binding(
+        &self,
+    ) -> Result<crate::numeric::source::NumericBinding<'op>, Error> {
+        self.scope
+            .numeric_binding(self.source, self.row_source, self.operation)
+    }
+
     pub(crate) fn facet_shrink(self) -> Option<bool> {
         self.scope.facet_shrink
     }

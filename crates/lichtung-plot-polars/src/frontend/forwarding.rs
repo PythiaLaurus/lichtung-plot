@@ -2266,6 +2266,183 @@ impl PlotAdapter<'_, kind::Ohlc> {
     }
 }
 
+impl PlotAdapter<'_, kind::Indicator> {
+    /// Attach an explicit scalar reference and delta calculation mode (`Absolute` or `Relative`).
+    #[must_use]
+    pub fn delta(
+        mut self,
+        reference: impl Into<lichtung_plot::plots::IndicatorScalar>,
+        kind: lichtung_plot::plots::Delta,
+    ) -> Self {
+        self.plot = self.plot.delta(reference, kind);
+        self
+    }
+
+    /// Select a delta calculation mode without supplying a separate reference.
+    #[must_use]
+    pub fn delta_kind(mut self, kind: lichtung_plot::plots::Delta) -> Self {
+        self.plot = self.plot.delta_kind(kind);
+        self
+    }
+
+    /// Bind a numeric reference column with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`] and delta calculation mode.
+    pub fn delta_values(
+        mut self,
+        reference: impl crate::binding::NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let values = self.capture().bind(reference, 1, |input, src| {
+            input.bind_numeric(src, "reference")
+        })?;
+        self.plot = self.plot.delta_values(values, reduction, kind);
+        Ok(self)
+    }
+
+    /// Bind an exact integer reference column with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`] and delta calculation mode.
+    pub fn delta_integers(
+        mut self,
+        reference: impl crate::binding::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let values = self
+            .capture()
+            .bind(reference, 1, crate::binding::WeightInput::frequency)?;
+        self.plot = self.plot.delta_integers(values, reduction, kind);
+        Ok(self)
+    }
+
+    /// Remove any explicit reference while retaining the selected delta mode.
+    #[must_use]
+    pub fn clear_reference(mut self) -> Self {
+        self.plot = self.plot.clear_reference();
+        self
+    }
+
+    /// Remove the delta mode and any explicit reference from a primary-value indicator.
+    #[must_use]
+    pub fn clear_delta(mut self) -> Self {
+        self.plot = self.plot.clear_delta();
+        self
+    }
+
+    /// Declare or verify the physical unit of the indicator value (or supplied delta).
+    pub fn unit(
+        mut self,
+        unit: impl lichtung_plot::units::IntoUnit,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear the plot-level source unit declaration.
+    #[must_use]
+    pub fn clear_unit(mut self) -> Self {
+        self.plot = self.plot.clear_unit();
+        self
+    }
+
+    /// Declare or verify the physical unit of an explicit reference.
+    pub fn reference_unit(
+        mut self,
+        unit: impl lichtung_plot::units::IntoUnit,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.reference_unit(unit)?;
+        Ok(self)
+    }
+
+    /// Clear the plot-level reference unit declaration.
+    #[must_use]
+    pub fn clear_reference_unit(mut self) -> Self {
+        self.plot = self.plot.clear_reference_unit();
+        self
+    }
+
+    /// Select a fixed or automatic display target unit for this indicator.
+    pub fn target_unit(
+        mut self,
+        target: impl lichtung_plot::units::IntoUnitTarget,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.target_unit(target)?;
+        Ok(self)
+    }
+
+    /// Clear any display target unit, keeping the source unit.
+    #[must_use]
+    pub fn clear_target_unit(mut self) -> Self {
+        self.plot = self.plot.clear_target_unit();
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorNumber`.
+    #[must_use]
+    pub fn number_format(
+        mut self,
+        format: impl Into<Option<lichtung_plot::NumericFormat>>,
+    ) -> Self {
+        self.plot = self.plot.number_format(format);
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorDelta`.
+    #[must_use]
+    pub fn delta_format(mut self, format: impl Into<Option<lichtung_plot::NumericFormat>>) -> Self {
+        self.plot = self.plot.delta_format(format);
+        self
+    }
+
+    /// Inspect the active delta calculation mode, if any.
+    #[must_use]
+    pub fn get_delta_kind(&self) -> Option<lichtung_plot::plots::Delta> {
+        self.plot.get_delta_kind()
+    }
+
+    /// Inspect the plot-level source unit declaration, if set.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_unit()
+    }
+
+    /// Inspect the plot-level reference unit declaration, if set.
+    #[must_use]
+    pub fn get_reference_unit(&self) -> Option<&lichtung_plot::units::Unit> {
+        self.plot.get_reference_unit()
+    }
+
+    /// Inspect the configured display target unit, if set.
+    #[must_use]
+    pub fn get_target_unit(&self) -> Option<&lichtung_plot::units::UnitTarget> {
+        self.plot.get_target_unit()
+    }
+
+    /// Inspect the explicit primary-value numeric formatter, if set.
+    #[must_use]
+    pub fn get_number_format(&self) -> Option<&lichtung_plot::NumericFormat> {
+        self.plot.get_number_format()
+    }
+
+    /// Inspect the explicit delta numeric formatter, if set.
+    #[must_use]
+    pub fn get_delta_format(&self) -> Option<&lichtung_plot::NumericFormat> {
+        self.plot.get_delta_format()
+    }
+
+    /// Inspect the explicit column reduction on the primary value, if sourced from a column.
+    #[must_use]
+    pub fn get_value_reduction(&self) -> Option<&lichtung_plot::plots::IndicatorReduction> {
+        self.plot.get_value_reduction()
+    }
+
+    /// Inspect the explicit column reduction on the reference, if sourced from a column.
+    #[must_use]
+    pub fn get_reference_reduction(&self) -> Option<&lichtung_plot::plots::IndicatorReduction> {
+        self.plot.get_reference_reduction()
+    }
+}
+
 impl PlotAdapter<'_, kind::Strip> {
     /// Select the strip orientation (`Vertical` or `Horizontal`).
     #[must_use]
@@ -3094,6 +3271,7 @@ stat_result!(StackedBar, crate::stats::StatResult);
 stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
+stat_result!(Indicator, crate::plots::IndicatorResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Boxenplot, crate::plots::LetterValues);
 stat_result!(Violin, crate::plots::DensityProfiles);

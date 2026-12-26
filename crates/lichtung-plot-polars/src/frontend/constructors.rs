@@ -120,6 +120,102 @@ records!(LinePath, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis), (),
     Plot::line_path(x, y));
 
+impl<'source> PlotAdapter<'source, kind::Indicator> {
+    /// Construct a single-metric `Indicator` from a direct scalar value.
+    pub fn value(
+        value: impl Into<lichtung_plot::plots::IndicatorScalar>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let scalar = value.into();
+        scalar.validate().map_err(AdapterError::from)?;
+        Ok(Self::bound(Plot::indicator(scalar), None, None, None))
+    }
+
+    /// Construct a single-metric `Indicator` from a precomputed supplied delta.
+    pub fn delta_value(
+        delta: impl Into<lichtung_plot::plots::IndicatorScalar>,
+        kind: lichtung_plot::plots::Delta,
+    ) -> std::result::Result<Self, AdapterError> {
+        let scalar = delta.into();
+        scalar.validate().map_err(AdapterError::from)?;
+        Ok(Self::bound(
+            Plot::indicator_delta(scalar, kind),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Bind a direct Polars numeric column/series with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`].
+    pub fn from_values(
+        values: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_numeric_input(None, values, reduction)
+    }
+
+    /// Bind a direct Polars exact integer column/series (`Int8..Int128`, `UInt8..UInt128`)
+    /// with an explicit [`lichtung_plot::plots::IndicatorReduction`], preserving full precision.
+    pub fn from_integers(
+        values: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_integer_input(None, values, reduction)
+    }
+
+    /// Bind a numeric column from `source` with an explicit
+    /// [`lichtung_plot::plots::IndicatorReduction`].
+    pub fn from_data(
+        source: &'source DataFrame,
+        value: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_numeric_input(Some(source), value, reduction)
+    }
+
+    /// Bind an exact integer column from `source` (`Int8..Int128`, `UInt8..UInt128`) with an
+    /// explicit [`lichtung_plot::plots::IndicatorReduction`], preserving full precision.
+    pub fn from_integer_data(
+        source: &'source DataFrame,
+        value: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        Self::indicator_integer_input(Some(source), value, reduction)
+    }
+
+    fn indicator_numeric_input(
+        source: Option<&'source DataFrame>,
+        value: impl NumericInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let values = capture.bind(value, 1, |input, src| input.bind_numeric(src, "value"))?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::indicator_values(values, reduction),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+
+    fn indicator_integer_input(
+        source: Option<&'source DataFrame>,
+        value: impl super::weights::WeightInput,
+        reduction: lichtung_plot::plots::IndicatorReduction,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source);
+        let values = capture.bind(value, 1, super::weights::WeightInput::frequency)?;
+        let len = values.len();
+        Ok(Self::bound(
+            Plot::indicator_integers(values, reduction),
+            source,
+            Some(len),
+            capture.reference(),
+        ))
+    }
+}
+
 impl<'source> PlotAdapter<'source, kind::Stairs> {
     /// Bind direct `n + 1` monotonic edges and `n` interval values.
     pub fn new(edges: impl AxisInput, values: impl NumericInput) -> BindingResult<Self> {

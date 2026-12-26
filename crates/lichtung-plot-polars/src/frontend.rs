@@ -202,6 +202,7 @@ families!(
     MappedMatrix,
     Beeswarm,
     Waterfall,
+    Indicator,
     Table,
 );
 impl AdapterExactFamily for kind::Drawing {}
