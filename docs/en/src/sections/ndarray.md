@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` plots `ndarray` views without first copying them into a
 contiguous array. Use it when your data already live in Rust arrays and you want
-to select strided, reversed or transposed views directly. All 42 plot families
+to select strided, reversed or transposed views directly. All 43 plot families
 offer `new(...)` for direct views and `from_data(view, ...)` for source-column
 bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on
@@ -66,6 +66,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | Bind flat single- or multi-lane event times or ragged keyed sets (preserving empty lanes and original keys), with independent per-lane `line_offsets`/`line_lengths`, `orientation`, and style `length`. |
 | `Dotplot::new(values.view())` / `Dotplot::bins(c.view(), n.view())` / `Dotplot::bin_edges(e.view(), n.view())` / `Dotplot::quantile_dots(p.view(), q.view())` | Bind sample dotplots (`dotdensity`/`histodot`, `bin_scope`, `.quantiles(k)?`), supplied integer-count bins, or supplied equal-probability quantile dots with `stack`/`weave`/`swarm`, `stack_direction`, `dot_size`, `stack_ratio`, and `orientation`. |
 | `Timeline::new(s.view(), e.view())` / `Timeline::durations_from_data(a.view(), 0, 1)?.lane_extent(2, 3)?` | Bind horizontal interval spans from `start`+`end` or `start`+`duration`, with optional categorical `.lane(...)` / `.overlap(...)` or mutually exclusive paired `.lane_extent(lo, ht)?`. |
+| `Ohlc::new(t.view(), o.view(), h.view(), l.view(), c.view())` / `Ohlc::from_data(a.view(), 0, 1, 2, 3, 4)?.style(OhlcStyle::Ticks).bar_width((WidthUnit::Data, 5))?` | Bind OHLC candlesticks or tick bars on continuous/temporal time with raw-unit price validation and scalar or column `bar_width` (`px`, `data`, `duration`). |
 | `Boxplot::columns(view2)` and equivalent Violin/Raincloud methods | Column names are the categories and cells are samples; ordinary category/many-y constructors use positioned series instead. |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | Bind signed height/span records, baselines and width/gap controls by logical column. Also `heights_from_data`, `spans_from_data`, error/offset variants, and `heights_matrix`/`estimates_matrix`. |
 | `Heatmap::new(view2)` or `records(x, y, fill)` | Explicit rectangle or categorical cell records; no implicit binning. |

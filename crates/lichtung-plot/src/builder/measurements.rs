@@ -167,6 +167,10 @@ impl crate::plots::LetterValues {
 impl PlotInput {
     /// Primary measured column in producer order. Derived axes (e.g. density)
     /// have no observed column and obtain their units from the producer.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive plot-input measurement axis dispatch"
+    )]
     fn measurements(&self) -> [Option<&NumericValues>; 2] {
         use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;
@@ -228,6 +232,25 @@ impl PlotInput {
             }
             P::Dotplot(input) => [Some(input.measurement()), None],
             P::Timeline { .. } => [0, 1].map(|side| self.timeline_axis(side)?.as_numeric()),
+            P::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => [
+                time.as_numeric(),
+                Some(if open.get_unit().is_some() {
+                    open
+                } else if high.get_unit().is_some() {
+                    high
+                } else if low.get_unit().is_some() {
+                    low
+                } else {
+                    close
+                }),
+            ],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }

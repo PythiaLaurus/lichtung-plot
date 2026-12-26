@@ -61,13 +61,18 @@ impl GapUnit {
 pub struct MarkWidth {
     unit: WidthUnit,
     value: QuantityValues,
+    physical_unit: Option<crate::units::Unit>,
 }
 
 impl MarkWidth {
     fn new(unit: WidthUnit, value: impl Into<QuantityValues>) -> Result<Self> {
         let value = value.into();
         validate_width_values(unit, &value)?;
-        Ok(Self { unit, value })
+        Ok(Self {
+            unit,
+            value,
+            physical_unit: None,
+        })
     }
 
     /// Declare a full width as a fraction of the assigned slot.
@@ -100,6 +105,15 @@ impl MarkWidth {
     #[must_use]
     pub const fn get_value(&self) -> &QuantityValues {
         &self.value
+    }
+
+    pub(crate) const fn get_physical_unit(&self) -> Option<&crate::units::Unit> {
+        self.physical_unit.as_ref()
+    }
+
+    pub(crate) fn with_physical_unit(mut self, unit: Option<crate::units::Unit>) -> Self {
+        self.physical_unit = unit;
+        self
     }
 }
 

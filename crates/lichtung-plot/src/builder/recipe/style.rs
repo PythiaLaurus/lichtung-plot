@@ -83,6 +83,7 @@ const FIELDS: &[&str] = &[
     "stack_ratio",
     "layout",
     "overlap",
+    "style",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -250,6 +251,14 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
             &crate::plots::TimelineOverlap::default(),
         );
     }
+    if description.kind() == PlotKind::Ohlc {
+        authored(
+            fields,
+            "style",
+            &description.ohlc_style_spec(),
+            &crate::plots::OhlcStyle::default(),
+        );
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -287,6 +296,7 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
     let dots = read_dotplot(fields, event_orientation)?;
     let timeline_overlap: Option<crate::plots::TimelineOverlap> =
         field(fields, "overlap", Some(None))?;
+    let ohlc_style: Option<crate::plots::OhlcStyle> = field(fields, "style", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -335,6 +345,11 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
                     next_overlap,
                 )?;
                 *overlap = next_overlap;
+            }
+        }
+        if let PlotInput::Ohlc { style, .. } = Arc::make_mut(&mut payload.input) {
+            if let Some(next_style) = ohlc_style {
+                *style = next_style;
             }
         }
         dots(description)

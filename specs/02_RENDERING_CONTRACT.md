@@ -4140,6 +4140,49 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### OHLC (`Plot::ohlc`)
+
+`Plot::ohlc(time, open, high, low, close)` constructs financial open-high-low-close
+candlesticks (`OhlcStyle::Candle`, default, emitting `ElementRole::Wick` and
+`ElementRole::CandleBody`) or traditional OHLC tick bars (`OhlcStyle::Ticks`,
+emitting `ElementRole::Wick`, `ElementRole::OpenTick`, and
+`ElementRole::CloseTick`) on a continuous numeric or exact temporal X axis
+(`Date`, `Timestamp` including CF time, or `Duration`; categorical time is
+rejected) and a shared numeric price Y axis (`DataRole::Time`, `DataRole::Open`,
+`DataRole::High`, `DataRole::Low`, `DataRole::Close`, plus `DataRole::BarWidth`
+when a per-record width column is bound).
+
+- **Raw-Space Price Invariants & Direction.** Price ordering
+  `low <= min(open, close) <= max(open, close) <= high` and rising / falling /
+  unchanged classification are evaluated in raw source price units prior to
+  display unit conversion, axis reversal, or monotone-decreasing equivalencies.
+  Null, non-finite, or out-of-order rows fail with their original source row
+  identity.
+- **Picking.** Open and close ticks report their respective price in the
+  effective Y unit at the observed time. The candle body and wick use the
+  closing price as the trade's reference position. Clipping does not move
+  these scientific positions.
+- **Exact Time Spacing & `MarkWidth`.** Observed timestamps keep their exact
+  spacing without compressing gaps, inventing missing trading days, or shifting
+  duplicate/same-day timestamps. `bar_width` accepts a `MarkWidth` full entity
+  width in `px`, `data` (numeric time only), or `duration` (temporal time only),
+  either scalar or aligned per-record vector (`WidthUnit::Slot` is rejected).
+  When `bar_width` is automatic (`None`), each record takes a fixed fraction of
+  its local positive spacing to the nearest strictly distinct neighbor(s) in the
+  panel; if no positive spacing exists (e.g., a single record or all identical
+  timestamps), preparation requires an explicit `bar_width`.
+- **Print-Distinguishable Defaults, Flat Doji & Cap-Free Clipping.** Default
+  candlesticks distinguish rising (high-luminance hollow body with solid outline)
+  from falling (solid dark body) in both color and monochrome print. Flat trades
+  (`open == close`) remain visible and pickable as a horizontal crossbar forming
+  a cross with the vertical wick. Window clipping and open X/Y axis breaks clip
+  wicks, ticks, and bodies cleanly without fabricating synthetic end-caps or
+  cut borders. Each mark preserves `(row_slot, row_id)` without fabricating
+  `source_rows`, links all five price/time roles in `SourceMembers`, supports
+  element and per-row `bar_width`, visibility, and style edits, and participates
+  in facets, scientific overlays, Canvas/freezing, and recipe round-tripping
+  (`records` input mode, `style`, `bar_width`).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

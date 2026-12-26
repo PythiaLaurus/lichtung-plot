@@ -5041,6 +5041,51 @@ impl Plot<crate::kind::Timeline> {
     }
 }
 
+impl Plot<crate::kind::Ohlc> {
+    /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
+    #[must_use]
+    pub fn style(mut self, style: crate::plots::OhlcStyle) -> Self {
+        if let PlotInput::Ohlc { style: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = style;
+        }
+        self
+    }
+
+    /// Read the authored OHLC style without preparing the plot.
+    #[must_use]
+    pub fn get_style(&self) -> crate::plots::OhlcStyle {
+        self.description.ohlc_style_spec()
+    }
+
+    /// Restore the default `OhlcStyle::Candle` representation.
+    #[must_use]
+    pub fn clear_style(self) -> Self {
+        self.style(crate::plots::OhlcStyle::Candle)
+    }
+
+    /// Set the full entity width in original data units, exact duration, or CSS pixels.
+    #[must_use]
+    pub fn bar_width(mut self, width: impl Into<Option<crate::plots::MarkWidth>>) -> Self {
+        self.description.payload_mut().bar_width = width.into();
+        self
+    }
+
+    /// Read the authored OHLC bar width declaration without preparing the plot.
+    #[must_use]
+    pub fn get_bar_width(&self) -> Option<&crate::plots::MarkWidth> {
+        self.description.bar_width_spec()
+    }
+
+    /// Restore automatic local positive-spacing bar width.
+    #[must_use]
+    pub fn clear_bar_width(mut self) -> Self {
+        self.description.payload_mut().bar_width = None;
+        self
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

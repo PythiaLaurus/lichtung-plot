@@ -1460,6 +1460,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
                 | crate::plots::PlotKind::Area
+                | crate::plots::PlotKind::Ohlc
         ) {
             return;
         }
@@ -1805,6 +1806,20 @@ impl<'a> RoleInventory<'a> {
                     self.axis(Role::LaneLower, &extent.lower);
                     self.axis(Role::LaneHeight, &extent.height);
                 }
+            }
+            PlotInput::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => {
+                self.axis(Role::Time, time);
+                self.numeric(Role::Open, open);
+                self.numeric(Role::High, high);
+                self.numeric(Role::Low, low);
+                self.numeric(Role::Close, close);
             }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
