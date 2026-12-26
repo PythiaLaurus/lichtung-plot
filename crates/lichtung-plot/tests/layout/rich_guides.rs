@@ -60,13 +60,20 @@ fn a_shared_color_title_uses_the_canvas_frame_for_its_rotated_baseline() -> Resu
 
 #[test]
 fn shared_line_keys_cannot_hide_different_marker_semantics() -> Result<()> {
-    let series = line().series_key(LayerKey::Label("Fit".into()));
+    let series = |markers| {
+        scatter().overlay(
+            line()
+                .series_key(LayerKey::Label("Fit".into()))
+                .show_markers(markers),
+        )
+    };
     let page = Canvas::grid(1, 2)?
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, scatter().overlay(series.clone())?)?
-        .panel(0, 1, series.show_markers(false))?;
-    assert!(page.preflight().is_err());
+        .panel(0, 0, series(true)?)?;
+    let shared = page.clone().panel(0, 1, series(true)?)?.render()?;
+    assert_eq!(svg(&shared)?.matches(">Fit</text>").count(), 1);
+    assert!(page.panel(0, 1, series(false)?)?.preflight().is_err());
     Ok(())
 }
 
@@ -421,26 +428,33 @@ fn unlabelled_strip_keeps_duplicate_identity_across_a_transparent_cell() -> Resu
     };
     let center = (b.left() + b.width() / 2., b.top() + b.height() / 2.);
     assert!(frame.hit_test(center)?.is_empty());
-    let hits = frame.hit_test((center.0 + 19.25, center.1))?;
-    assert_eq!(hits[0].panel(), &PanelPath::from((0, 1)));
-    assert_eq!(
-        hits[0].guide(),
-        Some(&GuideHit::Swatch {
-            section: 0,
-            index: 2,
-            color: blue
-        })
-    );
+    for (offset, index) in [(-19.25, 0), (19.25, 2)] {
+        let hits = frame.hit_test((center.0 + offset, center.1))?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].panel(), &PanelPath::from((0, 1)));
+        assert_eq!(
+            hits[0].guide(),
+            Some(&GuideHit::Swatch {
+                section: 0,
+                index,
+                color: blue
+            })
+        );
+    }
     Ok(())
 }
 
 #[test]
 fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
     let value = 7_f64.next_up();
     let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(value, value)?))?;
     let bar = LegendGroup::colorbar(scale)?.format(
-        lichtung_plot::NumericFormat::default().set_function(|ctx| {
+        lichtung_plot::NumericFormat::default().set_function(move |ctx| {
             let (_, column) = ctx.owner().canvas_cell().unwrap();
+            seen.lock().unwrap().push(column);
             Ok(lichtung_plot::formatting::NumericLabels::new(vec![
                 format!("column {column}"),
             ]))
@@ -452,7 +466,15 @@ fn reused_colorbar_formats_at_each_canvas_anchor() -> Result<()> {
         .render_for_picking()?;
     let out = frame.output();
     let display = svg(out)?;
-    assert!(display.contains(">column 0</text>") && display.contains(">column 1</text>"));
+    let mut owners = calls.lock().unwrap().clone();
+    owners.sort_unstable();
+    assert_eq!(owners, [0, 1]);
+    for column in [0, 1] {
+        assert_eq!(
+            display.matches(&format!(">column {column}</text>")).count(),
+            1
+        );
+    }
     let panel = PanelPath::from((0, 1));
     let ink = out
         .text_metrics_in(&panel, TextTarget::guide_number(0, 0))?
@@ -641,14 +663,10 @@ fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> 
 
     // section_gap is independent of title_gap and row_gap: increasing it by one
     // label em grows a two-section guide by exactly one em.
-    let two = |spacing_gap: &str| -> Result<Canvas> {
+    let two = |gap| -> Result<Canvas> {
         let base = lichtung_plot::Theme::publication();
         let current = base.legend().get_spacing().clone();
-        let spacing = match spacing_gap {
-            "default" => current,
-            "wide" => current.section_gap(lichtung_plot::layout::RelativeSpacing::new(2.5)?)?,
-            _ => unreachable!(),
-        };
+        let spacing = current.section_gap(lichtung_plot::layout::RelativeSpacing::new(gap)?)?;
         let theme = base
             .customize()
             .legend(base.legend().clone().spacing(spacing)?)
@@ -665,17 +683,17 @@ fn legend_groups_isolate_same_domain_colorbars_and_orientations() -> Result<()> 
             Legend::groups([group("first")?, group("second")?])?,
         )
     };
-    let default = two("default")?.render()?;
-    let wide = two("wide")?.render()?;
+    let narrow = two(1.5)?.render()?;
+    let wide = two(2.5)?.render()?;
     let em = lichtung_plot::Theme::publication()
         .typography()
         .get_guides()
         .get_legend_label()
         .get_font_size();
     assert!(
-        (wide.height() - default.height() - em).abs() < 1e-9,
-        "default {} wide {} em {em}",
-        default.height(),
+        (wide.height() - narrow.height() - em).abs() < 1e-9,
+        "narrow {} wide {} em {em}",
+        narrow.height(),
         wide.height()
     );
     Ok(())
@@ -955,6 +973,7 @@ fn legend_content_shared_replace_suppresses_children_and_auto() -> Result<()> {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let display = svg(&out)?;
     assert_eq!(display.matches(">replacement</text>").count(), 1);
+    assert!(!display.contains(">A</text>") && !display.contains(">B</text>"));
     assert!(out.text_metrics(TextTarget::guide_entry(1, 0)).is_err());
     let child_replace = scatter().legend_content(LegendContent::replace([replacement])?);
     assert!(Canvas::grid(1, 1)?
@@ -1021,7 +1040,8 @@ fn image_key_clips_and_picks_only_visible_parts() -> Result<()> {
         })]
     );
     assert!(frame.hit_test((x + 24., y + 6.))?.is_empty());
-    assert!(frame.hit_test((x + 36., y + 6.))?.is_empty());
+    // Inside the opaque half of the source but beyond the clipped height.
+    assert!(frame.hit_test((x + 4., y + 16.))?.is_empty());
     Ok(())
 }
 
@@ -1078,9 +1098,24 @@ fn build_symbol_runs_once_before_measurement_and_freezes() -> Result<()> {
         .render_for_picking()?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let out = frame.output();
-    let svg = out.encode(Format::svg().preserve_text(true))?;
-    let png = out.encode(Format::png())?;
-    assert!(!svg.is_empty() && !png.is_empty());
+    let display = svg(out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert_eq!(
+        doc.descendants()
+            .filter(|n| n.attribute("fill") == Some("#14283C"))
+            .count(),
+        2
+    );
+    let png = resvg::tiny_skia::Pixmap::decode_png(&out.encode(Format::png())?).unwrap();
+    let rows = png
+        .pixels()
+        .chunks_exact(png.width() as usize)
+        .map(|row| {
+            row.iter()
+                .any(|p| (p.red(), p.green(), p.blue()) == (20, 40, 60))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows.chunk_by(|a, b| a == b).filter(|run| run[0]).count(), 2);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -1103,25 +1138,27 @@ fn build_symbol_clips_visible_ink_and_passes_through_transparency() -> Result<()
     let panel = report.rect(&RectRef::panel(PanelPath::from((0, 0))))?;
     assert_eq!((panel.width(), panel.height()), (40., 20.));
     let (left, top) = (panel.left(), panel.top());
-    let front = frame.hit_test((left + 10., top + 10.))?;
-    assert!(front.iter().any(|hit| matches!(
-        hit.guide(),
+    let front = frame.hit_test((left + 18., top + 10.))?;
+    assert_eq!(front.len(), 1);
+    assert!(matches!(
+        front[0].guide(),
         Some(GuideHit::Custom {
             section: 0,
             index: 0,
             part: 1
         })
-    )));
+    ));
     let through = frame.hit_test((left + 22., top + 10.))?;
-    assert!(through.iter().any(|hit| matches!(
-        hit.guide(),
+    assert_eq!(through.len(), 1);
+    assert!(matches!(
+        through[0].guide(),
         Some(GuideHit::Symbol {
             section: 0,
             index: 0,
             part: 0,
             ..
         })
-    )));
+    ));
     Ok(())
 }
 
