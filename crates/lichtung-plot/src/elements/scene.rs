@@ -3205,7 +3205,7 @@ impl Element {
                 }
             }
             ElementKind::Polygon { geometry } => {
-                let path = geometry.to_path2d();
+                let path = geometry.to_path2d()?;
                 path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects)
             }
             ElementKind::Curve {
@@ -3283,7 +3283,7 @@ impl Element {
             (Some(bb), Some(DataClip::Path { shape, .. })) => {
                 if shape.is_empty() {
                     None
-                } else if let Some(cb) = shape.to_path2d().bounds() {
+                } else if let Some(cb) = shape.bounds() {
                     intersect_bb(bb, cb)
                 } else {
                     None
@@ -4448,7 +4448,7 @@ impl AuthoredLayer {
         }
         self.visit_axis_leaves(horizontal, target_axis, true, |el, include| {
             if include {
-                extend_element_bounds(el, horizontal, row_mask, acc);
+                extend_element_bounds(el, horizontal, row_mask, acc)?;
                 if let ElementKind::Line {
                     x: None,
                     y: None,
@@ -4495,7 +4495,7 @@ fn extend_element_bounds(
     horizontal: bool,
     row_mask: Option<&[bool]>,
     acc: &mut Option<(f64, f64)>,
-) {
+) -> Result<()> {
     let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
     let mut series = |src: &Option<Vec<f64>>| {
         if let Some(values) = src {
@@ -4567,7 +4567,7 @@ fn extend_element_bounds(
         kind => {
             let bounds = match kind {
                 ElementKind::Path { path } => path.bounds(),
-                ElementKind::Polygon { geometry } => geometry.to_path2d().bounds(),
+                ElementKind::Polygon { geometry } => geometry.to_path2d()?.bounds(),
                 ElementKind::Rect {
                     x,
                     y,
@@ -4586,6 +4586,7 @@ fn extend_element_bounds(
             }
         }
     }
+    Ok(())
 }
 
 /// Convenience `From` conversions allowing raw geometry into [`Element`].

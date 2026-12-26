@@ -5351,7 +5351,7 @@ fn push_clip(
         }
         DataClip::Path { shape, transform } => {
             let tf = transform.as_ref().unwrap_or(default_tf);
-            let mapped = project_path(&shape.to_path2d(), tf, frame);
+            let mapped = project_path(shape, tf, frame);
             let contour = if mapped.is_empty() {
                 // Explicit empty clip produces zero ink everywhere.
                 crate::render::vector::FrozenPath::exact(mapped, "M 0 0 Z".to_owned())
@@ -5360,7 +5360,7 @@ fn push_clip(
             };
             ops.push(DrawOp::BeginPathClip {
                 contour,
-                fill_rule: shape.fill_rule(),
+                fill_rule: shape.get_fill_rule(),
             });
             1
         }
@@ -6467,7 +6467,7 @@ fn emit_leaf_element(
             });
         }
         ElementKind::Polygon { geometry } => {
-            let raw = geometry.to_path2d();
+            let raw = geometry.to_path2d()?;
             let mapped = project_path(&raw, &eff_tf, frame);
             if !mapped.is_empty() {
                 let fill_rule = el.fill_rule.unwrap_or_else(|| geometry.fill_rule());
@@ -7907,7 +7907,7 @@ fn collect_tile_leaf(
             push_path(&path, true, false, FillRule::NonZero, out)?;
         }
         ElementKind::Polygon { geometry } => {
-            let path = geometry.to_path2d();
+            let path = geometry.to_path2d()?;
             push_path(
                 &path,
                 true,
@@ -8976,7 +8976,7 @@ fn visit_element_auxiliary_transforms(
         }
     }
     if let Some(DataClip::Path { shape, transform }) = &element.clip {
-        if !shape.to_path2d().is_empty() {
+        if !shape.is_empty() {
             visit(transform.as_ref().unwrap_or(eff_tf))?;
         }
     }
@@ -9115,7 +9115,7 @@ fn element_has_numeric_axis_value(
             let end = origin + extent;
             Ok(origin.is_finite() || end.is_finite())
         }
-        ElementKind::Polygon { geometry } => Ok(geometry.to_path2d().bounds().is_some()),
+        ElementKind::Polygon { geometry } => Ok(geometry.to_path2d()?.bounds().is_some()),
         ElementKind::Arc { cx, cy, radius, .. } => {
             let Some(centers) = (if horizontal { cx } else { cy }) else {
                 return Ok(false);
@@ -9703,7 +9703,7 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         },
         ElementKind::Connector { spec } => spec.resolved.is_some(),
         ElementKind::Path { path } => !path.is_empty(),
-        ElementKind::Polygon { geometry } => !geometry.to_path2d().is_empty(),
+        ElementKind::Polygon { geometry } => !geometry.is_empty(),
         ElementKind::Rect { .. }
         | ElementKind::Text { .. }
         | ElementKind::PathText { .. }
@@ -9841,7 +9841,7 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
             base.map_or_else(Transform2D::data, |layer| layer_base_transform(layer, true));
         if let Some(layer) = base {
             if let DataClip::Path { shape, transform } = &layer.clip {
-                if !shape.to_path2d().is_empty() {
+                if !shape.is_empty() {
                     self.add_transform(transform.as_ref().unwrap_or(&base_tf))?;
                 }
             }

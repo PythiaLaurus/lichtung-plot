@@ -6,7 +6,8 @@
 //! Authorable 2D vector geometry: `Path2D`, unwrapped directed arcs (`27bk`),
 //! polygons with holes, `Geometry2D`, and curvature connectors (`27cb`).
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _,sync::Arc};
+use crate::data::AxisValues;
 
 use kurbo::{BezPath, PathEl, Point};
 
@@ -419,6 +420,10 @@ impl PartialEq for Path2D {
 impl Eq for Path2D {}
 
 impl Path2D {
+    /// Borrow this path as the complete geometry of a clip.
+    #[must_use]
+    pub const fn to_path2d(&self) -> &Self { self }
+
     /// Construct an empty path.
     #[must_use]
     pub fn new() -> Self {
@@ -1607,9 +1612,89 @@ pub enum Geometry2D {
     Polygon(Polygon),
     /// Collection of polygons with optional holes (may be empty).
     MultiPolygon(MultiPolygon),
+    /// Aligned x and y columns.
+    Points(Box<[AxisValues;2]>),
+    /// Aligned x0, y0, x1, y1 columns.
+    Segments(Box<[AxisValues;4]>),
+    /// Aligned x0, x1, y0, y1 edges (absolute coordinates).
+    Rects(Box<[AxisValues;4]>),
+    /// One independent record per path, including open and mixed contours.
+    Paths(Arc<[Path2D]>),
+    /// One independent record per supplied polygon, retaining its holes.
+    Polygons(Arc<MultiPolygon>),
 }
 
 impl Geometry2D {
+    /// Bind a pair of aligned coordinate columns.
+    pub fn points(x: impl Into<AxisValues>, y: impl Into<AxisValues>) -> Result<Self> {
+        Self::Points(Box::new([x.into(),y.into()])).checked()
+    }
+
+    /// Bind independent segment endpoints.
+    pub fn segments(x0: impl Into<AxisValues>,y0: impl Into<AxisValues>,x1: impl Into<AxisValues>,y1: impl Into<AxisValues>) -> Result<Self> {
+        Self::Segments(Box::new([x0.into(),y0.into(),x1.into(),y1.into()])).checked()
+    }
+
+    /// Bind absolute rectangle edges, grouped by axis.
+    pub fn rects(x0: impl Into<AxisValues>,x1: impl Into<AxisValues>,y0: impl Into<AxisValues>,y1: impl Into<AxisValues>) -> Result<Self> {
+        Self::Rects(Box::new([x0.into(),x1.into(),y0.into(),y1.into()])).checked()
+    }
+
+    /// Keep independent pen traversals in their original order.
+    #[must_use]
+    pub fn paths(paths: Vec<Path2D>) -> Self { Self::Paths(paths.into()) }
+
+    /// Keep faces in source order, without merging or repairing rings.
+    #[must_use]
+    pub fn polygons(polygons: MultiPolygon) -> Self { Self::Polygons(Arc::new(polygons)) }
+
+    fn checked(self) -> Result<Self> {
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        crate::operation::check()?;
+        for (name, column) in self.columns() {
+            if column.len()!=self.len() {
+                return Err(Error::Data(format!("geometry.{name} has {} rows; expected {}",column.len(),self.len()).into()));
+            }
+            if let AxisValues::Numeric(values)=column {
+                for (slot,v) in values.iter().enumerate() {
+                    crate::operation::checkpoint()?;
+                    if v.is_some_and(|value| !value.is_finite()) {
+                        return Err(Error::Data(format!("geometry.{name} row_slot({slot}) must be finite").into()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Named source columns, in constructor order. Inline paths and rings
+    /// have no column bindings.
+    pub fn columns(&self) -> impl Iterator<Item=(&'static str,&AxisValues)> {
+        let (names,cols): (&[&str],&[AxisValues]) = match self {
+            Self::Points(v)=> (&["x","y"],v.as_slice()),
+            Self::Segments(v)=> (&["x0","y0","x1","y1"],v.as_slice()),
+            Self::Rects(v)=> (&["x0","x1","y0","y1"],v.as_slice()),
+            Self::Paths(_)|Self::Polygons(_)|Self::Path(_)|Self::Polygon(_)|Self::MultiPolygon(_)=> (&[],&[]),
+        };
+        names.iter().copied().zip(cols)
+    }
+
+    /// Original record count, independent of ink, holes and path command counts.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Points(v)=>v[0].len(),
+            Self::Segments(v)|Self::Rects(v)=>v[0].len(),
+            Self::Paths(v)=>v.len(),
+            Self::Polygons(v)=>v.polygons().len(),
+            Self::Path(_)|Self::Polygon(_)|Self::MultiPolygon(_)=>1,
+        }
+    }
+
     /// True if the geometry contains no contours.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -1617,26 +1702,37 @@ impl Geometry2D {
             Self::Path(p) => p.is_empty(),
             Self::Polygon(_) => false,
             Self::MultiPolygon(mp) => mp.is_empty(),
+            Self::Points(v)=>v[0].is_empty(),
+            Self::Segments(v)|Self::Rects(v)=>v[0].is_empty(),
+            Self::Paths(v)=>v.is_empty(),
+            Self::Polygons(v)=>v.is_empty(),
         }
     }
 
     /// Declared fill rule.
     #[must_use]
-    pub const fn fill_rule(&self) -> FillRule {
+    pub fn fill_rule(&self) -> FillRule {
         match self {
             Self::Path(p) => p.get_fill_rule(),
             Self::Polygon(p) => p.get_fill_rule(),
             Self::MultiPolygon(mp) => mp.get_fill_rule(),
+            Self::Polygons(mp) => mp.fill_rule,
+            Self::Points(_)|Self::Segments(_)|Self::Rects(_)|Self::Paths(_)=>FillRule::NonZero,
         }
     }
 
     /// Convert losslessly into a [`Path2D`] (preserving curves and holes).
-    #[must_use]
-    pub fn to_path2d(&self) -> Path2D {
+    /// Columns need their own projection and independent paths have distinct
+    /// paint boundaries. Neither can be used as a single clip contour.
+    pub fn to_path2d(&self) -> Result<Path2D> {
         match self {
-            Self::Path(p) => p.clone(),
-            Self::Polygon(p) => p.to_path2d(),
-            Self::MultiPolygon(mp) => mp.to_path2d(),
+            Self::Path(p) => Ok(p.clone()),
+            Self::Polygon(p) => Ok(p.to_path2d()),
+            Self::MultiPolygon(mp) => Ok(mp.to_path2d()),
+            Self::Polygons(mp) => Ok(mp.to_path2d()),
+            Self::Paths(paths) if paths.len()==1 => Ok(paths[0].clone()),
+            Self::Points(_)|Self::Segments(_)|Self::Rects(_)|Self::Paths(_) => Err(Error::Data(
+                "expected one path or polygon region; use geometry for columnar shapes or independent paths".into())),
         }
     }
 }

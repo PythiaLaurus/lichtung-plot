@@ -174,7 +174,7 @@ fn path(mapping: &Mapping, path: &mut Path2D) -> Result<()> {
 
 fn geometry(mapping: &Mapping, shape: &mut Geometry2D) -> Result<()> {
     if mapping.iter().any(Option::is_some) {
-        let mut value = shape.to_path2d();
+        let mut value = shape.to_path2d()?;
         path(mapping, &mut value)?;
         *shape = Geometry2D::Path(value);
     }
@@ -489,7 +489,7 @@ impl Plan<'_> {
             if let Some(t) = transform {
                 config.transform(t, axes)?;
             }
-            geometry(&config.mapping(axes, &refs.clip, false)?, shape)?;
+            path(&config.mapping(axes, &refs.clip, false)?, shape)?;
         }
         let typed_axes = super::typed_frame(&el.kind, tf, base);
         typed(&mut el.kind, |i, n| {
@@ -528,7 +528,7 @@ impl Plan<'_> {
             if let Some(t) = transform {
                 config.transform(t, axes)?;
             }
-            geometry(
+            path(
                 &config.mapping(axes, &layer.coordinate_refs.clip, false)?,
                 shape,
             )?;

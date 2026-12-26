@@ -530,7 +530,7 @@ pub(crate) fn encode_clip(clip: &DataClip) -> Value {
         DataClip::Path { shape, transform } => {
             let mut t = InlineTable::new();
             t.insert("kind", Value::from("path"));
-            t.insert("path", encode_path2d(&shape.to_path2d()));
+            t.insert("path", encode_path2d(shape));
             if let Some(tf) = transform {
                 t.insert("transform", encode_transform(tf));
             }
@@ -2504,7 +2504,7 @@ fn capture_element_body(
         }
         ElementKind::Polygon { geometry } => {
             t.insert("kind", Value::from("polygon"));
-            t.insert("path", encode_path2d(&geometry.to_path2d()));
+            t.insert("path", encode_path2d(&geometry.to_path2d()?));
         }
         ElementKind::Ribbon { x, lower, upper } => {
             t.insert("kind", Value::from("ribbon"));

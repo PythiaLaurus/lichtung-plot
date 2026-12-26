@@ -1790,7 +1790,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         match clip {
             DataClip::Panel | DataClip::Visible => None,
             DataClip::Path { shape, transform } => {
-                let raw = shape.to_path2d();
+                let raw = shape;
                 let h = self.ctx.root_size.1;
                 let frame = crate::coordinates::space::FrameContext::from_projection(
                     &self.ctx.projection,
@@ -1806,7 +1806,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         (px, h - py)
                     })
                 };
-                Some((mapped.into(), FillRule::EvenOdd))
+                Some((mapped.into(), raw.get_fill_rule()))
             }
         }
     }

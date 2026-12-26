@@ -1235,10 +1235,8 @@ impl PyGeometry2D {
         self.native.is_empty()
     }
 
-    fn to_path2d(&self) -> PyPath2D {
-        PyPath2D {
-            native: self.native.to_path2d(),
-        }
+    fn to_path2d(&self) -> PyResult<PyPath2D> {
+        Ok(PyPath2D {native:self.native.to_path2d().map_err(native_error)?})
     }
 }
 

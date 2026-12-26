@@ -289,7 +289,7 @@ pub(crate) fn bar_matrix_inputs(
 }
 
 /// Native values accepted by continuous, categorical or temporal plot axes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AxisValues {
     /// Continuous numeric axis values.
