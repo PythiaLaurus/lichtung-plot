@@ -1050,8 +1050,20 @@ adapter before splitting again so its policy caches stay synchronized.
   advertise frequency outputs. Reading layer roles exposes all actual bound
   values, including frequency weights and sampling units.
 - String keys remain exact. Native categories use first-observed non-null levels;
-  explicit Labels/CategoryOrder remain native presentation policies. No implicit
-  numeric-to-category formatting or continuous hue is introduced.
+  explicit Labels/CategoryOrder remain native presentation policies. Ordinary
+  `CategoryInput` text-category roles keep rejecting numeric and Boolean inputs;
+  no implicit numeric-to-category formatting or continuous hue is introduced.
+- Discrete `group` and `hue` roles (`PlotAdapter::{group, hue, group_cells,
+  hue_cells}`, `LayerAdapter::{group, hue}`, Python optional `group`/`hue` plot
+  channels, and Python `Layer` `group`/`hue`) use `binding::DiscreteKeyInput`.
+  String/Categorical/Enum inputs continue on the plain `CategoryValues` string
+  path. Exact integers (never converted through `f64`, keeping `2^53` and
+  `2^53 + 1` distinct), unitless finite floats, and Booleans bind as exact
+  `RawKeyValues` attached to `CategoryValues` via `with_raw_key_values`,
+  preserving partial nulls, chunks, reversed/strided views, source slots,
+  same-column/same-source deduplication, display labels, picking `GroupKey` and
+  `MemberKey`, and recipe rebinding. Measured numeric inputs carrying a physical
+  unit and present non-finite floats are rejected.
 - SourceRows uses exact present nonnegative integer IDs fitting usize, followed by
   native uniqueness. IDs never pass through f64. Source slots, explicit IDs,
   category codes and generated positional identities remain distinct.

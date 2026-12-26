@@ -151,6 +151,19 @@ impl BindingObject<'_> {
         }
     }
 
+    pub(in crate::recipe) fn has_declared_unit(&self) -> Result<bool> {
+        match self.loaded_object()? {
+            Object::Measured { .. } => Ok(true),
+            Object::Sequence { vector, .. }
+            | Object::TableColumn {
+                vector: Some(vector),
+                ..
+            } => vector.has_declared_unit(),
+            Object::Column(super::Column::Numeric(values)) => Ok(values.get_unit().is_some()),
+            _ => Ok(false),
+        }
+    }
+
     pub(in crate::recipe) fn numeric_values(
         &self,
         name: &str,

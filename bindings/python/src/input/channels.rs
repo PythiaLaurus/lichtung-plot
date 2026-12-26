@@ -21,6 +21,36 @@ pub(super) enum CategoryScope {
     Cells,
 }
 
+/// Keep the capture role and its adapter conversion paired for constructors
+/// and for later row and cell edits.
+#[derive(Clone, Copy)]
+enum CategoryKind {
+    Text,
+    Discrete,
+}
+
+impl CategoryKind {
+    fn role(self) -> Role {
+        match self {
+            Self::Text => Role::Category,
+            Self::Discrete => Role::DiscreteKey,
+        }
+    }
+
+    fn values(
+        self,
+        scalar: &Scalar,
+        name: &'static str,
+        copies: usize,
+        polars: bool,
+    ) -> PyResult<core::CategoryValues> {
+        match self {
+            Self::Text => scalar.category_on_route(name, copies, polars),
+            Self::Discrete => scalar.discrete_key_on_route(name, copies, polars),
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one captured category is forwarded through the three existing owners"
@@ -42,7 +72,16 @@ pub(super) fn one_category<K: kind::Marker>(
     ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
 ) -> PyResult<Prepared<K>> {
     one_category_named(
-        config, roots, value, role, role, scope, native, ndarray, polars,
+        config,
+        roots,
+        value,
+        role,
+        role,
+        scope,
+        CategoryKind::Text,
+        native,
+        ndarray,
+        polars,
     )
 }
 
@@ -57,6 +96,7 @@ fn one_category_named<K: kind::Marker>(
     role: &'static str,
     fallback_name: &str,
     scope: CategoryScope,
+    kind: CategoryKind,
     native: impl FnOnce(Plot<K>, core::CategoryValues) -> PyResult<Plot<K>>,
     ndarray: impl FnOnce(
         nd::PlotAdapter<'static, K>,
@@ -74,15 +114,14 @@ fn one_category_named<K: kind::Marker>(
         config.row_copies()
     };
     let mut aliases = Vec::new();
-    let scalar = Scalar::fresh(
-        &mut roots,
-        value,
-        Role::Category,
-        fallback_name,
-        &mut aliases,
-    )?;
+    let scalar = Scalar::fresh(&mut roots, value, kind.role(), fallback_name, &mut aliases)?;
     let values = scalar.adopt_rows(
-        scalar.category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?,
+        kind.values(
+            &scalar,
+            role,
+            copies,
+            matches!(&config.origin, Origin::Polars(_)),
+        )?,
         matches!(scope, CategoryScope::Rows) && config.has_cell_domain(),
     );
     let config = apply_category(config.clone(), values, native, ndarray, polars)?;
@@ -119,18 +158,20 @@ fn apply_category<K: kind::Marker>(
 }
 
 macro_rules! category_channel {
-    ($function:ident, $method:ident, $capability:ident, $native:ident, $scope:ident) => {
+    ($function:ident, $method:ident, $capability:ident, $native:ident, $scope:ident, $kind:ident) => {
         pub(crate) fn $function<K: kind::$capability>(
             config: &Config<K>,
             roots: &InputRoots,
             value: &Bound<'_, PyAny>,
         ) -> PyResult<Prepared<K>> {
-            one_category(
+            one_category_named(
                 config,
                 roots,
                 value,
                 stringify!($native),
+                stringify!($native),
                 CategoryScope::$scope,
+                CategoryKind::$kind,
                 |plot, values| Ok(plot.$native(values)),
                 |adapter, input| adapter.$method(input),
                 |adapter, input| adapter.$method(input),
@@ -138,17 +179,17 @@ macro_rules! category_channel {
         }
     };
 }
-category_channel!(hue, hue, Hue, hue, Rows);
-category_channel!(group, group, Group, group, Rows);
-category_channel!(series, series, Series, series, Rows);
-category_channel!(hue_cells, hue_cells, Hue, hue, Cells);
-category_channel!(group_cells, group_cells, Group, group, Cells);
-category_channel!(series_cells, series_cells, Series, series, Cells);
+category_channel!(hue, hue, Hue, hue, Rows, Discrete);
+category_channel!(group, group, Group, group, Rows, Discrete);
+category_channel!(series, series, Series, series, Rows, Text);
+category_channel!(hue_cells, hue_cells, Hue, hue, Cells, Discrete);
+category_channel!(group_cells, group_cells, Group, group, Cells, Discrete);
+category_channel!(series_cells, series_cells, Series, series, Cells, Text);
 
 // Constructor channels are part of the same pinned source capture as the
 // required variables. Do not reopen or recapture that table during attachment.
 macro_rules! initial_category {
-    ($function:ident, $capability:ident, $method:ident) => {
+    ($function:ident, $capability:ident, $method:ident, $kind:ident) => {
         pub(super) fn $function<K: kind::$capability>(
             config: Config<K>,
             source: Option<&binding::Source<'_>>,
@@ -160,9 +201,11 @@ macro_rules! initial_category {
                 return Ok(config);
             };
             let role = stringify!($method);
-            let scalar = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?;
+            let kind = CategoryKind::$kind;
+            let scalar = Scalar::prepare(source, value, kind.role(), role, roots, aliases)?;
             let values = scalar.adopt_rows(
-                scalar.category_on_route(
+                kind.values(
+                    &scalar,
                     role,
                     config.row_copies(),
                     matches!(&config.origin, Origin::Polars(_)),
@@ -179,9 +222,9 @@ macro_rules! initial_category {
         }
     };
 }
-initial_category!(initial_hue, Hue, hue);
-initial_category!(initial_group, Group, group);
-initial_category!(initial_series, Series, series);
+initial_category!(initial_hue, Hue, hue, Discrete);
+initial_category!(initial_group, Group, group, Discrete);
+initial_category!(initial_series, Series, series, Text);
 
 pub(super) fn no_input<K: kind::Marker>(
     config: &Config<K>,
@@ -1013,6 +1056,7 @@ pub(crate) fn point_color_categorical<K: kind::ObservationPoints>(
         "point color",
         name,
         CategoryScope::Rows,
+        CategoryKind::Text,
         |plot, vals| Ok(plot.point_color(core::scales::ColorChannel::categorical(vals))),
         nd::PlotAdapter::point_color_categorical,
         pl::PlotAdapter::point_color_categorical,
@@ -1194,6 +1238,23 @@ impl<'py> LayerBinder<'py> {
             &mut self.aliases,
         )?;
         scalar.category_on_route(role, 1, self.polars)
+    }
+
+    pub(crate) fn discrete_key(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::CategoryValues> {
+        reject_dataframe(value, role)?;
+        let scalar = Scalar::prepare(
+            Some(&self.source),
+            value,
+            Role::DiscreteKey,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )?;
+        scalar.discrete_key_on_route(role, 1, self.polars)
     }
 
     pub(crate) fn sampling_units(

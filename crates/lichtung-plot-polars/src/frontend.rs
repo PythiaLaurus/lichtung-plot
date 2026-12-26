@@ -7,7 +7,7 @@ use polars_core::prelude::DataFrame;
 use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    binding::{CategoryInput, SourceRowsInput},
+    binding::{CategoryInput, DiscreteKeyInput, SourceRowsInput},
     formatting::Labels,
     kind,
     layout::{FacetPlotSource, FacetScales, FacetSpec},
@@ -303,6 +303,33 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         Ok(values)
     }
 
+    fn discrete_key_rows(
+        &self,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+    ) -> BindingResult<crate::CategoryValues> {
+        let capture = self.capture();
+        self.captured_discrete_key(&capture, values, role, self.row_copies(), true)
+    }
+
+    fn captured_discrete_key(
+        &self,
+        capture: &Capture<'_>,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+        copies: usize,
+        rows: bool,
+    ) -> BindingResult<crate::CategoryValues> {
+        let values = capture.bind_scoped(
+            values,
+            copies,
+            rows && self.bindings.cell_shape().is_some(),
+            |input, source| input.bind_discrete_key_repeated(source, role, copies),
+        )?;
+        self.aligned(role, values.name(), values.len())?;
+        Ok(values)
+    }
+
     /// Inspect the native plot family without erasure.
     pub fn kind(&self) -> PlotKind {
         self.plot.kind()
@@ -452,21 +479,21 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
 }
 
 impl<K: kind::Marker> PlotAdapter<'_, K> {
-    /// Bind the native hue role from a field or categorical variable.
-    pub fn hue(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind the native hue role from a field or discrete key variable.
+    pub fn hue(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindHue,
     {
-        let values = self.category_rows(values, "hue")?;
+        let values = self.discrete_key_rows(values, "hue")?;
         self.plot = K::bind_hue(self.plot, values)?;
         Ok(self)
     }
-    /// Bind the native group role from a field or categorical variable.
-    pub fn group(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind the native group role from a field or discrete key variable.
+    pub fn group(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindGroup,
     {
-        let values = self.category_rows(values, "group")?;
+        let values = self.discrete_key_rows(values, "group")?;
         self.plot = K::bind_group(self.plot, values)?;
         Ok(self)
     }

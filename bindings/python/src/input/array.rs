@@ -15,6 +15,7 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 pub(super) enum Role {
     Numeric,
     Category,
+    DiscreteKey,
     Ids,
 }
 
@@ -178,9 +179,14 @@ impl Scratch {
             .map_err(super::nd_error)
     }
 
-    pub(super) fn native(value: &Bound<'_, PyAny>, role: Role) -> PyResult<(Self, usize)> {
-        let entries = super::entries(value, "input")?;
-        let matrix = role != Role::Category && entries.first().is_some_and(super::native_sequence);
+    pub(super) fn native(
+        value: &Bound<'_, PyAny>,
+        role: Role,
+        name: &str,
+    ) -> PyResult<(Self, usize)> {
+        let entries = super::entries(value, name)?;
+        let matrix = !matches!(role, Role::Category | Role::DiscreteKey)
+            && entries.first().is_some_and(super::native_sequence);
         let shape = if matrix {
             (
                 entries.len(),
@@ -204,28 +210,97 @@ impl Scratch {
             cells = entries;
         }
         let missing = cells.iter().map(Bound::is_none).collect::<Vec<_>>();
-        let data = boxed(
-            &cells,
-            &missing,
-            shape,
-            match role {
-                Role::Numeric => Dtype::F64,
-                Role::Category => Dtype::String,
-                Role::Ids => {
-                    if cells
-                        .iter()
-                        .filter(|cell| !cell.is_none())
-                        .all(|cell| cell.extract::<i128>().is_ok())
-                    {
-                        Dtype::I128
-                    } else {
-                        Dtype::U128
-                    }
+        let dtype = match role {
+            Role::Numeric => Dtype::F64,
+            Role::Category => Dtype::String,
+            Role::DiscreteKey => {
+                return Ok((discrete_key_boxed(&cells, &missing, shape, name)?, 1))
+            }
+            Role::Ids => {
+                if cells
+                    .iter()
+                    .filter(|cell| !cell.is_none())
+                    .all(|cell| cell.extract::<i128>().is_ok())
+                {
+                    Dtype::I128
+                } else {
+                    Dtype::U128
                 }
-            },
-        )?;
+            }
+        };
+        let data = boxed(&cells, &missing, shape, dtype)?;
         Ok((data, if matrix { 2 } else { 1 }))
     }
+}
+
+pub(super) fn discrete_key_boxed(
+    values: &[Bound<'_, PyAny>],
+    missing: &[bool],
+    shape: (usize, usize),
+    role: &str,
+) -> PyResult<Scratch> {
+    if values.len() != missing.len() {
+        return Err(crate::data_error("payload and validity lengths differ"));
+    }
+    let first = values
+        .iter()
+        .zip(missing)
+        .enumerate()
+        .find(|(_, (_, missing))| !**missing);
+    let Some((first_idx, (first, _))) = first else {
+        return Ok(Scratch::String(Array2::from_elem(shape, None)));
+    };
+    let dtype = if first.is_instance_of::<PyString>() {
+        Dtype::String
+    } else if first.is_instance_of::<PyBool>() {
+        Dtype::Bool
+    } else if first.is_instance_of::<PyInt>() {
+        if values
+            .iter()
+            .zip(missing)
+            .all(|(v, m)| *m || (!v.is_instance_of::<PyBool>() && v.extract::<i128>().is_ok()))
+        {
+            Dtype::I128
+        } else {
+            Dtype::U128
+        }
+    } else if first.is_instance_of::<PyFloat>() {
+        Dtype::F64
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "{role}[{first_idx}] must be str, int, float, bool, or None"
+        )));
+    };
+    let expected = match dtype {
+        Dtype::String => "str or None",
+        Dtype::Bool => "bool or None",
+        Dtype::I128 | Dtype::U128 => "int or None",
+        Dtype::F64 => "float or None",
+        _ => unreachable!(),
+    };
+    for (idx, (value, is_missing)) in values.iter().zip(missing).enumerate() {
+        if *is_missing {
+            continue;
+        }
+        let valid = match dtype {
+            Dtype::String => value.is_instance_of::<PyString>(),
+            Dtype::Bool => value.is_instance_of::<PyBool>(),
+            Dtype::I128 | Dtype::U128 => {
+                value.is_instance_of::<PyInt>() && !value.is_instance_of::<PyBool>()
+            }
+            Dtype::F64 => {
+                (value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>())
+                    && !value.is_instance_of::<PyBool>()
+            }
+            _ => unreachable!(),
+        };
+        if !valid {
+            return Err(PyTypeError::new_err(format!(
+                "{role}[{idx}] must be {expected}"
+            )));
+        }
+    }
+    boxed(values, missing, shape, dtype)
 }
 
 /// Public dtype metadata is inspected before a foreign array loan.
@@ -673,7 +748,7 @@ pub(super) fn from_polars(column: &Column, role: Role) -> PyResult<Scratch> {
             )?)
         }
         DataType::Null if role != Role::Ids => {
-            if role == Role::Category {
+            if matches!(role, Role::Category | Role::DiscreteKey) {
                 Scratch::String(Array2::from_elem((column.len(), 1), None))
             } else {
                 Scratch::F64(Array2::from_elem((column.len(), 1), None))

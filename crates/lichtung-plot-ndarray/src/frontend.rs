@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    binding::{ArraySource, CategoryInput, SourceRowsInput},
+    binding::{ArraySource, CategoryInput, DiscreteKeyInput, SourceRowsInput},
     formatting::Labels,
     kind,
     layout::{FacetPlotSource, FacetScales, FacetSpec},
@@ -364,6 +364,31 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         self.aligned(role, values.name(), values.len())?;
         Ok(values)
     }
+    fn discrete_key_rows(
+        &self,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+    ) -> BindingResult<CategoryValues> {
+        let capture = self.capture();
+        self.captured_discrete_key(&capture, values, role, self.row_copies(), true)
+    }
+    fn captured_discrete_key(
+        &self,
+        capture: &Capture<'_>,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+        copies: usize,
+        rows: bool,
+    ) -> BindingResult<crate::CategoryValues> {
+        let values = capture.bind_scoped(
+            values,
+            copies,
+            rows && self.bindings.cell_shape().is_some(),
+            |input, source| input.bind_discrete_key_repeated(source, role, copies),
+        )?;
+        self.aligned(role, values.name(), values.len())?;
+        Ok(values)
+    }
     /// Inspect the native exact family without erasing it.
     pub fn kind(&self) -> PlotKind {
         self.plot.kind()
@@ -508,21 +533,21 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
     }
 }
 impl<K: kind::Marker> PlotAdapter<'_, K> {
-    /// Bind row-scoped native hue from a column or categorical vector.
-    pub fn hue(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind row-scoped native hue from a column or discrete key vector.
+    pub fn hue(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindHue,
     {
-        let values = self.category_rows(values, "hue")?;
+        let values = self.discrete_key_rows(values, "hue")?;
         self.plot = K::bind_hue(self.plot, values)?;
         Ok(self)
     }
-    /// Bind row-scoped native group from a column or categorical vector.
-    pub fn group(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind row-scoped native group from a column or discrete key vector.
+    pub fn group(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindGroup,
     {
-        let values = self.category_rows(values, "group")?;
+        let values = self.discrete_key_rows(values, "group")?;
         self.plot = K::bind_group(self.plot, values)?;
         Ok(self)
     }

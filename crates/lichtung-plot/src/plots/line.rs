@@ -64,7 +64,9 @@ struct LineGroup {
     key: Option<GroupKey>,
     identity: Option<CollectivePair>,
     points: Vec<LinePoint>,
-    has_band: bool,
+    // A singleton may explain a complete band without painting a face.
+    complete_band: bool,
+    has_band_run: bool,
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
 }
@@ -411,7 +413,7 @@ pub(crate) fn intrinsic_body_minimum(
     let mut ribbon = (0.0_f64, 0.0_f64);
     if chart.kind() == PlotKind::Line && chart.line_band_configured() {
         for group in &prepared.groups {
-            if !group.has_band {
+            if !group.has_band_run {
                 continue;
             }
             let ink = crate::render::geometry::rectangular_fill_ink_outset(&fill_style(
@@ -777,7 +779,7 @@ impl PreparedLine {
     }
 
     pub(crate) fn complete_band(&self) -> bool {
-        !self.groups.is_empty() && self.groups.iter().all(|g| g.has_band)
+        !self.groups.is_empty() && self.groups.iter().all(|g| g.complete_band)
     }
 
     pub(crate) fn alpha_guide(
@@ -814,7 +816,8 @@ impl PreparedLine {
                     guide.point(AlphaGlyphRole::Primary, vertex.alpha, point.clone(), false)?;
                 }
             }
-            if chart.kind() == PlotKind::Line && chart.line_band_configured() && group.has_band {
+            if chart.kind() == PlotKind::Line && chart.line_band_configured() && group.has_band_run
+            {
                 guide.fill(
                     AlphaGlyphRole::Fill,
                     AlphaUnitKind::Series,
@@ -961,7 +964,7 @@ impl PreparedLine {
                 continue;
             };
 
-            let has_fill = chart.kind() == PlotKind::Line && group.has_band;
+            let has_fill = chart.kind() == PlotKind::Line && group.complete_band;
             let (line, line_role) = if is_series_line(chart.kind()) {
                 (
                     theme.marks.get_data_lines().get_series_line(),
@@ -1101,7 +1104,10 @@ impl PreparedLine {
                 Error::Render("prepared line series has no scientific identity".into())
             })?;
             group.line_alpha = alpha.collective(chart, identity)?;
-            if let Some(alpha) = fill_alpha.as_ref().filter(|_| group.has_band) {
+            if let Some(alpha) = fill_alpha
+                .as_ref()
+                .filter(|_| group.has_band_run || group.complete_band)
+            {
                 group.fill_alpha = alpha.collective(chart, identity)?;
             }
         }
@@ -1161,7 +1167,8 @@ impl PreparedLine {
             key: None,
             identity: None,
             points,
-            has_band: false,
+            complete_band: false,
+            has_band_run: false,
             line_alpha: fixed_alpha(AlphaTarget::Line),
             fill_alpha: None,
         }];
@@ -1554,7 +1561,8 @@ impl PreparedLine {
                 key,
                 identity: Some(identity),
                 points,
-                has_band: false,
+                complete_band: false,
+                has_band_run: false,
                 line_alpha: None,
                 fill_alpha: None,
             });
@@ -1563,18 +1571,30 @@ impl PreparedLine {
         let mut ranges = point_ranges(&groups, &layers);
         for group in &mut groups {
             if bounds.is_some() || level_bands.is_some() {
-                let mut has_band = false;
+                // Single bounds were validated when each retained point was read.
+                let mut complete = !group.points.is_empty();
+                let mut has_run = false;
                 for level in ribbon::levels(level_bands, &levels) {
+                    if level_bands.is_some() && complete {
+                        for point in &group.points {
+                            crate::operation::check()?;
+                            if level.get(point).is_none() {
+                                complete = false;
+                                break;
+                            }
+                        }
+                    }
                     for run in level.runs(group) {
                         for point in run {
                             crate::operation::check()?;
                             let (lower, upper) = level.bounds(point);
                             ranges[1] = (ranges[1].0.min(lower), ranges[1].1.max(upper));
                         }
-                        has_band = true;
+                        has_run = true;
                     }
                 }
-                group.has_band = has_band;
+                group.has_band_run = has_run;
+                group.complete_band = complete;
             }
         }
         let line = Self {
@@ -1862,7 +1882,7 @@ fn project(
         let mut retained = Vec::new();
         let has_breaks =
             !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
-        if group.has_band {
+        if group.has_band_run {
             ribbons.project(group, &fill, &mut payload.marks)?;
         }
         let stroke_runs = group.stroke_runs(
