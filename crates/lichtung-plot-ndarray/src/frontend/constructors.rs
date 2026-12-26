@@ -1480,3 +1480,107 @@ impl<'source> PlotAdapter<'source, kind::Errorbar> {
         ))
     }
 }
+
+impl<'source> PlotAdapter<'source, kind::Upset> {
+    /// Construct an UpSet plot from an already-validated [`crate::data::SetMembership`].
+    pub fn new(membership: crate::data::SetMembership) -> BindingResult<Self> {
+        let len = membership
+            .observation_count()
+            .or_else(|| membership.entry_count());
+        Ok(Self::bound(Plot::upset(membership), None, len, None))
+    }
+
+    /// Construct an indicator-mode UpSet plot from ordered set keys and a 2D `[n, k]` boolean ndarray view.
+    pub fn indicators<K>(
+        set_keys: impl IntoIterator<Item = K>,
+        flags: ndarray::ArrayView2<'_, bool>,
+    ) -> BindingResult<Self>
+    where
+        K: Into<RawKey>,
+    {
+        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+        let shape = [flags.nrows(), flags.ncols()];
+        let flat: Vec<bool> = flags.iter().copied().collect();
+        let array = crate::data::NdArray::new(shape, flat)?;
+        let membership = crate::data::SetMembership::indicators(set_keys, array)?;
+        Self::new(membership)
+    }
+
+    /// Construct an indicator-mode UpSet plot from ordered set keys and a nullable 2D `[n, k]` boolean ndarray view.
+    pub fn indicators_nullable<K>(
+        set_keys: impl IntoIterator<Item = K>,
+        flags: ndarray::ArrayView2<'_, Option<bool>>,
+    ) -> BindingResult<Self>
+    where
+        K: Into<RawKey>,
+    {
+        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+        let shape = [flags.nrows(), flags.ncols()];
+        let flat: Vec<Option<bool>> = flags.iter().copied().collect();
+        let array = crate::data::NdArray::nullable(shape, flat)?;
+        let membership = crate::data::SetMembership::indicators(set_keys, array)?;
+        Self::new(membership)
+    }
+
+    /// Construct an indicator-mode UpSet plot by selecting boolean columns from an ndarray source.
+    pub fn indicators_from_data<K, B>(
+        source: impl ArraySource + 'source,
+        set_keys: impl IntoIterator<Item = K>,
+        columns: impl IntoIterator<Item = B>,
+    ) -> BindingResult<Self>
+    where
+        K: Into<RawKey>,
+        B: crate::binding::BooleanInput,
+    {
+        let source = context(source)?;
+        let capture = Capture::new(source.as_deref());
+        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+        let mut bound_cols = Vec::new();
+        for col in columns {
+            let values = capture.bind(col, 1, |input, s| input.bind_boolean(s, "sets"))?;
+            bound_cols.push(values);
+        }
+        let len = bound_cols.first().map(crate::BooleanValues::len);
+        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+        let membership = crate::data::SetMembership::from_indicator_columns(set_keys, bound_cols)?;
+        let reference = capture.reference();
+        Ok(Self::bound(Plot::upset(membership), source, len, reference))
+    }
+
+    /// Construct an UpSet plot from supplied exact integer intersection counts.
+    pub fn counts<K, I, S, V>(
+        set_keys: impl IntoIterator<Item = K>,
+        entries: I,
+        count_mode: crate::data::CountMode,
+    ) -> BindingResult<Self>
+    where
+        K: Into<RawKey>,
+        I: IntoIterator<Item = (S, V)>,
+        S: IntoIterator<Item = RawKey>,
+        V: Into<crate::data::ExactInteger>,
+    {
+        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+        let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
+        Self::new(membership)
+    }
+
+    /// Construct an UpSet plot from supplied nonnegative intersection masses.
+    pub fn mass<K, I, S>(
+        set_keys: impl IntoIterator<Item = K>,
+        entries: I,
+        count_mode: crate::data::CountMode,
+    ) -> BindingResult<Self>
+    where
+        K: Into<RawKey>,
+        I: IntoIterator<Item = (S, f64)>,
+        S: IntoIterator<Item = RawKey>,
+    {
+        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+        let membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
+        Self::new(membership)
+    }
+}

@@ -4079,3 +4079,90 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_baseline()
     }
 }
+
+stat_result!(Upset, crate::plots::UpsetResult);
+family_forward!(Upset, intersection_mode(mode: crate::plots::IntersectionMode));
+family_forward!(Upset, sort_by(sort: crate::plots::IntersectionSort));
+family_forward!(Upset, include_outside(include: bool));
+family_forward!(Upset, include_empty_subsets(include: bool));
+family_forward!(Upset, missing(policy: crate::plots::SetMissingPolicy));
+impl PlotAdapter<'_, kind::Upset> {
+    /// Attach nonnegative observation weights from the bound source or a direct array/vector.
+    pub fn weights(mut self, values: impl crate::binding::NumericInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let weights = capture.bind(values, 1, |input, s| input.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights)?;
+        Ok(self)
+    }
+
+    /// Filter displayed intersections to those with count/mass at least `threshold`.
+    pub fn min_intersection(
+        mut self,
+        threshold: impl Into<crate::plots::SetThreshold>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.min_intersection(threshold)?;
+        Ok(self)
+    }
+
+    /// Clear any `min_intersection` display filter.
+    #[must_use]
+    pub fn clear_min_intersection(mut self) -> Self {
+        self.plot = self.plot.clear_min_intersection();
+        self
+    }
+
+    /// Limit the number of displayed intersections (positive or `None`).
+    pub fn max_intersections(mut self, limit: Option<usize>) -> BindingResult<Self> {
+        self.plot = self.plot.max_intersections(limit)?;
+        Ok(self)
+    }
+
+    /// Mount an attribute sub-panel, resolving adapter fields against this plot's source.
+    pub fn attribute_panel(mut self, draw: impl Into<super::PanelDraw>) -> BindingResult<Self> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.plot = self.plot.attribute_panel(draw)?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection display mode.
+    #[must_use]
+    pub fn get_intersection_mode(&self) -> crate::plots::IntersectionMode {
+        self.plot.get_intersection_mode()
+    }
+
+    /// Read the authored intersection sort rule.
+    #[must_use]
+    pub fn get_sort_by(&self) -> crate::plots::IntersectionSort {
+        self.plot.get_sort_by()
+    }
+
+    /// Read the authored `min_intersection` display filter.
+    #[must_use]
+    pub fn get_min_intersection(&self) -> Option<&crate::plots::SetThreshold> {
+        self.plot.get_min_intersection()
+    }
+
+    /// Read the authored `max_intersections` display cap.
+    #[must_use]
+    pub fn get_max_intersections(&self) -> Option<usize> {
+        self.plot.get_max_intersections()
+    }
+
+    /// Read whether the outside (`()`) combination is included.
+    #[must_use]
+    pub fn get_include_outside(&self) -> bool {
+        self.plot.get_include_outside()
+    }
+
+    /// Read whether zero-valued non-empty subsets are included.
+    #[must_use]
+    pub fn get_include_empty_subsets(&self) -> bool {
+        self.plot.get_include_empty_subsets()
+    }
+
+    /// Read the authored missing-indicator policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        self.plot.get_missing()
+    }
+}
