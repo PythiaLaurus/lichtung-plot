@@ -6,6 +6,21 @@ use lichtung_plot::{
     Canvas, CategoryValues, Element, Layer, NumericValues, Plot, Result,
 };
 
+fn picked(page: &Canvas, role: ElementRole) -> Result<Vec<Vec<usize>>> {
+    Ok(page
+        .render_for_picking()?
+        .elements()
+        .iter()
+        .filter(|p| p.role() == role)
+        .map(|p| {
+            p.source_rows()
+                .expect("visible record has an ID")
+                .as_slice()
+                .to_vec()
+        })
+        .collect())
+}
+
 #[test]
 fn detached_split_uses_its_own_keys_after_rows_move() -> Result<()> {
     let v = |name, value| NumericValues::new(name, [value; 3]);
@@ -34,14 +49,7 @@ fn detached_split_uses_its_own_keys_after_rows_move() -> Result<()> {
     let rewritten = old.clone().source_rows(SourceRows::new([101, 102, 103])?)?;
     for (layer, expected) in [(rewritten, 101), (old.clone(), 71)] {
         let page = Canvas::grid(1, 1)?.panel(0, 0, layer)?;
-        let frame = page.render_for_picking()?;
-        let ids: Vec<_> = frame
-            .elements()
-            .iter()
-            .filter(|p| p.role() == ElementRole::Segment)
-            .filter_map(|p| p.source_rows()?.get(0))
-            .collect();
-        assert_eq!(ids, [expected]);
+        assert_eq!(picked(&page, ElementRole::Segment)?, [vec![expected]]);
     }
     let rebound = |full: &Recipe| -> Result<RecipeFigure> {
         let mut inputs = Bindings::new();
@@ -62,22 +70,13 @@ fn detached_split_uses_its_own_keys_after_rows_move() -> Result<()> {
     };
     for item in [&root, &leaf] {
         let page = Canvas::grid(1, 1)?.panel(0, 0, installed.read_element(item)?)?;
-        let picked = |page: &Canvas| -> Result<Vec<usize>> {
-            Ok(page
-                .render_for_picking()?
-                .elements()
-                .iter()
-                .filter(|p| p.role() == ElementRole::Segment)
-                .filter_map(|p| p.source_rows()?.get(0))
-                .collect())
-        };
-        assert_eq!(picked(&page)?, [71]);
+        assert_eq!(picked(&page, ElementRole::Segment)?, [vec![71]]);
         let full = page.get_recipe()?;
         let RecipeFigure::Canvas(rebuilt) = rebound(&full)? else {
             panic!("Canvas")
         };
-        assert_eq!(picked(&rebuilt)?, [95]);
-        assert_eq!(picked(&page)?, [71]);
+        assert_eq!(picked(&rebuilt, ElementRole::Segment)?, [vec![95]]);
+        assert_eq!(picked(&page, ElementRole::Segment)?, [vec![71]]);
     }
     let host = Plot::drawing()
         .axes([
@@ -95,11 +94,13 @@ fn detached_split_uses_its_own_keys_after_rows_move() -> Result<()> {
     };
     let track = plot.element_ref("again")?;
     let frame = plot.render_for_picking()?;
-    assert!(frame
+    let drawn: Vec<_> = frame
         .elements()
         .iter()
-        .any(|p| p.role() == ElementRole::Segment
-            && p.source_rows().is_some_and(|rows| rows.as_slice() == [95])));
+        .filter(|p| p.role() == ElementRole::Segment)
+        .map(|p| p.source_rows().unwrap().as_slice())
+        .collect();
+    assert_eq!(drawn, [&[95][..]]);
     assert!(plot.element_info(&track.row_id(83)).is_err());
     let replaced = plot
         .clone()
@@ -141,14 +142,7 @@ fn primary_view_survives_read_element_and_remount() -> Result<()> {
                 plot.read_element(item)?
             },
         )?;
-        let frame = page.render_for_picking()?;
-        let picked: Vec<_> = frame
-            .elements()
-            .iter()
-            .filter(|p| p.role() == ElementRole::Point)
-            .filter_map(|p| p.source_rows()?.get(0))
-            .collect();
-        assert_eq!(picked, [8]);
+        assert_eq!(picked(&page, ElementRole::Point)?, [vec![8]]);
         let full = page.get_recipe()?;
         let mut inputs = Bindings::new();
         for binding in full.bindings() {
@@ -167,15 +161,12 @@ fn primary_view_survives_read_element_and_remount() -> Result<()> {
         let RecipeFigure::Canvas(rebuilt) = full.build_with(&inputs)? else {
             panic!("Canvas")
         };
-        let frame = rebuilt.render_for_picking()?;
-        let picked: Vec<_> = frame
-            .elements()
-            .iter()
-            .filter(|p| p.role() == ElementRole::Point)
-            .filter_map(|p| p.source_rows()?.get(0))
-            .collect();
-        assert_eq!(picked, [9]);
-        assert_eq!(rebuilt.get_recipe()?.bindings().len(), 4);
+        assert_eq!(picked(&rebuilt, ElementRole::Point)?, [vec![9]]);
+        let RecipeFigure::Canvas(again) = rebuilt.get_recipe()?.build_with(&inputs)? else {
+            panic!("Canvas")
+        };
+        assert_eq!(picked(&again, ElementRole::Point)?, [vec![9]]);
+        assert_eq!(picked(&page, ElementRole::Point)?, [vec![8]]);
     }
     Ok(())
 }
@@ -239,15 +230,12 @@ fn nested_view_intersects_independent_site_columns() -> Result<()> {
         let RecipeFigure::Canvas(rebuilt) = full.build_with(&inputs)? else {
             panic!("Canvas")
         };
-        let frame = rebuilt.render_for_picking()?;
-        let picked: Vec<_> = frame
-            .elements()
-            .iter()
-            .filter(|p| p.role() == ElementRole::Point)
-            .filter_map(|p| p.source_rows()?.get(0))
-            .collect();
-        assert_eq!(picked, [44]);
-        rebuilt.get_recipe()?.build_with(&inputs)?;
+        assert_eq!(picked(&rebuilt, ElementRole::Point)?, [vec![44]]);
+        let RecipeFigure::Canvas(again) = rebuilt.get_recipe()?.build_with(&inputs)? else {
+            panic!("Canvas")
+        };
+        assert_eq!(picked(&again, ElementRole::Point)?, [vec![44]]);
+        assert_eq!(picked(&page, ElementRole::Point)?, [vec![22], vec![33]]);
     }
     Ok(())
 }
@@ -324,7 +312,11 @@ fn detached_line_path_rebinds_grid_keys_before_carrier_validation() -> Result<()
             panic!("Line")
         };
         assert!(direction(&rebuilt)? > 0.99);
-        rebuilt.get_recipe()?.build_with(&inputs)?;
+        let RecipeFigure::Line(again) = rebuilt.get_recipe()?.build_with(&inputs)? else {
+            panic!("Line")
+        };
+        assert!(direction(&again)? > 0.99);
+        assert!(direction(&attached)? < -0.99);
     }
     Ok(())
 }
@@ -347,11 +339,18 @@ fn detached_label_collection_uses_the_rebound_facet() -> Result<()> {
     let root = plot.element_ref("dots")?;
     let labels = plot.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
     let page = Canvas::grid(1, 1)?.panel(0, 0, plot.read_element(&labels)?)?;
-    let svg = |page: &Canvas| -> Result<String> {
-        Ok(String::from_utf8(page.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
+    let labels = |page: &Canvas| -> Result<Vec<String>> {
+        let svg = page.encode(Format::svg().preserve_text(true))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        Ok(doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .filter(|x| matches!(*x, "first" | "second" | "retained" | "excluded"))
+            .map(str::to_owned)
+            .collect())
     };
-    let original = svg(&page)?;
-    assert!(original.contains("second") && !original.contains("first"));
+    assert_eq!(labels(&page)?, ["second"]);
     let full = page.get_recipe()?;
     let mut inputs = Bindings::new();
     for binding in full.bindings() {
@@ -370,7 +369,7 @@ fn detached_label_collection_uses_the_rebound_facet() -> Result<()> {
     let RecipeFigure::Canvas(rebuilt) = full.build_with(&inputs)? else {
         panic!("Canvas")
     };
-    let current = svg(&rebuilt)?;
-    assert!(current.contains("retained") && !current.contains("excluded"));
+    assert_eq!(labels(&rebuilt)?, ["retained"]);
+    assert_eq!(labels(&page)?, ["second"]);
     Ok(())
 }
