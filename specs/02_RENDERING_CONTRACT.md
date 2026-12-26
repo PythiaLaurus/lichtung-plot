@@ -452,6 +452,32 @@ multiple dimensions. Carry that key on the prepared route, its strokes,
 band and marker membership for editing, picking and frozen extraction.
 Neither color nor presentation order identifies a route.
 
+**Path colors and primary marker selection.** Observation Line and LinePath
+accept one `line_color` declaration. `ColorChannel::vertices` uses all original
+observation slots, including gaps. A vertex owns half of each incident projected
+connector, measured along the fitted stroke after open breaks are removed and
+before the panel clip. `ColorChannel::segments` uses one value per real ordered
+pair in ascending original start-slot order. Construct pairs within a facet and
+connection identity, after the family's ordering and gap policy. `line_segments`
+reports those original slot pairs. For a row-aligned numeric or categorical
+segment column, only the outgoing rows supply values; every unused row must
+be null. A missing paint follows the scale's missing-color policy or leaves its
+support unpainted. It cannot create a connector. Literal RGBA values bypass
+training. Numeric and categorical values train `ScaleChannel::LineColor`.
+`DataRole::LineColor` exposes the original values. Explicit row IDs identify
+picked endpoints; absent IDs use original slots. A split in paint keeps the same
+ordered endpoint key and group.
+
+`markers_at` applies only to the primary marker group on owners of `show_markers`.
+A stride, original slot list, Boolean mask or explicit source ID selection is
+resolved before clipping. Projected spacing in CSS pixels snaps to the nearest
+vertex along each run of projected observation chords, with earlier vertices
+winning ties. Generated template samples are never markers. Summary and function
+markers use result slots. Visibility preserves the rule, intervals, raw
+observations, connector membership and independent layers. Full recipes bind
+mask and color data. Style recipes carry positional rules, spacing and literal
+paint; mapped inputs and masks stay with their data owner.
+
 Ordinary Line and LinePath default to connecting the actual projected
 vertices by straight screen segments, including on logarithmic axes.
 When Line, LinePath or a line Element declares a `connection` template, each adjacent valid endpoint
