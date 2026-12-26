@@ -254,6 +254,69 @@ pub struct ScaleGroup {
     pub members: Vec<ScaleRef>,
 }
 
+/// Input for [`crate::Plot::point_size_legend`]: bare numeric iterables
+/// (arrays, slices, `&Vec<f64>`, etc.) or a [`crate::NumericValues`] column
+/// (preserving and converting any attached physical unit).
+pub trait PointSizeLegendInput {
+    /// Collect finite sample values and any declared physical unit.
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)>;
+}
+
+impl<I, T> PointSizeLegendInput for I
+where
+    I: IntoIterator<Item = T>,
+    T: std::borrow::Borrow<f64>,
+{
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        let iter = self.into_iter();
+        let mut samples = Vec::new();
+        let (lower, _) = iter.size_hint();
+        if lower > 0 {
+            crate::data::source::reserve_source(&mut samples, lower)?;
+        }
+        for item in iter {
+            crate::operation::check()?;
+            let v = *item.borrow();
+            if !v.is_finite() {
+                return Err(Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            crate::data::source::reserve_source(&mut samples, 1)?;
+            samples.push(if v == 0.0 { 0.0 } else { v });
+        }
+        Ok((samples, None))
+    }
+}
+
+impl PointSizeLegendInput for &NumericValues {
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        let mut samples = Vec::new();
+        crate::data::source::reserve_source(&mut samples, self.len())?;
+        for slot in self.iter() {
+            crate::operation::check()?;
+            let Some(v) = slot else {
+                return Err(Error::Data(
+                    "point_size_legend values must not contain nulls".into(),
+                ));
+            };
+            if !v.is_finite() {
+                return Err(Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            samples.push(if v == 0.0 { 0.0 } else { v });
+        }
+        Ok((samples, self.get_unit().cloned()))
+    }
+}
+
+impl PointSizeLegendInput for NumericValues {
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        (&self).collect_size_legend_values()
+    }
+}
+
 /// Whether [`SizeScale`] maps values linearly to marker area (`r ∝ sqrt(v)`) or marker radius (`r ∝ v`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SizeMode {
