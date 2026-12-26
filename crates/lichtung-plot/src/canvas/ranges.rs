@@ -482,13 +482,22 @@ impl Canvas {
 }
 
 pub(super) fn has_range_pair(plot: &crate::builder::PlotDescription) -> bool {
-    plot.kind() != crate::plots::PlotKind::Matrix
+    use crate::plots::PlotKind;
+    !matches!(
+        plot.kind(),
+        PlotKind::Matrix | PlotKind::Indicator | PlotKind::Waffle
+    )
 }
 
 pub(super) fn validate_range_owner(plot: &crate::builder::PlotDescription) -> Result<()> {
     if !has_range_pair(plot) {
+        let reason = if plot.kind() == crate::plots::PlotKind::Matrix {
+            "Matrix owns variable axes".to_owned()
+        } else {
+            format!("{} has no scientific axes", plot.kind().name())
+        };
         return Err(Error::Data(
-            "Canvas range sharing requires a single axis pair; Matrix owns variable axes".into(),
+            format!("Canvas range sharing requires a single axis pair; {reason}").into(),
         ));
     }
     Ok(())
@@ -998,10 +1007,9 @@ fn reconcile_primary(
     for id in members {
         crate::operation::check()?;
         let panel = &panels[id.slot];
-        if panel.source.kind() == crate::spec::PlotKind::Indicator
-            || (panel.source.kind() == crate::spec::PlotKind::Drawing
-                && panel.policy.linked_axes[side].is_none()
-                && !panel.source.drawing_axes_spec().contains(&group.axis))
+        if panel.source.kind() == crate::spec::PlotKind::Drawing
+            && panel.policy.linked_axes[side].is_none()
+            && !panel.source.drawing_axes_spec().contains(&group.axis)
         {
             return Err(Error::Data(
                 format!("canvas {label}-range group requires a declared {name}").into(),

@@ -294,8 +294,11 @@ external pair nor an outer tick edge; its axes remain variable-specific.
 Within Matrix the outer variable ruler and all its mounted measurement
 axes share this check across both directions. The other axis of a
 univariate drawing measures its own statistic.
-Explicit Canvas groups, facet axis overrides, guides and span sizing that
-require a unique Matrix axis fail at the addressed child.
+Indicators and waffle plots have no scientific axes. They keep their tracks
+in fixed and free facet layouts and contribute neither shared domains nor
+outer tick edges. An explicit Canvas range group, facet axis override, guide
+or span sizing that requires an axis fails at a child without that axis.
+Address a specific Matrix region for edits that need its variable axes.
 
 An explicit `Faceted::axis_in` or `theme_in` path can continue from an
 occupied facet to a mounted Matrix drawing or Marginal strip. Use the

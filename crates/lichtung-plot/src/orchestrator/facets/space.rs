@@ -97,6 +97,16 @@ impl SpanAxis {
                 "FacetSpace requires separable Cartesian axes".into(),
             ));
         }
+        if plot.family.as_ref().is_axisless() {
+            return Err(Error::Data(
+                format!(
+                    "FacetSpace {name}: {} has no scientific span at {:?}",
+                    plot.kind().name(),
+                    plot.scope.panel_path()
+                )
+                .into(),
+            ));
+        }
         let axes = plot.axes.coordinate().ok_or_else(|| {
             Error::Data(
                 format!(
