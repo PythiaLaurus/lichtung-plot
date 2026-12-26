@@ -207,6 +207,7 @@ fn build_x_projection(
             };
             let mut map = HashMap::new();
             let mut order = PreparedCategorySource {
+                added_levels: 0,
                 raw: Vec::new(),
                 keys: Vec::new(),
                 source_displays: Vec::new(),

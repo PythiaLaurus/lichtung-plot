@@ -602,6 +602,7 @@ pub(super) fn prepare_fills(
                 pred_coords.push(SourceCoord::Categorical(categorical_center(idx)));
             }
             category_source = Some(PreparedCategorySource {
+                added_levels: 0,
                 raw: raw_levels,
                 keys,
                 source_displays,

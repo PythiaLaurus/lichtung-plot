@@ -540,35 +540,20 @@ pub(crate) fn resolved_colors(
     theme: &crate::theme::ResolvedTheme,
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(std::sync::Arc<CategoryColors>, AccentColors), Error> {
-    let has_added = !chart.added_layers_spec().is_empty();
     let colors = if chart.colors_by_sign() {
         binding.resolve(std::iter::empty(), theme, resources)?
     } else if let Some(categories) = binding.axis_categories(axes) {
-        binding.resolve(
-            categories
-                .iter()
-                .map(String::as_str)
-                .filter(|c| !has_added || binding.has_source_level(c)),
-            theme,
-            resources,
-        )?
+        binding.resolve(categories.iter().map(String::as_str), theme, resources)?
     } else if binding.local_len() == 0 {
-        let categories = &axes
+        let categories = axes
             .groups(usize::from(matches!(
                 chart.kind(),
                 crate::plots::PlotKind::HorizontalBar
                     | crate::plots::PlotKind::StackedHorizontalBar
             )))
             .expect("prepared Bar categories")
-            .raw;
-        binding.resolve(
-            categories
-                .iter()
-                .map(String::as_str)
-                .filter(|c| !has_added || binding.has_source_level(c)),
-            theme,
-            resources,
-        )?
+            .primary_levels();
+        binding.resolve(categories.iter().map(String::as_str), theme, resources)?
     } else {
         binding.resolve(binding.values(), theme, resources)?
     };

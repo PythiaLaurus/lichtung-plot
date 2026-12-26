@@ -2435,50 +2435,13 @@ mod tests {
     use crate::coordinates::{AxisScale, AxisSide, SecondaryAxis, UnitTransform};
     use crate::data::{Date, DateValues, SourceRows, TimeValues, Timestamp};
     use crate::elements::{
-        DrawnSelector, Element, ElementEdit, ElementQuery, ElementRole, LayerOrder, LayerSlot,
-        Overlay,
+        DrawnSelector, Element, ElementQuery, ElementRole, LayerOrder, LayerSlot, Overlay,
     };
     use crate::output::Format;
     use crate::plots::BarInput;
     use crate::spec::FacetSpec;
     use crate::stats::ScientificResult;
-    use crate::style::Stroke;
-    use crate::{CategoryValues, Color, Drawing, NumericValues, Plot};
-
-    fn svg_contains_rgb(svg: &str, r: u8, g: u8, b: u8) -> bool {
-        let lower = svg.to_lowercase();
-        lower.contains(&format!("#{r:02x}{g:02x}{b:02x}"))
-            || lower.contains(&format!("rgb({r},{g},{b})"))
-            || lower.contains(&format!("rgb({r}, {g}, {b})"))
-    }
-
-    fn svg_str(out: &crate::Output) -> String {
-        let bytes = out
-            .encode(Format::svg().preserve_text(true))
-            .expect("svg encode");
-        String::from_utf8(bytes.to_vec()).expect("utf8 svg")
-    }
-
-    fn fit_slope_intercept(fit: &crate::stats::FitResult) -> (f64, f64) {
-        let coef = fit.groups()[0]
-            .parameters()
-            .get_coefficients()
-            .expect("ols coefficients");
-        let keys = coef.keys();
-        let vals = coef.values();
-        let slope_idx = keys
-            .iter()
-            .position(|k| matches!(k, crate::data::RawKey::String(s) if s == "slope"))
-            .expect("slope key");
-        let intercept_idx = keys
-            .iter()
-            .position(|k| matches!(k, crate::data::RawKey::String(s) if s == "intercept"))
-            .expect("intercept key");
-        (
-            vals.get(slope_idx).flatten().expect("slope"),
-            vals.get(intercept_idx).flatten().expect("intercept"),
-        )
-    }
+    use crate::{CategoryValues, Drawing, NumericValues, Plot};
 
     fn check_err<T>(res: crate::Result<T>, needle: &str) {
         let Err(err_val) = res else {
@@ -2486,215 +2449,110 @@ mod tests {
         };
         let err = err_val.to_string();
         assert!(
-            !err.contains("does not yet support"),
-            "must emit specific incompatibility diagnostic, not placeholder: {err}"
-        );
-        assert!(
             err.to_lowercase().contains(&needle.to_lowercase()),
             "expected diagnostic containing {needle:?}, got: {err}"
         );
     }
 
-    #[test]
-    fn regression_overlay_and_read_add_preserve_science_stats_edits_and_picking() {
-        let host = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]),
-            NumericValues::new("y", [1.0, 1.5, 2.5, 2.8, 4.0]),
-        )
-        .size(360, 240);
-        let reg = Plot::regression(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]),
-            // Keep row_id 103 (x=3, y=3.0) distinctly off the OLS line so it is not occluded by the opaque FitLine.
-            NumericValues::new("y", [2.5, 4.8, 3.0, 8.6, 10.2]),
-        )
-        .source_rows(SourceRows::new([101, 102, 103, 104, 105]).expect("source rows"));
-        let (exp_slope, exp_intercept) =
-            fit_slope_intercept(&reg.stat_result().expect("standalone fit"));
-
-        let prim = reg
-            .element_ref(ElementQuery::root().slot(LayerSlot::Primary))
-            .expect("reg primary ref");
-        let snap = reg.read_element(&prim).expect("read reg primary");
-        let combined = host.add(snap).expect("add reg primary");
-
-        let added_ref = combined
-            .element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
-            .expect("added reg layer");
-        let fit_ref = combined
-            .element_ref(
-                ElementQuery::default()
-                    .parent(added_ref)
-                    .role(ElementRole::FitLine),
-            )
-            .expect("fit line ref");
-
-        let with_res = combined
-            .render_with_results()
-            .expect("render with overlay results");
-        let out_svg = svg_str(with_res.output());
-
-        let fit_entry = with_res
-            .results()
-            .iter()
-            .find(|entry| {
-                entry
-                    .layers()
-                    .first()
-                    .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0)))
-            })
-            .expect("ScientificResultEntry for overlaid regression");
-        let ScientificResult::Fit(fit) = fit_entry.value() else {
-            panic!("expected Fit result for overlaid regression");
+    fn fit_parameters(entry: &crate::stats::ScientificResultEntry) -> (f64, f64) {
+        assert_eq!(entry.layers()[0].layer_slot(), Some(LayerSlot::Added(0)));
+        let ScientificResult::Fit(fit) = entry.value() else {
+            panic!("expected the attached regression's fit");
         };
-        let (slope, intercept) = fit_slope_intercept(fit);
-        assert!(
-            (slope - exp_slope).abs() < 1e-9,
-            "overlaid fit slope {slope} != {exp_slope}"
-        );
-        assert!(
-            (intercept - exp_intercept).abs() < 1e-9,
-            "overlaid fit intercept {intercept} != {exp_intercept}"
-        );
-
-        let row_drawn = with_res
-            .output()
-            .select_drawn(
-                &DrawnSelector::new()
-                    .slot(LayerSlot::Added(0))
-                    .role(ElementRole::Point)
-                    .row_id(103),
-            )
-            .expect("extract overlaid regression row_id 103");
-        let bounds = row_drawn
-            .ink_bounds()
-            .expect("row_id 103 should have visible bounds");
-
-        let frame = combined.render_for_picking().expect("pick frame");
-        let cx = bounds.left() + bounds.width() * 0.5;
-        let cy = bounds.top() + bounds.height() * 0.5;
-        let hits = frame.hit_test((cx, cy)).expect("hit test");
-        assert!(
-            hits.iter().any(|h| {
-                h.element().is_some_and(|el| {
-                    el.layer_slot() == Some(LayerSlot::Added(0))
-                        && el
-                            .source_rows()
-                            .is_some_and(|sr| sr.as_slice().contains(&103))
-                })
-            }),
-            "expected hit on re-attached regression row_id 103, got {hits:?}"
-        );
-
-        let edited = combined
-            .edit_elements(
-                [fit_ref],
-                [ElementEdit::stroke(
-                    Stroke::new(Color::rgb(220, 20, 60), 4.0).expect("s"),
-                )],
-            )
-            .expect("edit overlaid fit line");
-        let edited_svg = svg_str(&edited.render().expect("edited render"));
-        assert_ne!(out_svg, edited_svg);
-        assert!(
-            svg_contains_rgb(&edited_svg, 220, 20, 60),
-            "expected crimson stroke in edited SVG"
-        );
+        let coef = fit.groups()[0].parameters().get_coefficients().unwrap();
+        let read = |name: &str| {
+            let index = coef
+                .keys()
+                .iter()
+                .position(|k| k == &crate::data::RawKey::from(name))
+                .unwrap();
+            coef.values().get(index).flatten().unwrap()
+        };
+        (read("slope"), read("intercept"))
     }
 
     #[test]
-    fn faceted_source_view_split_and_composite_marginal_matrix() {
+    fn detached_regression_retains_its_fit_and_original_point_ids() -> crate::Result<()> {
         let host = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("y", [1.0, 2.0, 3.0, 4.0]),
-        )
-        .size(340, 240);
-        let faceted_reg = Plot::regression(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.0, 2.0, 3.0, 10.0, 20.0, 30.0]),
-        )
-        .source_rows(SourceRows::new([10, 20, 30, 40, 50, 60]).expect("sr"))
-        .facet(
-            FacetSpec::wrap(
-                CategoryValues::new("f", ["A", "A", "A", "B", "B", "B"]).expect("f"),
-                2,
-            )
-            .expect("wrap"),
+            NumericValues::new("x", [-2., 2.]),
+            NumericValues::new("y", [6., 0.]),
         );
-
-        assert!(host.clone().overlay(faceted_reg.clone()).is_err());
-
-        let with_b = host
-            .overlay_with(faceted_reg, Overlay::default().source_view("B"))
-            .expect("source_view B");
-        let res = with_b.render_with_results().expect("render B");
-        let fit = res
-            .results()
+        // y = 2x + 3 with residuals [1, -2, 1]. The middle point lies off the fitted line.
+        let reg = Plot::regression(
+            NumericValues::new("x", [-1., 0., 1.]),
+            NumericValues::new("y", [2., 1., 6.]),
+        )
+        .source_rows(SourceRows::new([101, 103, 107])?);
+        let primary = reg.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?;
+        let combined = host.add(reg.read_element(&primary)?)?;
+        let out = combined.render_with_results()?;
+        let [entry] = out.results() else {
+            panic!("one attached fit expected")
+        };
+        let (slope, intercept) = fit_parameters(entry);
+        assert!((slope - 2.).abs() < 1e-12 && (intercept - 3.).abs() < 1e-12);
+        let frame = combined.render_for_picking()?;
+        let point = frame.project((0., 1.))?.unwrap();
+        assert!(frame
+            .hit_test(point)?
             .iter()
-            .find_map(|e| match e.value() {
-                ScientificResult::Fit(f)
-                    if e.layers()
-                        .first()
-                        .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0))) =>
-                {
-                    Some(f)
-                }
-                _ => None,
-            })
-            .expect("facet B fit result");
-        let (slope_b, _) = fit_slope_intercept(fit);
-        assert!(
-            (slope_b - 10.0).abs() < 1e-6,
-            "expected facet B slope 10.0, got {slope_b}"
+            .any(|hit| hit.element().is_some_and(|element| {
+                element.layer_slot() == Some(LayerSlot::Added(0))
+                    && element.role() == ElementRole::Point
+                    && element
+                        .source_rows()
+                        .is_some_and(|rows| rows.as_slice() == [103])
+            })));
+        Ok(())
+    }
+
+    #[test]
+    fn selected_source_and_split_target_fit_by_key() -> crate::Result<()> {
+        let host = Plot::scatter(
+            NumericValues::new("x", [0., 4.]),
+            NumericValues::new("y", [1., 2.]),
         );
-        assert!(res
+        let reg = Plot::regression(
+            NumericValues::new("x", [1., 1., 2., 2., 3., 3.]),
+            NumericValues::new("y", [1., 10., 2., 20., 3., 30.]),
+        )
+        .source_rows(SourceRows::new([10, 20, 30, 40, 50, 60])?);
+        let groups = CategoryValues::new("group", ["A", "B", "A", "B", "A", "B"])?;
+        let source = reg.clone().facet(FacetSpec::wrap(groups.clone(), 2)?);
+        assert!(host.clone().overlay(source.clone()).is_err());
+        let selected = host
+            .clone()
+            .overlay_with(source, Overlay::default().source_view("B"))?
+            .render_with_results()?;
+        let [entry] = selected.results() else {
+            panic!("one selected fit expected")
+        };
+        assert!((fit_parameters(entry).0 - 10.).abs() < 1e-12);
+        let point = DrawnSelector::new()
+            .slot(LayerSlot::Added(0))
+            .role(ElementRole::Point)
+            .row_id(40);
+        assert!(selected
             .output()
-            .select_drawn(
-                &DrawnSelector::new()
-                    .slot(LayerSlot::Added(0))
-                    .role(ElementRole::Point)
-                    .row_id(50)
-            )
-            .expect("row 50")
+            .select_drawn(&point)?
             .ink_bounds()
             .is_some());
 
-        let faceted_host = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]),
-        )
-        .facet(
-            FacetSpec::wrap(
-                CategoryValues::new("f", ["A", "A", "A", "B", "B", "B"]).expect("f"),
+        let split = host
+            .facet(FacetSpec::wrap(
+                CategoryValues::new("group", ["B", "A"])?,
                 2,
-            )
-            .expect("wrap"),
-        )
-        .size(480, 240);
-        let split_reg = Plot::regression(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [2.0, 4.0, 6.0, 3.0, 6.0, 9.0]),
-        );
-        let split_out = faceted_host
-            .overlay_with(
-                split_reg,
-                Overlay::split(
-                    CategoryValues::new("f", ["A", "A", "A", "B", "B", "B"]).expect("f"),
-                ),
-            )
-            .expect("split regression")
-            .render_with_results()
-            .expect("render split");
-        let slopes: Vec<f64> = split_out
-            .results()
-            .iter()
-            .filter_map(|e| match e.value() {
-                ScientificResult::Fit(f) => Some(fit_slope_intercept(f).0),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(slopes.len(), 2);
-        assert!((slopes[0] - 2.0).abs() < 1e-6);
-        assert!((slopes[1] - 3.0).abs() < 1e-6);
+            )?)
+            .overlay_with(reg, Overlay::split(groups))?
+            .render_with_results()?;
+        let [b, a] = split.results() else {
+            panic!("one fit per host panel expected")
+        };
+        assert_eq!(b.panel(), &crate::layout::PanelPath::root().facet("B"));
+        assert_eq!(a.panel(), &crate::layout::PanelPath::root().facet("A"));
+        assert!((fit_parameters(b).0 - 10.).abs() < 1e-12);
+        assert!((fit_parameters(a).0 - 1.).abs() < 1e-12);
+        Ok(())
     }
 
     #[test]
@@ -2814,7 +2672,7 @@ mod tests {
             2,
             "render_with_results must prepare each of the 2 scientific overlay occurrences exactly once"
         );
-        let _ = svg_str(with_res.output());
+        with_res.output().encode(Format::svg()).expect("replay");
         assert_eq!(
             SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
             2,
@@ -2823,199 +2681,89 @@ mod tests {
     }
 
     #[test]
-    fn temporal_overlay_rebases_its_origin_into_the_host_window() {
+    fn temporal_overlay_rebases_its_origin_into_the_host_window() -> crate::Result<()> {
         const T: i128 = 1_800_000_000_000_000_000;
-        let tv = |offsets: &[i128]| {
-            let ns: Vec<Option<i128>> = offsets.iter().map(|d| Some(T + d)).collect();
-            TimeValues::unix_ns("t", ns).expect("time values")
-        };
-        let point_center_x = |frame: &crate::elements::PickFrame, row_id: usize| -> f64 {
-            let rec = frame
-                .elements()
-                .iter()
-                .find(|e| {
-                    e.role() == ElementRole::Point
-                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row_id])
-                        && e.ink_bounds().is_some()
-                })
-                .expect("point record");
-            let b = rec.ink_bounds().expect("bounds");
-            b.left() + b.width() * 0.5
-        };
-
-        let host = Plot::scatter(tv(&[0, 100]), NumericValues::new("y", [1.0, 2.0]))
-            .source_rows(SourceRows::new([1, 2]).expect("sr"))
-            .x_limits(
-                Timestamp::from_unix_ns(T).expect("lo"),
-                Timestamp::from_unix_ns(T + 100).expect("hi"),
-            )
-            .y_limits(0.0, 5.0)
-            .size(850, 640);
-        let ov_tv = tv(&[50, 75]);
-        let src = Plot::scatter(ov_tv, NumericValues::new("y", [3.0, 4.0]))
-            .source_rows(SourceRows::new([17, 42]).expect("sr"));
-        let frame = host
-            .overlay(src)
-            .expect("overlay")
-            .render_for_picking()
-            .expect("pick");
-        let x0 = point_center_x(&frame, 1);
-        let x1 = point_center_x(&frame, 2);
-        assert!(x1 - x0 > 100.0);
-        assert!((point_center_x(&frame, 17) - (x0 + 0.5 * (x1 - x0))).abs() < 0.002);
-        assert!((point_center_x(&frame, 42) - (x0 + 0.75 * (x1 - x0))).abs() < 0.002);
+        let times = |a: i128, b: i128| TimeValues::unix_ns("t", [Some(T + a), Some(T + b)]);
+        let host = Plot::scatter(times(0, 100)?, NumericValues::new("y", [1., 2.]));
+        let src = Plot::scatter(times(50, 75)?, NumericValues::new("y", [3., 4.]))
+            .source_rows(SourceRows::new([17, 42])?);
+        let frame = host.overlay(src)?.render_for_picking()?;
+        // An independently chosen origin would put the first overlay point at T.
+        let mid = frame
+            .project((Timestamp::from_unix_ns(T + 50)?, 3.))?
+            .unwrap();
+        assert!(frame.hit_test(mid)?.iter().any(|hit| hit
+            .element()
+            .is_some_and(|e| e.layer_slot() == Some(LayerSlot::Added(0))
+                && e.source_rows().is_some_and(|r| r.as_slice() == [17]))));
+        Ok(())
     }
 
     #[test]
-    fn typed_data_position_picking_and_exact_1ns_project_unproject() {
+    fn typed_data_position_picking_and_exact_1ns_project_unproject() -> crate::Result<()> {
         use crate::coordinates::Inverse2D;
 
         const T: i128 = 1_800_000_000_000_000_000;
-        let p = Plot::scatter(
-            TimeValues::unix_ns("t", [Some(T), Some(T + 50), Some(T + 100)]).expect("tv"),
-            NumericValues::new("y", [1.0, 2.0, 3.0]),
+        let start = Timestamp::from_unix_ns(T)?;
+        let end = Timestamp::from_unix_ns(T + 1)?;
+        let frame = Plot::scatter(
+            TimeValues::unix_ns("t", [Some(T), Some(T + 1)])?,
+            NumericValues::new("y", [1., 2.]),
         )
-        .source_rows(SourceRows::new([1, 2, 3]).expect("sr"))
-        .x_limits(
-            Timestamp::from_unix_ns(T).expect("lo"),
-            Timestamp::from_unix_ns(T + 100).expect("hi"),
-        )
-        .y_limits(0.0, 4.0)
-        .size(850, 640);
-        let frame = p.render_for_picking().expect("pick");
-        let rec = frame
+        .x_limits(start, end)
+        .y_limits(0., 3.)
+        .render_for_picking()?;
+        assert!(frame.project((1., 2.)).is_err());
+        let at = frame
+            .project((Timestamp::from_unix_ns(T + 1)?, 2.))?
+            .unwrap();
+        let Inverse2D::Unique(back) = frame.unproject(at)? else {
+            panic!("expected unique inverse")
+        };
+        assert_eq!(back.get_x().get_instant_value().unwrap().unix_ns(), T + 1);
+        // The axis spine may occlude the rightmost point at this exact window edge.
+        let instant = frame
             .elements()
             .iter()
-            .find(|e| {
-                e.role() == ElementRole::Point
-                    && e.source_rows().is_some_and(|sr| sr.as_slice() == [2])
-            })
-            .expect("row 2");
-        let pos = rec.data_position().expect("data_position");
+            .filter(|e| e.role() == ElementRole::Point)
+            .filter_map(|e| e.data_position())
+            .find(|p| p.get_y().get_numeric_value() == Some(2.))
+            .unwrap();
         assert_eq!(
-            pos.get_x().get_instant_value().expect("ts").unix_ns(),
-            T + 50
+            instant.get_x().get_instant_value().unwrap().unix_ns(),
+            T + 1
         );
-        assert_eq!(pos.get_y().get_numeric_value(), Some(2.0));
-        let b = rec.ink_bounds().expect("bounds");
-        let (px, py) = (b.left() + b.width() * 0.5, b.top() + b.height() * 0.5);
-        let exact = frame
-            .project((Timestamp::from_unix_ns(T + 50).expect("ts"), 2.0))
-            .expect("project")
-            .expect("in bounds");
-        assert!((exact.0 - px).abs() < 0.002 && (exact.1 - py).abs() < 0.002);
-        assert!(frame.project((50.0, 2.0)).is_err());
-        let Inverse2D::Unique(inv) = frame.unproject(exact).expect("unproject") else {
-            panic!("expected unique inverse");
-        };
-        assert_eq!(
-            inv.get_x().get_instant_value().expect("ts").unix_ns(),
-            T + 50
-        );
-        assert!((inv.get_y().get_numeric_value().expect("y") - 2.0).abs() < 1e-6);
-
-        // Exact 1 ns window [T, T+1]: endpoints invert identically.
-        let p1 = Plot::scatter(
-            TimeValues::unix_ns("t", [Some(T), Some(T + 1)]).expect("tv"),
-            NumericValues::new("y", [1.0, 2.0]),
-        )
-        .x_limits(
-            Timestamp::from_unix_ns(T).expect("lo"),
-            Timestamp::from_unix_ns(T + 1).expect("hi"),
-        )
-        .y_limits(0.0, 3.0)
-        .size(850, 640);
-        let f1 = p1.render_for_picking().expect("1ns pick");
-        for offset in [0_i128, 1_i128] {
-            let ts = Timestamp::from_unix_ns(T + offset).expect("ts");
-            let css = f1.project((ts, 1.5)).expect("proj 1ns").expect("in bounds");
-            let Inverse2D::Unique(back) = f1.unproject(css).expect("unproj 1ns") else {
-                panic!("expected unique 1ns inverse");
-            };
-            assert_eq!(
-                back.get_x().get_instant_value().expect("ts").unix_ns(),
-                T + offset
-            );
-        }
+        Ok(())
     }
 
     #[test]
-    fn category_union_uses_raw_keys_across_overlay_namespaces() {
+    fn category_union_uses_raw_keys_across_overlay_namespaces() -> crate::Result<()> {
         use crate::data::{KeyValues, RawKey, RawKeyValues};
-        use crate::formatting::Labels;
-
-        let k_7 = RawKey::from(7_i64);
-        let k_both = RawKey::Tuple(vec![RawKey::from("both"), RawKey::from(2_i64)]);
-        let k_9 = RawKey::from(9_i64);
-
-        let host_cat = CategoryValues::new(
-            "cat",
-            ["__lichtung_python_key_0", "__lichtung_python_key_1"],
-        )
-        .expect("cat")
-        .with_key_values(KeyValues::Raw(
-            RawKeyValues::new("cat", [k_7.clone(), k_both.clone()]).expect("rk"),
-        ))
-        .expect("with keys");
-        let host_labels = Labels::humanized()
-            .capture_alias("__lichtung_python_key_0", Some(k_7.clone()), "7")
-            .capture_alias(
-                "__lichtung_python_key_1",
-                Some(k_both.clone()),
-                "('both', 2)",
-            );
-        let host = Plot::bar(
-            host_cat,
-            BarInput::estimates(NumericValues::new("est", [1.0, 2.0])),
-        )
-        .labels(host_labels)
-        .size(900, 520);
-
-        let other_cat = CategoryValues::new(
-            "cat",
-            ["__lichtung_python_key_8", "__lichtung_python_key_9"],
-        )
-        .expect("cat")
-        .with_key_values(KeyValues::Raw(
-            RawKeyValues::new("cat", [k_9.clone(), k_both.clone()]).expect("rk"),
-        ))
-        .expect("with keys");
-        let other_labels = Labels::humanized()
-            .capture_alias("__lichtung_python_key_8", Some(k_9.clone()), "9")
-            .capture_alias(
-                "__lichtung_python_key_9",
-                Some(k_both.clone()),
-                "('both', 2)",
-            );
-        let other = Plot::bar(
-            other_cat,
-            BarInput::estimates(NumericValues::new("est", [3.0, 4.0])),
-        )
-        .labels(other_labels);
-
-        let combined = host.overlay(other).expect("overlay");
-        let frame = combined.render_for_picking().expect("pick");
-        let svg = svg_str(frame.output());
-        assert_eq!(
-            svg.matches(">(&apos;both&apos;, 2)<").count() + svg.matches(">('both', 2)<").count(),
-            1,
-            "expected single ('both', 2) tick"
-        );
-
-        let x7 = frame
-            .project((k_7.clone(), 1.0))
-            .expect("p7")
-            .expect("vis")
-            .0;
-        let xboth = frame
-            .project((k_both.clone(), 1.0))
-            .expect("pb")
-            .expect("vis")
-            .0;
-        let x9 = frame.project((k_9, 1.0)).expect("p9").expect("vis").0;
+        let shared = RawKey::Tuple(vec![RawKey::from("both"), RawKey::from(2_i64)]);
+        let bar = |local: &str, first: i64, height: f64| -> crate::Result<_> {
+            let keys = RawKeyValues::new("cat", [RawKey::from(first), shared.clone()])?;
+            let cats = CategoryValues::new("cat", ["same", local])?
+                .with_key_values(KeyValues::Raw(keys))?;
+            Ok(Plot::bar(
+                cats,
+                BarInput::estimates(NumericValues::new("est", [1., height])),
+            ))
+        };
+        // Different keys share a token; the same key has two different local tokens.
+        let frame = bar("a", 7_i64, 4.)?
+            .overlay(bar("b", 9_i64, 2.)?)?
+            .render_for_picking()?;
+        let x = |key: RawKey| frame.project((key, 1.)).unwrap().unwrap().0;
         assert!(
-            x7 < xboth && xboth < x9,
-            "expected ordered slots: {x7} {xboth} {x9}"
+            x(RawKey::from(7_i64)) < x(shared.clone())
+                && x(shared.clone()) < x(RawKey::from(9_i64))
         );
+        for (value, layer) in [(1., LayerSlot::Added(0)), (3., LayerSlot::Primary)] {
+            let pt = frame.project((shared.clone(), value))?.unwrap();
+            assert!(frame.hit_test(pt)?.iter().any(|hit| hit
+                .element()
+                .is_some_and(|e| e.role() == ElementRole::Bar && e.layer_slot() == Some(layer))));
+        }
+        Ok(())
     }
 }

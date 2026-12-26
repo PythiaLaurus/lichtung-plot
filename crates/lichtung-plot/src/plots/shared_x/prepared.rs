@@ -54,12 +54,16 @@ fn group_source(levels: Vec<CategoryEntry>, ticks: Vec<AxisTick>) -> PreparedCat
     let mut raw = Vec::with_capacity(levels.len());
     let mut keys = Vec::with_capacity(levels.len());
     let mut source_displays = Vec::with_capacity(levels.len());
+    let mut added_levels = 0;
     for entry in levels {
+        debug_assert!(!entry.from_host || added_levels == 0);
+        added_levels += usize::from(!entry.from_host);
         raw.push(entry.raw);
         keys.push(entry.key);
         source_displays.push(entry.source_display);
     }
     PreparedCategorySource {
+        added_levels,
         raw,
         keys,
         source_displays,
@@ -173,6 +177,7 @@ pub(crate) fn prepare_pair_axes(
     let x_categories = x_raw.map(|raw| {
         let (keys, source_displays) = category_metadata_for_source(build.source, true, &raw);
         PreparedCategorySource {
+            added_levels: 0,
             raw,
             keys,
             source_displays,
@@ -182,6 +187,7 @@ pub(crate) fn prepare_pair_axes(
     let y_categories = y_raw.map(|raw| {
         let (keys, source_displays) = category_metadata_for_source(build.source, false, &raw);
         PreparedCategorySource {
+            added_levels: 0,
             raw,
             keys,
             source_displays,
@@ -261,6 +267,7 @@ fn install_distribution_colors_and_axes(
             .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
             .collect();
         let cat_source = PreparedCategorySource {
+            added_levels: 0,
             raw: categories,
             keys: cat_keys.to_vec(),
             source_displays,
@@ -306,6 +313,7 @@ fn waterfall_pair(
     )]
     let slots = (0.0, raw.len() as f64);
     let categories = PreparedCategorySource {
+        added_levels: 0,
         raw,
         keys,
         source_displays,
