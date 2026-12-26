@@ -660,6 +660,28 @@ remains invariant under `week_start` changes. Call `render_with_results()` or
 `.timezone(...)`, `.locale(...)`, `.show_values(...)` (and matching `get_*`/`clear_*`
 methods) on the returned `CalendarHeatmap` owner.
 
+### Paired scatter and data ellipses
+
+`covariance_ellipse(x=x, y=y, n_std=2)` draws a contour from complete
+pairs. For known parameters, pass `center=[0, 0]` and
+`covariance=[[4, 0], [0, 1]]` in place of the observations. With the default
+multiplier of two, the semi-axes are 4 and 2. A singular covariance can
+produce a segment or a point.
+
+For a fitted contour at a probability level, use
+`data_ellipse(x=x, y=y, method="norm", level=.75)` or `method="t"` for
+a robust fit. Both require at least four complete pairs and positive mass
+spanning two dimensions. `method="euclid", radius=3` specifies a distance
+in the horizontal difference unit by default. The two axes must then
+measure compatible distances or both be unitless.
+
+Sample fits accept `group=` and nonnegative `weights=`. They use the
+original measurements. Display units may change by an affine conversion;
+a nonlinear unit change would require a new fit. Read each entry's
+`value.center`, `value.semi_axes` and `value.members()` in
+`plot.render_with_results().results`. A supplied covariance has no
+observation members.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
@@ -933,7 +955,14 @@ rows in `stat_result()` and omit sample counts.
 `baseline=`) and `start=`/`end=` (directed absolute endpoints that reject a
 baseline), in addition to samples and absolute estimates. `bar` also accepts
 `categories=`, `series_keys=`, and a `heights=` or `estimates=` matrix in
-`[category, series]` order. Width, baseline, intra-group gap and alignment are
+`[category, series]` order. Pass `minus=` and `plus=` matrices of the same
+shape for nonnegative distances from each bar end, or `lower=` and `upper=`
+for absolute bounds that include that end. With a baseline of 10 and a height
+of −3, distances of 1 and 2 give limits of 6 and 9. Each matrix has one
+source unit. For temperature readings, specify the distances in temperature
+difference units.
+
+Width, baseline, intra-group gap and alignment are
 independent declarations:
 
 ```python
@@ -1375,6 +1404,18 @@ element with `get_scale_bar()` (`length`, `Unit | None`, `anchor`); recipes,
 frozen replay, remounting and style transfer retain the length.
 
 ### Matrix variables and marginal densities
+
+Pass a drawing function to use each panel's measurements. For example,
+`matrix(data, variables=cols["x", "y"], diagonal=ecdf, off_diagonal=covariance_ellipse)`
+draws each variable's empirical distribution and fits an ellipse to the
+complete pairs in each off-diagonal cell. Read `entry.panel` alongside
+`entry.value` in `plot.render_with_results().results` to identify the cell.
+
+For marginal plots, `.top(rugplot).right(dotplot, draw_options={"quantiles": 4})`
+places the ticks along the horizontal measurement and the four dots along
+the vertical measurement. On rebinding, each strip uses the corresponding
+column of the new paired data. A separately supplied plot keeps its own
+data and row identities.
 
 Use original column keys to set the measurement on both axes of a matrix
 variable. For example, a wavelength column can display frequency alongside
@@ -2242,6 +2283,14 @@ outlines via `theme.marks.fills.bodies.bar_body`, `histogram_bin` or
 `waterfall_bar` using `DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))`
 from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
 
+#### Beeswarm measurements and breaks
+
+`beeswarm(category=groups, value=measurements)` packs points along each
+category track. Use `.x_scale("log10")` for positive measurements that span
+several orders of magnitude. An open `x_breaks` interval hides points in its
+interior. Hidden points take no packing space and the remaining points keep
+their original row identities.
+
 #### Staged Waterfall (`waterfall`)
 
 `waterfall(...)` retains the legacy single-series cumulative signature
@@ -2265,12 +2314,16 @@ from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
   reports `WaterfallField.CATEGORY`, `SERIES`, `MEASURE`, `VALUE`, `BASELINE`,
   `START`, `END`, and `BALANCE` with exact per-series `SourceMembers`.
 
+An open break on the measurement axis splits a crossing bar into visible
+pieces. The running balance still includes the full contribution. A connector
+at a hidden balance is omitted.
+
 #### Stage Funnel (`stage_funnel`)
 
 `stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
-builds a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
-`PlotKind.STAGE_FUNNEL`). It is strictly distinct from effect/standard-error diagnostic
-funnels:
+draws quantities in stage order (`plots.StageFunnel`, `PlotKind.STAGE_FUNNEL`).
+Keep the axes linear and continuous so the widths or areas retain their
+proportions.
 
 - `stage`, `value`, and optional `series` bind discrete raw keys (`DataRole.STAGE`,
   `DataRole.SERIES`) and nonnegative additive quantities (`DataRole.VALUE`) without
@@ -2289,7 +2342,8 @@ funnels:
   `.value_format(...)` (`"stage_value"`) and `.percent_format(...)` (`"stage_percent"`).
 - Element roles & readback: emits `ElementRole.FUNNEL_STAGE`, `ElementRole.CONNECTOR`,
   and `ElementRole.DATA_LABEL` addressed by `MemberKey.stage(...)` (and series group
-  when bound); `stat_result()` / `render_with_results()` return `plots.StageFunnelResult`
+  when bound). Use `stat_result()` or read the `plots.StageFunnelResult` from
+  `render_with_results().results[0].value`
   (`encoding`, `stages`, `series`, `values`, `ratio_to_initial`, `ratio_to_previous`,
   `ratio_to_total`, `top_widths`, `bottom_widths`, `heights`, `area_shares`, `domains`,
   `members`).
