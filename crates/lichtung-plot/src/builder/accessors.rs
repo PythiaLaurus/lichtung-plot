@@ -1618,9 +1618,10 @@ impl PlotDescription {
     )]
     pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
-            PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
-                Some(DataColumn::Numeric(x))
-            }
+            PlotInput::EllipseSamples { x, .. }
+            | PlotInput::Regression { x, .. }
+            | PlotInput::DensityCurve { x, .. }
+            | PlotInput::Marginal { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::Scatter { x, .. }
             | PlotInput::Errorbar { x, .. }
             | PlotInput::Line { x, .. }
@@ -1659,7 +1660,6 @@ impl PlotDescription {
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
             | PlotInput::Qq { values } => Some(DataColumn::Numeric(values)),
-            PlotInput::DensityCurve { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
                 Some(DataColumn::Numeric(estimate))
             }
@@ -1728,7 +1728,8 @@ impl PlotDescription {
                 .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
-            PlotInput::Drawing
+            PlotInput::SuppliedEllipse { .. }
+            | PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
             | PlotInput::LineFunction(_)
@@ -1736,6 +1737,10 @@ impl PlotDescription {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive plot-input y-column dispatch"
+    )]
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
@@ -1753,6 +1758,7 @@ impl PlotDescription {
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
             PlotInput::Step { y, .. }
+            | PlotInput::EllipseSamples { y, .. }
             | PlotInput::Regression { y, .. }
             | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
             PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
@@ -1827,7 +1833,8 @@ impl PlotDescription {
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
             PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
-            PlotInput::Drawing
+            PlotInput::SuppliedEllipse { .. }
+            | PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
@@ -2065,7 +2072,19 @@ impl PlotDescription {
                     DataColumn::Numeric(close),
                 ])
                 .collect(),
-            PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
+            PlotInput::EllipseSamples {
+                x,
+                y,
+                weights: Some(w),
+                ..
+            } => vec![
+                DataColumn::Numeric(x),
+                DataColumn::Numeric(y),
+                DataColumn::Numeric(w),
+            ],
+            PlotInput::EllipseSamples { x, y, .. }
+            | PlotInput::Regression { x, y }
+            | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
             PlotInput::Histogram { input } => input
@@ -2272,6 +2291,7 @@ impl PlotDescription {
             | PlotInput::LinePathFunction(_)
             | PlotInput::RidgelineCurves { .. }
             | PlotInput::Drawing
+            | PlotInput::SuppliedEllipse { .. }
             | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));

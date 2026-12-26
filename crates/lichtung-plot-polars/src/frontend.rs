@@ -195,6 +195,7 @@ families!(
     Violin,
     Ridgeline,
     Raincloud,
+    CovarianceEllipse,
     Regression,
     Marginal,
     MappedMarginal,

@@ -150,6 +150,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Stackplot(_)
             | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
+            | PreparedFamily::CovarianceEllipse(_)
             | PreparedFamily::Regression(_)
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
@@ -224,6 +225,18 @@ pub(crate) fn collect_family_results(
                 None,
                 ScientificResult::ProbabilityPlot(value),
             )?;
+        }
+        PreparedFamily::CovarianceEllipse(marks) => {
+            for v in &marks.results {
+                push_result(
+                    results,
+                    layer.clone(),
+                    v.group.clone(),
+                    ScientificResult::CovarianceEllipse(crate::data::source::source_arc(
+                        v.capture(registered.source, layer)?,
+                    )?),
+                )?;
+            }
         }
         PreparedFamily::Regression(marks) => {
             let value =

@@ -112,3 +112,5 @@ pub use crate::plots::regression::result::{
     Fit, FitCoefficients, FitDiagnostics, FitGroupResult, FitObservationRows, FitParameters,
     FitPredictionRows, FitResponse, FitResult,
 };
+
+pub use crate::plots::ellipse::{CovarianceEllipseMethod, CovarianceEllipseResult};

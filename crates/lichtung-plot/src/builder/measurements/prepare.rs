@@ -1100,6 +1100,7 @@ impl PlotDescription {
                                 | PlotInput::Eventplot { .. }
                                 | PlotInput::Timeline { .. }
                                 | PlotInput::Ohlc { .. }
+                                | PlotInput::SuppliedEllipse { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1469,6 +1470,9 @@ impl PlotInput {
                     Self::retain_samples(value, source);
                 }
             }
+            Self::EllipseSamples { x, y, .. } => {
+                convert(if side == 0 { x } else { y }, source, target, relation)?;
+            }
             Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
@@ -1624,6 +1628,7 @@ impl PlotInput {
             | Self::Violin { .. }
             | Self::ViolinCurves { .. }
             | Self::Ridgeline { .. }
+            | Self::SuppliedEllipse { .. }
             | Self::RidgelineCurves { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {

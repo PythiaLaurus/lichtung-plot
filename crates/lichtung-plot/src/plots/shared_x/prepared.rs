@@ -775,6 +775,11 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Timeline(marks))
         }
+        PlotKind::CovarianceEllipse => {
+            let marks = crate::plots::ellipse::prepare(source, data)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::CovarianceEllipse(marks))
+        }
         PlotKind::Ohlc => {
             let marks = crate::plots::ohlc::prepare(source, data)?;
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
@@ -1039,6 +1044,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
+            | PlotKind::CovarianceEllipse
             | PlotKind::Ohlc
             | PlotKind::Stackplot
             | PlotKind::Area
@@ -1561,6 +1567,11 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
                     PreparedFamily::Timeline(marks)
+                }
+                PlotKind::CovarianceEllipse => {
+                    let marks = crate::plots::ellipse::prepare(source, data)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::CovarianceEllipse(marks)
                 }
                 PlotKind::Ohlc => {
                     let marks = crate::plots::ohlc::prepare(source, data)?;
@@ -2243,7 +2254,7 @@ fn prepare(
         PlotKind::Stem
         | PlotKind::Rugplot
         | PlotKind::Strip
-        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline | PlotKind::Ohlc
+        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline | PlotKind::CovarianceEllipse | PlotKind::Ohlc
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween => {
@@ -2268,6 +2279,9 @@ fn prepare(
                 }
                 PlotKind::Timeline => {
                     marks!(family, PreparedFamily::Timeline(marks) => marks, "Timeline axes require prepared semantics");
+                }
+                PlotKind::CovarianceEllipse => {
+                    marks!(family, PreparedFamily::CovarianceEllipse(marks) => marks, "ellipse axes require prepared semantics");
                 }
                 PlotKind::Ohlc => {
                     marks!(family, PreparedFamily::Ohlc(marks) => marks, "OHLC axes require prepared semantics");
@@ -2573,6 +2587,7 @@ fn prepare(
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::CovarianceEllipse
                 | PlotKind::Ohlc
                 | PlotKind::Stem
                 | PlotKind::Stackplot

@@ -51,6 +51,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
 | `ridgeline` | Horizontal density profiles stacked along vertical category baselines from samples or supplied `DensityProfiles`, with configurable `overlap`, `area`/`width`/`count` normalization, and `profile_scope`/`grid_scope` | [Distribution diagnostics](#distribution-diagnostics) |
 | `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
+| `covariance_ellipse` | Paired scatter with sample or supplied covariance | [Covariance](#covariance-ellipse) |
 | `regression` | Numeric relationship with a fitted display regression line | [Calibration](#calibration) |
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
@@ -174,3 +175,15 @@ kilograms for the input and displays shares as percentages. Contributions
 of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
 in kilograms. Interpolation and zero crossings use the original x coordinate,
 so converting wavelength to frequency preserves the source endpoint order.
+
+<a id="covariance-ellipse"></a>
+### Reading a covariance ellipse
+
+`covariance_ellipse(x=[1, 2, 3], y=[2, 1, 3], n_std=2)` uses complete
+pairs and the sample denominator n−1. Pass `group` to separate populations
+and `weights` for reliability. In `render_with_results().results`, each
+entry records one center, covariance and pair of semi-axes. A multiplier
+of two describes scatter and makes no confidence claim about the mean.
+
+For a known matrix, use `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`.
+The radii are 4 and 2. A singular matrix can give a segment or point.

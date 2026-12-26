@@ -1096,6 +1096,14 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
+        K::CovarianceEllipse => vec![
+            group("samples", ELLIPSE_SAMPLES),
+            Mode {
+                name: "supplied",
+                fields: ELLIPSE_SUPPLIED,
+                grouped: false,
+            },
+        ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
         K::Density => vec![group("samples", DENSITY), group("curve", DENSITY_CURVE)],
         K::Ecdf => vec![group("samples", HISTOGRAM_SAMPLES)],
@@ -1252,6 +1260,12 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         } else {
             grammar::record(ctx,mode.fields)
         };
+        if kind==PlotKind::CovarianceEllipse {
+            shape=grammar::with(shape,json!({"properties":{"n_std":{"exclusiveMinimum":0}}}));
+            if mode.name=="supplied"{
+                shape=grammar::with(shape,json!({"properties":{"center":{"minItems":2,"maxItems":2},"covariance":{"minItems":2,"maxItems":2,"items":{"minItems":2,"maxItems":2}}}}));
+            }
+        }
         if mode.name == "function" {
             shape = super::function::domain_schema(shape, kind);
         }
@@ -1284,3 +1298,15 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         grammar::object([(mode.name,shape)],&[mode.name])
     }))
 }
+
+const ELLIPSE_SAMPLES: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("n_std").example(Example::Literal("2.0")),
+];
+const ELLIPSE_SUPPLIED: &[Field] = &[
+    mandatory::<Vec<f64>>("center").example(Example::Literal("[0.0,0.0]")),
+    mandatory::<Vec<Vec<f64>>>("covariance").example(Example::Literal("[[4.0,0.0],[0.0,1.0]]")),
+    mandatory::<f64>("n_std").example(Example::Literal("2.0")),
+];

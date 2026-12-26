@@ -61,6 +61,30 @@ macro_rules! records {
         }
     };
 }
+records!(CovarianceEllipse,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric),(n_std:f64),Plot::covariance_ellipse(x,y,n_std));
+impl PlotAdapter<'_, kind::CovarianceEllipse> {
+    /// Use a supplied covariance matrix without a sample table.
+    pub fn from_covariance(
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+    ) -> BindingResult<Self> {
+        Ok(Self::bound(
+            Plot::covariance_ellipse_from_covariance(center, covariance, n_std),
+            None,
+            None,
+            None,
+        ))
+    }
+    /// Bind reliability weights to the original pairs.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let weights = self
+            .capture()
+            .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights);
+        Ok(self)
+    }
+}
 records!(Regression, new, from_data, bind_xy_coords,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (), Plot::regression(x, y));
 records!(Marginal, new, from_data, bind_xy_coords,

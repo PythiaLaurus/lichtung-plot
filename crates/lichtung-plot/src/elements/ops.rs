@@ -158,6 +158,7 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Timeline => out.push((R::TimelineSpan, None, 0)),
+        PlotKind::CovarianceEllipse => out.push((R::Ellipse, None, 0)),
         PlotKind::Ohlc => {
             out.push((R::Wick, None, 0));
             match desc.ohlc_style_spec() {
@@ -690,6 +691,18 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
+        R::Ellipse => {
+            let mut fields = editable_fields_for_role(R::Polygon);
+            fields.extend(editable_fields_for_role(R::Line));
+            fields.extend([
+                F::PointColor,
+                F::PointSize,
+                F::PointShape,
+                F::PointAlpha,
+                F::PointOutline,
+            ]);
+            fields
+        }
         R::CandleBody => vec![
             F::Fill,
             F::FillColor,
@@ -1045,6 +1058,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
+        R::Ellipse => vec![G::Polygon, G::Line, G::Segment, G::Point],
         R::TimelineSpan | R::CandleBody => vec![G::Rectangle, G::Segment],
         R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
@@ -1066,7 +1080,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
-        (PlotKind::Boxplot, R::Mean)
+        (PlotKind::CovarianceEllipse, R::Ellipse)
+        | (PlotKind::Boxplot, R::Mean)
         | (PlotKind::Violin, R::Mean | R::Extrema)
         | (PlotKind::Boxenplot, R::Median)
         | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
@@ -1230,6 +1245,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Dotplot
+            | PlotKind::CovarianceEllipse
             | PlotKind::Timeline
             | PlotKind::SummaryLine
     )

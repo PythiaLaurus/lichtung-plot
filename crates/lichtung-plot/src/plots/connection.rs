@@ -623,6 +623,32 @@ where
     Ok(())
 }
 
+/// Sample a parametric data-space path using the same projected error
+/// criterion, interruption points and total vertex budget as connections.
+pub(crate) fn parametric_path(
+    projection: &crate::layout::Projection,
+    mut evaluate: impl FnMut(f64) -> Result<Point>,
+    pieces: u32,
+) -> Result<Vec<Sample>> {
+    let mut project = |x, y| Projected::primary(projection, x, y);
+    let mut start = project_sample(0., evaluate(0.)?, &mut project)?;
+    let mut out = vec![start];
+    for index in 1..=pieces {
+        let t = f64::from(index) / f64::from(pieces);
+        let end = project_sample(t, evaluate(t)?, &mut project)?;
+        refine(
+            &mut evaluate,
+            &mut project,
+            start,
+            end,
+            MAX_CONNECTION_DEPTH,
+            &mut out,
+        )?;
+        start = end;
+    }
+    Ok(out)
+}
+
 fn smoothstep_value(t: f64) -> f64 {
     let value = t * t * (3.0 - 2.0 * t);
     value.clamp(0.0, 1.0)

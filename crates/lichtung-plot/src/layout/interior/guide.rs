@@ -552,6 +552,7 @@ pub(crate) fn guide_sources(
             marks.guide_entries(chart, binding, theme, operation)
         }
         PlotKind::Qq
+        | PlotKind::CovarianceEllipse
         | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::PointInterval
@@ -1240,7 +1241,8 @@ pub(crate) fn alpha_sources(
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::CovarianceEllipse | PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {
+        }
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,

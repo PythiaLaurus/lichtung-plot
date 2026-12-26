@@ -193,6 +193,38 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::CovarianceEllipse, "samples") => {
+            let mut group = group!()?;
+            let n_std = field(group.fields, "n_std", None)?;
+            let x = group.required("x", Numeric)?;
+            let y = group.required("y", Numeric)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::EllipseSamples {
+                    x: x.numeric(resolver)?,
+                    y: y.numeric(resolver)?,
+                    weights: weights.map(|v| v.numeric(resolver)).transpose()?,
+                    n_std,
+                })
+            }))
+        }
+        (PlotKind::CovarianceEllipse, "supplied") => {
+            let fields = crate::recipe::codec::table(item, &allowed)?;
+            let n_std = field(fields, "n_std", None)?;
+            let c: Vec<f64> = field(fields, "center", None)?;
+            let s: Vec<Vec<f64>> = field(fields, "covariance", None)?;
+            if c.len() != 2 || s.len() != 2 || s.iter().any(|r| r.len() != 2) {
+                return Err(invalid("expected center[2] and covariance[2,2]"));
+            }
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::SuppliedEllipse {
+                    center: [c[0], c[1]],
+                    covariance: [[s[0][0], s[0][1]], [s[1][0], s[1][1]]],
+                    n_std,
+                    weights: None,
+                })
+            }))
+        }
         (PlotKind::Regression, "xy") => simple!(Regression,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Marginal, "xy") => simple!(Marginal,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Density, "samples") => {
@@ -2032,6 +2064,37 @@ pub(crate) fn capture(
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             Ok(group_record("xy", fields))
+        }
+        PlotInput::EllipseSamples {
+            x,
+            y,
+            weights,
+            n_std,
+        } => {
+            put!("samples", "x", x, numeric);
+            put!("samples", "y", y, numeric);
+            if let Some(w) = weights {
+                put!("samples", "weights", w, numeric);
+            }
+            fields.insert("n_std", n_std.encode());
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::SuppliedEllipse {
+            center,
+            covariance,
+            n_std,
+            weights,
+        } => {
+            if weights.is_some() {
+                return Err(invalid("supplied covariance cannot take weights"));
+            }
+            fields.insert("center", center.to_vec().encode());
+            fields.insert(
+                "covariance",
+                covariance.map(|row| row.to_vec()).to_vec().encode(),
+            );
+            fields.insert("n_std", n_std.encode());
+            Ok(group_record("supplied", fields))
         }
         PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
             group!("xy",x:x=>numeric,y:y=>numeric)

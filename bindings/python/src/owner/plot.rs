@@ -360,7 +360,7 @@ macro_rules! prepare_capability {
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Stackplot, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -1725,6 +1725,8 @@ owner_api! {
             category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
             density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
         ) => Ridgeline, ViolinCurvesArgs { category, coordinate, density, series };
+        #[pyo3(signature=(data=None,*,x,y,n_std,weights=None,group=None))]
+        fn covariance_ellipse(x:&Bound<'_,PyAny>,y:&Bound<'_,PyAny>,n_std:&Bound<'_,PyAny>,weights:Option<&Bound<'_,PyAny>>,group:Option<&Bound<'_,PyAny>>)=>CovarianceEllipse,CovarianceEllipseArgs{x,y,n_std,weights,group};
         #[pyo3(signature = (data=None, *, x, y))]
         fn regression(
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
@@ -2716,6 +2718,22 @@ owner_api! {
             }
         })?;
         Ok(values::curve::PySampleResult { native: result })
+    }
+
+    #[staticmethod]
+    fn supplied_ellipse(
+        py: Python<'_>,
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+    ) -> PyResult<Self> {
+        let native = core::Plot::covariance_ellipse_from_covariance(center, covariance, n_std)
+            .default_theme(PyTheme::capture_default(py)?);
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::CovarianceEllipse(input::Config::restored(native)?))),
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        })
     }
 
     #[staticmethod]

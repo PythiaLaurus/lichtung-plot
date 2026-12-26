@@ -1050,6 +1050,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::CovarianceEllipse
                 | PlotKind::Ohlc
                 | PlotKind::Line
                 | PlotKind::Step
@@ -1108,6 +1109,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::CovarianceEllipse
                 | PlotKind::Ohlc
                 | PlotKind::Marginal
                 | PlotKind::Matrix

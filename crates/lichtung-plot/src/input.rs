@@ -775,6 +775,18 @@ pub(crate) enum PlotInput {
     Raincloud {
         input: RaincloudInput,
     },
+    EllipseSamples {
+        x: NumericValues,
+        y: NumericValues,
+        weights: Option<NumericValues>,
+        n_std: f64,
+    },
+    SuppliedEllipse {
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+        weights: Option<NumericValues>,
+    },
     Regression {
         x: NumericValues,
         y: NumericValues,
@@ -912,9 +924,9 @@ impl PlotInput {
             return None;
         }
         match self {
-            Self::Regression { x, y } | Self::Marginal { x, y } => {
-                Some(if logical == 0 { x } else { y })
-            }
+            Self::EllipseSamples { x, y, .. }
+            | Self::Regression { x, y }
+            | Self::Marginal { x, y } => Some(if logical == 0 { x } else { y }),
             Self::Dotplot(dotplot::DotplotInput::Samples { values, .. })
             | Self::Density { values, .. }
             | Self::Ecdf { values, .. }
@@ -950,7 +962,8 @@ impl PlotInput {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Stackplot(input) => input.x.len(),
-            Self::Regression { x, .. }
+            Self::EllipseSamples { x, .. }
+            | Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
@@ -1002,7 +1015,10 @@ impl PlotInput {
             }
             Self::BoxplotSummary { summary, .. } => summary.groups().len(),
             Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
-            Self::Drawing | Self::LineFunction(_) | Self::LinePathFunction(_) => 0,
+            Self::SuppliedEllipse { .. }
+            | Self::Drawing
+            | Self::LineFunction(_)
+            | Self::LinePathFunction(_) => 0,
             Self::Table(table) => table.shape.0,
         }
     }
@@ -1021,7 +1037,8 @@ impl PlotInput {
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
             Self::Stackplot(input) => Some(input.x.raw_name()),
-            Self::Regression { x, .. }
+            Self::EllipseSamples { x, .. }
+            | Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
@@ -1130,7 +1147,9 @@ impl PlotInput {
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::Matrix { .. } | Self::Drawing | Self::SuppliedEllipse { .. } | Self::Table(_) => {
+                None
+            }
         }
     }
 
@@ -1145,9 +1164,10 @@ impl PlotInput {
             Self::Area { value, .. } => Some(value.raw_name()),
             Self::Ribbon { upper, .. } => Some(upper.raw_name()),
             Self::FillBetween { first, .. } => Some(first.raw_name()),
-            Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
-                Some(y.raw_name())
-            }
+            Self::Step { y, .. }
+            | Self::EllipseSamples { y, .. }
+            | Self::Regression { y, .. }
+            | Self::Marginal { y, .. } => Some(y.raw_name()),
             Self::Stem {
                 position,
                 value,
@@ -1218,6 +1238,7 @@ impl PlotInput {
             | Self::Qq { .. }
             | Self::Matrix { .. }
             | Self::Drawing
+            | Self::SuppliedEllipse { .. }
             | Self::Table(_) => None,
         }
     }

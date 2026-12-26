@@ -628,3 +628,11 @@ column keeps its column unit without double conversion. Captured scalar
 references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
+
+### Paired scatter
+
+The center uses axis point units. Matrix entries use difference products
+(xx, xy, yy). For an affine unit change with diagonal scale A and shift b,
+the center becomes Aμ+b and the covariance becomes A S Aᵀ. Supplied
+matrices require affine conversions. Principal radii are numerical lengths
+in the declared coordinate basis; unequal dimensions have no shared length.

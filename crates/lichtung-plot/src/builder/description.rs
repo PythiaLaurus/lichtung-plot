@@ -3687,6 +3687,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Rugplot
         | PlotKind::Eventplot
         | PlotKind::Timeline
+        | PlotKind::CovarianceEllipse
         | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::Heatmap

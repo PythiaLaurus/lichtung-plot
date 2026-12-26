@@ -962,6 +962,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         | PlotInput::DensityCurve { .. }
         | PlotInput::Ecdf { .. }
         | PlotInput::Qq { .. }
+        | PlotInput::EllipseSamples { .. }
+        | PlotInput::SuppliedEllipse { .. }
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }
         | PlotInput::Matrix { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],

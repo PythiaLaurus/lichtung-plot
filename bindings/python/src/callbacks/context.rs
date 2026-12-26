@@ -175,6 +175,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Violin => "violin",
         core::plots::PlotKind::Ridgeline => "ridgeline",
         core::plots::PlotKind::Raincloud => "raincloud",
+        core::plots::PlotKind::CovarianceEllipse => "covariance_ellipse",
         core::plots::PlotKind::Regression => "regression",
         core::plots::PlotKind::Marginal => "marginal",
         core::plots::PlotKind::Matrix => "matrix",

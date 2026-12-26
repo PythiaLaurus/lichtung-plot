@@ -368,6 +368,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Eventplot => ScaleChannel::LineColor,
         PlotKind::Bar
         | PlotKind::Timeline
+        | PlotKind::CovarianceEllipse
         | PlotKind::Ohlc
         | PlotKind::Stackplot
         | PlotKind::Area

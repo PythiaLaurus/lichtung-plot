@@ -1380,6 +1380,34 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Raincloud { input })
     }
 
+    /// Draw n_std multiples of paired sample standard deviations along principal axes.
+    #[must_use]
+    pub fn covariance_ellipse(
+        x: NumericValues,
+        y: NumericValues,
+        n_std: f64,
+    ) -> Plot<crate::kind::CovarianceEllipse> {
+        Self::new(PlotInput::EllipseSamples {
+            x,
+            y,
+            weights: None,
+            n_std,
+        })
+    }
+    /// Draw a supplied covariance matrix without fitting observations.
+    #[must_use]
+    pub fn covariance_ellipse_from_covariance(
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+    ) -> Plot<crate::kind::CovarianceEllipse> {
+        Self::new(PlotInput::SuppliedEllipse {
+            center,
+            covariance,
+            n_std,
+            weights: None,
+        })
+    }
     /// Construct a regression plot.
     #[must_use]
     pub fn regression(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Regression> {

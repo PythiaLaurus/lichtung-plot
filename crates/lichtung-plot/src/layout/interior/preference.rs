@@ -457,6 +457,13 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), stroke)
         }
+        PlotKind::CovarianceEllipse => {
+            let marks = standard!("CovarianceEllipse", F::CovarianceEllipse(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
         PlotKind::Ohlc => {
             let marks = standard!("Ohlc", F::Ohlc(marks) => marks);
             let stroke = crate::render::geometry::line_ink_width(

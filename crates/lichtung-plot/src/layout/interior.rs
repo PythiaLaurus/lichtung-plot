@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -197,6 +197,9 @@ pub(crate) fn measure_selected_interior(
         }
         PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
         PlotKind::Timeline => crate::plots::timeline::measure_marks(plot, context, request, layout),
+        PlotKind::CovarianceEllipse => {
+            crate::plots::ellipse::measure_marks(plot, context, request, layout)
+        }
         PlotKind::Ohlc => crate::plots::ohlc::measure_marks(plot, context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
@@ -398,6 +401,7 @@ impl PlotDescription {
             PlotKind::Timeline => Some(crate::plots::timeline::intrinsic_body_minimum(
                 registered, theme,
             )?),
+            PlotKind::CovarianceEllipse => Some((4., 4.)),
             PlotKind::Ohlc => Some(crate::plots::ohlc::intrinsic_body_minimum(
                 registered, theme,
             )?),
@@ -748,6 +752,7 @@ pub(crate) enum MarkPayload {
     Dotplot(crate::plots::dotplot::DotplotPayload),
     Ticks(crate::plots::ticks::TickPayload),
     Timeline(crate::plots::timeline::TimelinePayload),
+    Ellipse(crate::plots::ellipse::EllipsePayload),
     Ohlc(crate::plots::ohlc::OhlcPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Fills(crate::plots::fills::FillPayload),
@@ -818,6 +823,7 @@ impl SelectedMarkPlan {
             MarkPayload::Dotplot(payload) => payload.draw(backend),
             MarkPayload::Ticks(payload) => payload.draw(backend),
             MarkPayload::Timeline(payload) => payload.draw(backend),
+            MarkPayload::Ellipse(payload) => payload.draw(backend),
             MarkPayload::Ohlc(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Fills(payload) => payload.draw(backend),

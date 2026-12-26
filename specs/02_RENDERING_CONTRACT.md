@@ -4153,6 +4153,22 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### Covariance ellipse
+
+`Plot::covariance_ellipse(x,y,n_std)` retains complete pairs per group.
+Weights are nonnegative reliability weights. Normalizing to q, use the
+weighted mean and divide the weighted central second moment by
+`1 - sum(q²)` (ordinary sample covariance for equal weights). Zero mass
+retains the row without contributing to moments. Two positive weights are
+required. The mutually exclusive supplied mode takes Center[2] and
+Covariance[2,2], with separate domains and no observation identities.
+The finite symmetric positive semidefinite matrix gives radii
+`n_std * sqrt(eigenvalue)` for a positive multiplier. Rank one produces
+a segment and rank zero a point. All three geometries use the Ellipse role.
+Scientific results retain the effective coordinates, principal direction,
+radii, shape, actual members and multiplier. The scale describes scatter;
+it carries no coverage or mean confidence claim.
+
 ### OHLC (`Plot::ohlc`)
 
 `Plot::ohlc(time, open, high, low, close)` constructs financial open-high-low-close

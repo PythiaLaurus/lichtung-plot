@@ -5006,6 +5006,19 @@ impl Plot<crate::kind::Timeline> {
     }
 }
 
+impl Plot<crate::kind::CovarianceEllipse> {
+    /// Bind nonnegative reliability weights to paired samples.
+    #[must_use]
+    pub fn weights(mut self, values: crate::NumericValues) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::EllipseSamples { weights, .. }
+            | PlotInput::SuppliedEllipse { weights, .. } => *weights = Some(values),
+            _ => unreachable!(),
+        }
+        self.description.renew_role(DataRole::Weights);
+        self
+    }
+}
 impl Plot<crate::kind::Ohlc> {
     /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
     #[must_use]

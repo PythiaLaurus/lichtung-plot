@@ -995,6 +995,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
+        ScientificResult::CovarianceEllipse(native) => wrap!(PyCovarianceEllipseResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
         ScientificResult::Stat(native) => wrap!(PyStatResult, native),
         ScientificResult::Box(native) => wrap!(PyBoxSummary, native),
@@ -1992,6 +1993,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
+    module.add_class::<PyCovarianceEllipseResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
     module.add_class::<PyFitGroupResult>()?;
@@ -2190,5 +2192,92 @@ impl PyStackSpan {
         PyStackNode {
             native: self.native.right.clone(),
         }
+    }
+}
+
+record!(
+    PyCovarianceEllipseResult,
+    "CovarianceEllipseResult",
+    "lichtung_plot.stats",
+    std::sync::Arc<lichtung_plot::stats::CovarianceEllipseResult>
+);
+#[pymethods]
+impl PyCovarianceEllipseResult {
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+    fn members(&self) -> Option<PySourceMembers> {
+        self.native
+            .members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn method(&self) -> &'static str {
+        self.native.method().name()
+    }
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn center(&self) -> (f64, f64) {
+        self.native.center.into()
+    }
+    #[getter]
+    fn covariance(&self) -> [(f64, f64); 2] {
+        self.native.covariance.map(Into::into)
+    }
+    #[getter]
+    fn semi_axes(&self) -> (f64, f64) {
+        self.native.semi_axes.into()
+    }
+    #[getter]
+    fn direction(&self) -> (f64, f64) {
+        self.native.direction.into()
+    }
+    #[getter]
+    fn n_std(&self) -> f64 {
+        self.native.n_std
+    }
+    #[getter]
+    fn n(&self) -> Option<usize> {
+        self.native.n
+    }
+    #[getter]
+    fn slots(&self) -> Vec<usize> {
+        self.native.slots.clone()
+    }
+    #[getter]
+    fn rows(&self) -> Vec<usize> {
+        self.native.rows.clone()
+    }
+    #[getter]
+    fn pairs(&self) -> Vec<(f64, f64)> {
+        self.native.pairs.iter().copied().map(Into::into).collect()
+    }
+    #[getter]
+    fn weights(&self) -> Option<Vec<f64>> {
+        self.native.weights.clone()
+    }
+    #[getter]
+    fn units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
+    }
+    #[getter]
+    fn covariance_units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .covariance_units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
     }
 }

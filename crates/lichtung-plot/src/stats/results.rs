@@ -1000,6 +1000,8 @@ pub enum ScientificResult {
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.
     Fit(crate::stats::FitResult),
+    /// Paired scatter, or supplied covariance.
+    CovarianceEllipse(Arc<crate::stats::CovarianceEllipseResult>),
     /// Actual owning statistical fields.
     Stat(StatResult),
     /// Actual box summaries and outlier relations.

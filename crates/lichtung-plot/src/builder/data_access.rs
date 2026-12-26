@@ -1584,6 +1584,35 @@ impl<'a> RoleInventory<'a> {
                     self.category(Role::SamplingUnits, units);
                 }
             }
+            PlotInput::EllipseSamples { x, y, weights, .. } => {
+                self.numeric(Role::X, x);
+                self.numeric(Role::Y, y);
+                if let Some(w) = weights {
+                    self.numeric(Role::Weights, w);
+                }
+            }
+            PlotInput::SuppliedEllipse {
+                center, covariance, ..
+            } => {
+                let c = NumericValues::new("center", *center);
+                let m = data::ArrayValues::F64D2(
+                    data::NdArray::new([2, 2], covariance.as_flattened().to_vec())
+                        .expect("fixed matrix"),
+                );
+                for (role, payload, shape) in [
+                    (Role::Center, DataPayload::Numeric(c), vec![2]),
+                    (Role::Covariance, DataPayload::Array(m), vec![2, 2]),
+                ] {
+                    let component =
+                        DataComponentInfo::captured("values", &payload).expect("ellipse component");
+                    let domain = self.domain(
+                        DomainSlot::Cells(role),
+                        shape.iter().product(),
+                        vec![component],
+                    );
+                    self.push(role, payload, Some(shape), None, vec![domain]);
+                }
+            }
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 self.numeric(Role::X, x);
                 self.numeric(Role::Y, y);

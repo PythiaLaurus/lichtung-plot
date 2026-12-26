@@ -232,6 +232,7 @@ pub(super) fn parent_orders(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
+            | PlotKind::CovarianceEllipse
             | PlotKind::Ohlc
             | PlotKind::Line
             | PlotKind::Area

@@ -5772,6 +5772,11 @@ class Raincloud(
         return self
 
 
+class CovarianceEllipse(_NumericX, _NumericY, _Facet, _Group, _Guides, _Annotations, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+
 class Regression(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
@@ -8693,6 +8698,31 @@ def raincloud(
         category_label=category_label, value_label=value_label, hue_label=hue_label,
         unset=_UNSET,
     )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
+
+
+def covariance_ellipse(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None,
+    y: _NumericInput | None = None, n_std: float = 2.0,
+    center: Sequence[float] | None = None,
+    covariance: Sequence[Sequence[float]] | None = None,
+    group: _DiscreteKeyInput | None = None, weights: _NumericInput | None = None,
+) -> CovarianceEllipse:
+    """Draw paired scatter or a supplied covariance matrix at a standard deviation multiple."""
+    if center is not None or covariance is not None:
+        if center is None or covariance is None or any(
+            v is not None for v in (data, x, y, weights, group)
+        ):
+            raise ValueError("center and covariance are exclusive with sample inputs")
+        return CovarianceEllipse._from_owner(
+            _native._PlotOwner.supplied_ellipse(center, covariance, n_std)
+        )
+    if x is None or y is None:
+        raise ValueError("paired x and y are required")
+    return CovarianceEllipse._from_owner(
+        _native._PlotOwner.covariance_ellipse(
+            data, x=x, y=y, n_std=n_std, weights=weights, group=group,
+        )
+    )
 
 
 def regression(

@@ -419,9 +419,11 @@ impl InteriorRoute {
             }
             // Both a categorical observation clock and keyed lanes are valid.
             Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,
-            Self::StandardCoordinate(StandardCoordinate::Dotplot | StandardCoordinate::Ohlc) => {
-                !has_categories[0] && !has_categories[1]
-            }
+            Self::StandardCoordinate(
+                StandardCoordinate::Dotplot
+                | StandardCoordinate::CovarianceEllipse
+                | StandardCoordinate::Ohlc,
+            ) => !has_categories[0] && !has_categories[1],
             Self::StandardCoordinate(StandardCoordinate::Timeline) => !has_categories[0],
             Self::StandardCoordinate(family) => {
                 !logarithmic

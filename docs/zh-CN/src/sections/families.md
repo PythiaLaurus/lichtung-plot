@@ -50,6 +50,7 @@
 | `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
 | `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [分布诊断](#distribution-diagnostics) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
+| `covariance_ellipse` | 配对样本或给定协方差的散布椭圆 | [Covariance](#covariance-ellipse) |
 | `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
@@ -158,3 +159,14 @@ ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
 按百分比显示份额。贡献量为 1 kg 和 3 kg 时，两层厚度为 25 和 75，
 结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
 把波长换算成频率后，结果仍按原波长顺序保留两端。
+
+<a id="covariance-ellipse"></a>
+### 读懂协方差椭圆
+
+`covariance_ellipse(x=[1, 2, 3], y=[2, 1, 3], n_std=2)` 使用完整配对，样本分母为 n−1。
+用 `group` 分组，或用 `weights` 指定可靠性权重。可从
+`render_with_results().results` 逐组读取中心、协方差和半轴。两倍标准差描述散布，
+不能据此推断均值置信域。
+
+已有矩阵时用 `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`，
+半轴为 4 和 2。奇异矩阵可退化为线段或点。

@@ -123,6 +123,7 @@ class ElementRole(_Enum):
     RUG = "rug"
     EVENT = "event"
     TIMELINE_SPAN = "timeline_span"
+    ELLIPSE = "ellipse"
     CANDLE_BODY = "candle_body"
     WICK = "wick"
     OPEN_TICK = "open_tick"

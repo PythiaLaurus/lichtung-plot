@@ -72,6 +72,8 @@ pub enum ElementRole {
     TimelineSpan,
     /// OHLC candlestick body (`open`..`close` rectangle or flat crossbar).
     CandleBody,
+    /// Paired scatter contour or its degenerate geometry.
+    Ellipse,
     /// OHLC high-low vertical wick segment.
     Wick,
     /// OHLC ticks-mode opening price horizontal tick.
@@ -171,6 +173,7 @@ impl ElementRole {
             Self::Rug => "rug",
             Self::Event => "event",
             Self::TimelineSpan => "timeline_span",
+            Self::Ellipse => "ellipse",
             Self::CandleBody => "candle_body",
             Self::Wick => "wick",
             Self::OpenTick => "open_tick",
@@ -238,6 +241,7 @@ impl ElementRole {
             "rug" => Self::Rug,
             "event" => Self::Event,
             "timeline_span" => Self::TimelineSpan,
+            "ellipse" => Self::Ellipse,
             "candle_body" => Self::CandleBody,
             "wick" => Self::Wick,
             "open_tick" => Self::OpenTick,
@@ -2364,6 +2368,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Eventplot => &[(R::Event, None, 0)],
         K::Dotplot => &[(R::Point, None, 0)],
         K::Timeline => &[(R::TimelineSpan, None, 0)],
+        K::CovarianceEllipse => &[(R::Ellipse, None, 0)],
         K::Ohlc => &[
             (R::Wick, None, 0),
             (R::CandleBody, None, 0),

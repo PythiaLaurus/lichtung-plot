@@ -30,6 +30,7 @@ pub use fills::{FillCondition, FillInterpolate};
 pub(crate) mod heatmap;
 pub(crate) mod histogram;
 pub use histogram::HistogramResult;
+pub(crate) mod ellipse;
 pub(crate) mod horizontal_bar;
 pub(crate) mod interaction;
 pub(crate) mod interval_estimate;

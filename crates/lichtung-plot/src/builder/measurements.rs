@@ -251,7 +251,9 @@ impl PlotInput {
                     close
                 }),
             ],
-            P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
+            P::EllipseSamples { x, y, .. } | P::Regression { x, y } | P::Marginal { x, y } => {
+                [Some(x), Some(y)]
+            }
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
             | P::DensityCurve { x: values, .. }
@@ -283,7 +285,8 @@ impl PlotInput {
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::RidgelineCurves { profiles, .. } => [Some(profiles.coordinate()), None],
             P::Raincloud { input } => [None, Some(input.measurement())],
-            P::Drawing
+            P::SuppliedEllipse { .. }
+            | P::Drawing
             | P::Matrix { .. }
             | P::Table(_)
             | P::Heatmap { .. }
