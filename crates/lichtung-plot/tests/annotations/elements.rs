@@ -235,7 +235,8 @@ fn the_closed_dash_has_a_miter_where_the_last_and_first_runs_meet() -> Result<()
         );
     let plot = Plot::drawing().size(160, 160).add_named(ring, "ring")?;
     let frozen = plot.render()?.drawn_element(&plot.element_ref("ring")?)?;
-    assert!(!frozen.is_empty());
+    let ink = frozen.ink_bounds().expect("miter touches the clip");
+    assert!(ink.left() < 27. && ink.top() < 27.);
     Ok(())
 }
 
@@ -250,8 +251,9 @@ fn infinite_guide_checks_the_selected_axis_instead_of_the_primary_scale() -> Res
         NumericValues::new("y", [1., 5.]),
     )
     .x_scale(AxisScale::Log10)
+    .y_limits(1., 5.)
     .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(-10., 10.)?)?;
-    let rule = GuideSpec::line((-3., 2.), 0.5)?;
+    let rule = GuideSpec::line((0., 3.), 0.5)?;
     let frame = chart
         .clone()
         .add_with(
@@ -259,11 +261,24 @@ fn infinite_guide_checks_the_selected_axis_instead_of_the_primary_scale() -> Res
             Overlay::default().x_axis(AxisSide::Top),
         )?
         .render_for_picking()?;
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&lichtung_plot::layout::RectRef::plot_area(
+            lichtung_plot::layout::PanelPath::root(),
+        ))?;
+    // The line on the independent axis passes through the panel center.
+    let at = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
     assert!(frame
-        .elements()
+        .hit_test(at)?
         .iter()
+        .filter_map(|h| h.element())
         .any(|m| m.role() == ElementRole::ReferenceLine));
-    assert!(chart.guide(rule).render().is_err());
+    let error = chart.guide(rule).render().unwrap_err().to_string();
+    assert!(error.contains("nonlinear"), "{error}");
     Ok(())
 }
 

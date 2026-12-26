@@ -160,7 +160,10 @@ panel_text_annotations=[{position="bottom_right", text="receiver"}]
         Some(DataAreaCorner::BottomRight)
     );
     let out = styled.render()?;
-    assert!(out.text_metrics(&leaf)?.visible_bounds().unwrap().height() > 15.);
+    assert!((out.text_metrics(&leaf)?.font_size() - 28.).abs() < 1e-6);
+    let svg = out.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("receiver") && !text.contains("donor"));
     Ok(())
 }
 
@@ -173,11 +176,17 @@ fn panel_note_has_one_owner_across_linked_marginal_regions() -> Result<()> {
     .size(720, 600)
     .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "note")?);
     let frame = plot.render_for_picking()?;
-    let notes = frame
+    let mut notes = frame
         .elements()
         .iter()
         .filter(|e| e.role() == ElementRole::Text);
-    assert_eq!(notes.count(), 1);
+    let note = notes.next().unwrap();
+    assert!(notes.next().is_none());
+    let root = plot.element_ref(LayerSlot::Added(0))?;
+    assert_eq!(
+        note.ink_bounds(),
+        frame.output().text_metrics(&root)?.visible_bounds()
+    );
     Ok(())
 }
 
@@ -185,7 +194,8 @@ fn panel_note_has_one_owner_across_linked_marginal_regions() -> Result<()> {
 fn panel_note_hidden_slot_does_not_collide_or_renumber_the_next_note() -> Result<()> {
     let note = PlotTextAnnotation::new(DataAreaCorner::TopLeft, "i")?;
     let plot = chart().text_annotation(note.clone()).text_annotation(note);
-    assert!(plot.render().is_err());
+    let error = plot.render().unwrap_err().to_string();
+    assert!(error.contains("panel annotations overlap"), "{error}");
     let first = plot.element_ref(LayerSlot::Added(0))?;
     let second = plot.element_ref(LayerSlot::Added(1))?;
     let separated = plot.clone().edit_elements(
@@ -200,7 +210,10 @@ fn panel_note_hidden_slot_does_not_collide_or_renumber_the_next_note() -> Result
     let hidden = plot.edit_elements([first], [ElementEdit::visible(false)])?;
     let moved = hidden.move_elements([second.clone()], LayerOrder::before(LayerSlot::Primary))?;
     let frame = moved.render_for_picking()?;
-    assert_eq!(frame.elements()[0].role(), ElementRole::Text);
+    let first_ink = &frame.elements()[0];
+    assert_eq!(first_ink.role(), ElementRole::Text);
+    let child = moved.element_ref(ElementQuery::children(&second))?;
+    assert_eq!(first_ink.reference(), Some(&child));
     let out = frame.output();
     assert!(out
         .text_metrics(TextTarget::panel_annotation(0))?
