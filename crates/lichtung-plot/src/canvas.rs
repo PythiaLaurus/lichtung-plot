@@ -6617,16 +6617,29 @@ impl Canvas {
                 )?;
                 (LayoutRole::Panel, frame, None)
             } else {
+                let picking = scope
+                    .root
+                    .operation
+                    .pick_collector
+                    .as_deref()
+                    .filter(|_| placement.is_standalone_axis());
+                let mut local = picking.map(|_| crate::elements::picking::PickCollector::new());
                 let placed = placement.clone().prepare(
                     resolve,
                     Some(parent_theme),
                     Some(&base),
                     raw_origin,
                     &scope.root.operation.legend_builds,
-                    None,
+                    local.as_mut(),
                 )?;
                 if placed.is_empty() {
                     return Ok(None);
+                }
+                if let Some((collector, local)) = picking.zip(local) {
+                    collector
+                        .lock()
+                        .map_err(|_| Error::Render("axis pick collector lock poisoned".into()))?
+                        .mount_axis(token, &owner, local)?;
                 }
                 let role = if placed.is_frozen() {
                     LayoutRole::FrozenPanel

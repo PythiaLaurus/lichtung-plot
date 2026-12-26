@@ -2763,7 +2763,12 @@ fn prepare_standalone_projected_layer(
                 let mut backend = calls.take_svg_backend()?;
                 calls.replay(width, height, &mut backend, "standalone scientific layer")?;
                 let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
-                let picks = calls.replay_picks(width, height, scene.native_frozen_fonts())?;
+                let picks = calls.replay_picks(
+                    width,
+                    height,
+                    scene.native_frozen_fonts(),
+                    crate::elements::picking::PlacedAxes::new(),
+                )?;
                 pick.lock()
                     .map_err(|_| Error::Render("scientific pick collector lock poisoned".into()))?
                     .set_scene(picks);

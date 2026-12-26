@@ -701,7 +701,9 @@ fn panel_tick_hit(
 #[test]
 fn unlabelled_minor_ticks_are_pickable_without_calling_the_formatter() -> Result<()> {
     use lichtung_plot::{
+        composition::{ObjectFit, Placement},
         coordinates::{AxisValue, MinorTicks, Ticks},
+        layout::RectRef,
         NumericFormat,
     };
     let minor = MinorTicks::positions([0.5])?.format(Some(
@@ -713,9 +715,12 @@ fn unlabelled_minor_ticks_are_pickable_without_calling_the_formatter() -> Result
             AxisTick::new(1., "1"),
         ]))
         .options(AxisOptions::new().minor_ticks(minor));
-    let frame = Canvas::grid(1, 1)?
-        .panel(0, 0, Ticks::minor(&axis).show_labels(false))?
-        .render_for_picking()?;
+    let band = Ticks::minor(&axis).show_labels(false);
+    let canvas = Canvas::grid(1, 2)?
+        .panel(0, 0, band.clone())?
+        .reserve(0, 1, (160., 50.))?
+        .panel_placement(("copy", Placement::in_slot(band, 0, 1)?.fit(ObjectFit::Fill)))?;
+    let frame = canvas.render_for_picking()?;
     let spine = rulers(frame.output().layout_report()?)[0].children()[0].allocated();
     let tick = single_tick_hit(
         &frame,
@@ -724,6 +729,24 @@ fn unlabelled_minor_ticks_are_pickable_without_calling_the_formatter() -> Result
     )?;
     assert!(tick.is_minor());
     assert_eq!(tick.value(), Some(&AxisValue::Numeric(0.5)));
+
+    // The marks-only copy fills the reserved slot. It has its own panel path,
+    // even though its only tick has the same value and slot as the first panel.
+    let slot = frame.output().layout_report()?.rect(&RectRef::slot(0, 1))?;
+    let center = (
+        slot.left() + slot.width() / 2.,
+        slot.top() + slot.height() / 2.,
+    );
+    let hits = frame.hit_test(center)?;
+    let [hit] = hits.as_slice() else {
+        panic!("expected the fitted minor tick, got {hits:?}");
+    };
+    assert_eq!(hit.panel(), &canvas.free_panel_path("copy").unwrap());
+    assert_eq!(hit.placement_index(), None);
+    assert!(
+        matches!(hit.guide(), Some(lichtung_plot::guides::GuideHit::AxisTick(copy))
+        if copy.is_minor() && copy.source_index() == 0 && copy.value() == tick.value())
+    );
     Ok(())
 }
 

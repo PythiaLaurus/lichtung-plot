@@ -2377,14 +2377,18 @@ impl PickSceneBuilder {
         self.owner_stack.last().copied()
     }
 
-    fn push_node_to_active(&mut self, node: PickNode) {
+    fn active_nodes(&mut self) -> &mut Vec<PickNode> {
         if let Some(top) = self.group_stack.last_mut() {
-            top.group.children.push(node);
+            &mut top.group.children
         } else if self.in_grid {
-            self.grid_buf.push(node);
+            &mut self.grid_buf
         } else {
-            self.body.push(node);
+            &mut self.body
         }
+    }
+
+    fn push_node_to_active(&mut self, node: PickNode) {
+        self.active_nodes().push(node);
     }
 
     fn push_leaf(&mut self, leaf: PickLeaf) {

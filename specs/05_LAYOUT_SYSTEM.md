@@ -5937,6 +5937,11 @@ anchor from `Hit::panel()` and `guides::GuideHit::AxisTick(AxisTickHit)` from
 `Hit::guide()` through that same frozen paint batch, without indexing during
 ordinary publication or width/height sizing, without calling formatters for
 hidden labels, and without re-running locators.
+For an axis or tick band mounted by a Canvas placement, the anchor is
+the occurrence's free panel path, including any enclosing panels. Apply the
+final fit, clip and paint order to its hits. Only an enclosing composition
+placement supplies a `placement_index`; a Canvas placement alone leaves it
+unset.
 `AxisTickHit` exposes `axis()`, `is_minor()`, `source_index()` (preserving
 source order across reversal, original callback indices for
 `TickGeneration::function`, original declared slots for

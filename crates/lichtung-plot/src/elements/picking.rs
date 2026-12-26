@@ -473,7 +473,11 @@ pub(crate) struct PickCollector {
     owners: Vec<PickOwner<PickedElement>>,
     pub(crate) panels: HashMap<PanelPath, PanelPickBucket>,
     pub(crate) scene: Option<PickScene>,
+    // Deferred calls are resolved in dependency order and replayed in paint order.
+    pub(crate) placed_axes: PlacedAxes,
 }
+
+pub(crate) type PlacedAxes = HashMap<usize, (u32, PickScene)>;
 
 /// One panel's latest-trial pick owner IDs (reset cleanly on each fit round).
 #[derive(Debug, Default, Clone)]
@@ -567,6 +571,7 @@ impl PickCollector {
             owners: Vec::new(),
             panels: HashMap::new(),
             scene: None,
+            placed_axes: HashMap::new(),
         }
     }
 
