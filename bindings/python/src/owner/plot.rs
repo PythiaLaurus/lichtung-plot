@@ -9,7 +9,7 @@ use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{self as core, kind};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -4504,27 +4504,6 @@ owner_api! {
     fn hue(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
         if regions::mapped(slf)? {
             return regions::rebind(slf, values, regions::Channel::Hue);
-        }
-        let legacy_native =
-            if values.is_instance_of::<PyList>() || values.is_instance_of::<PyTuple>() {
-                match slf.try_borrow() {
-                    Ok(owner) => match owner.native.as_deref() {
-                        Some(NativePlot::Scatter(config)) => config.is_core(),
-                        Some(_) => false,
-                        None => true,
-                    },
-                    // Keep routing diagnostics behind the existing native
-                    // conversion; update reports the owner failure afterwards.
-                    Err(_) => true,
-                }
-            } else {
-                false
-            };
-        if legacy_native {
-            let values = input::category(values, "hue")?;
-            return Self::update(slf, |native| {
-                map_kinds!(native, [Scatter], plot => plot.hue(values))
-            });
         }
         Self::prepare_input(slf, |native, roots| {
             prepare_capability!(Hue, native, config => input::hue(config, roots, values))

@@ -89,6 +89,42 @@ fn one_category_named<K: kind::Marker>(
     Ok(families::finish(config, roots, aliases))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one captured discrete key is forwarded through the three existing owners"
+)]
+fn one_discrete_key<K: kind::Marker>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    scope: CategoryScope,
+    native: impl FnOnce(Plot<K>, core::CategoryValues) -> PyResult<Plot<K>>,
+    ndarray: impl FnOnce(
+        nd::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<nd::PlotAdapter<'static, K>, nd::AdapterError>,
+    polars: impl FnOnce(
+        pl::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
+) -> PyResult<Prepared<K>> {
+    let mut roots = roots.stage(value.py())?;
+    let copies = if matches!(scope, CategoryScope::Cells) {
+        1
+    } else {
+        config.row_copies()
+    };
+    let mut aliases = Vec::new();
+    let scalar = Scalar::fresh(&mut roots, value, Role::DiscreteKey, role, &mut aliases)?;
+    let values = scalar.adopt_rows(
+        scalar.discrete_key_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?,
+        matches!(scope, CategoryScope::Rows) && config.has_cell_domain(),
+    );
+    let config = apply_category(config.clone(), values, native, ndarray, polars)?;
+    Ok(families::finish(config, roots, aliases))
+}
+
 fn apply_category<K: kind::Marker>(
     config: Config<K>,
     values: core::CategoryValues,
@@ -138,15 +174,67 @@ macro_rules! category_channel {
         }
     };
 }
-category_channel!(hue, hue, Hue, hue, Rows);
-category_channel!(group, group, Group, group, Rows);
+macro_rules! discrete_key_channel {
+    ($function:ident, $method:ident, $capability:ident, $native:ident, $scope:ident) => {
+        pub(crate) fn $function<K: kind::$capability>(
+            config: &Config<K>,
+            roots: &InputRoots,
+            value: &Bound<'_, PyAny>,
+        ) -> PyResult<Prepared<K>> {
+            one_discrete_key(
+                config,
+                roots,
+                value,
+                stringify!($native),
+                CategoryScope::$scope,
+                |plot, values| Ok(plot.$native(values)),
+                |adapter, input| adapter.$method(input),
+                |adapter, input| adapter.$method(input),
+            )
+        }
+    };
+}
+discrete_key_channel!(hue, hue, Hue, hue, Rows);
+discrete_key_channel!(group, group, Group, group, Rows);
 category_channel!(series, series, Series, series, Rows);
-category_channel!(hue_cells, hue_cells, Hue, hue, Cells);
-category_channel!(group_cells, group_cells, Group, group, Cells);
+discrete_key_channel!(hue_cells, hue_cells, Hue, hue, Cells);
+discrete_key_channel!(group_cells, group_cells, Group, group, Cells);
 category_channel!(series_cells, series_cells, Series, series, Cells);
 
 // Constructor channels are part of the same pinned source capture as the
 // required variables. Do not reopen or recapture that table during attachment.
+macro_rules! initial_discrete_key {
+    ($function:ident, $capability:ident, $method:ident) => {
+        pub(super) fn $function<K: kind::$capability>(
+            config: Config<K>,
+            source: Option<&binding::Source<'_>>,
+            roots: &mut InputRoots,
+            aliases: &mut Vec<(String, String)>,
+            value: Option<&Bound<'_, PyAny>>,
+        ) -> PyResult<Config<K>> {
+            let Some(value) = value.filter(|value| !value.is_none()) else {
+                return Ok(config);
+            };
+            let role = stringify!($method);
+            let scalar = Scalar::prepare(source, value, Role::DiscreteKey, role, roots, aliases)?;
+            let values = scalar.adopt_rows(
+                scalar.discrete_key_on_route(
+                    role,
+                    config.row_copies(),
+                    matches!(&config.origin, Origin::Polars(_)),
+                )?,
+                config.has_cell_domain(),
+            );
+            apply_category(
+                config,
+                values,
+                |plot, values| Ok(plot.$method(values)),
+                |adapter, values| adapter.$method(values),
+                |adapter, values| adapter.$method(values),
+            )
+        }
+    };
+}
 macro_rules! initial_category {
     ($function:ident, $capability:ident, $method:ident) => {
         pub(super) fn $function<K: kind::$capability>(
@@ -179,8 +267,8 @@ macro_rules! initial_category {
         }
     };
 }
-initial_category!(initial_hue, Hue, hue);
-initial_category!(initial_group, Group, group);
+initial_discrete_key!(initial_hue, Hue, hue);
+initial_discrete_key!(initial_group, Group, group);
 initial_category!(initial_series, Series, series);
 
 pub(super) fn no_input<K: kind::Marker>(
@@ -1164,6 +1252,23 @@ impl<'py> LayerBinder<'py> {
             &mut self.aliases,
         )?;
         scalar.category_on_route(role, 1, self.polars)
+    }
+
+    pub(crate) fn discrete_key(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::CategoryValues> {
+        reject_dataframe(value, role)?;
+        let scalar = Scalar::prepare(
+            Some(&self.source),
+            value,
+            Role::DiscreteKey,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )?;
+        scalar.discrete_key_on_route(role, 1, self.polars)
     }
 
     pub(crate) fn sampling_units(

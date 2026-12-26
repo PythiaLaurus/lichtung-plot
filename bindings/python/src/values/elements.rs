@@ -551,25 +551,38 @@ pub(crate) fn bind_layer_category(
     data: Option<&Bound<'_, PyAny>>,
     mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
-    role: &str,
+    role: &'static str,
 ) -> PyResult<CategoryValues> {
     if let Ok(v) = spec.extract::<PyRef<'_, PyCategoryValues>>() {
+        if matches!(role, "group" | "hue") {
+            v.native
+                .validate_discrete_keys(role)
+                .map_err(native_error)?;
+        }
         return Ok(v.native.clone());
     }
     let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
     if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
+        if matches!(role, "group" | "hue") {
+            v.native
+                .validate_discrete_keys(role)
+                .map_err(native_error)?;
+        }
         let len = v.native.len();
         return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
+    if matches!(role, "group" | "hue") {
+        let built = crate::input::discrete_key_layer_column(&col, &name, role)?;
+        let len = built.len();
+        return retain_mapping_selection(built, len, mapping_ref, selection);
+    }
     if let Ok(v) = col.cast::<super::data::PyRawKeyValues>() {
-        let values = v.get().native.clone();
-        let len = values.len();
-        return retain_mapping_selection(values, len, mapping_ref, selection)?
-            .to_categories()
-            .map_err(native_error);
+        let built = v.get().native.to_categories().map_err(native_error)?;
+        let len = built.len();
+        return retain_mapping_selection(built, len, mapping_ref, selection);
     }
     let items = iter_items(&col, role)?;
-    if matches!(role, "group" | "hue" | "sampling_units")
+    if role == "sampling_units"
         && items
             .iter()
             .any(|v| !v.is_none() && !v.is_instance_of::<PyString>())
@@ -582,10 +595,10 @@ pub(crate) fn bind_layer_category(
                     .transpose()
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let values = core::data::RawKeyValues::nullable(name, keys).map_err(native_error)?;
-        return retain_mapping_selection(values, items.len(), mapping_ref, selection)?
-            .to_categories()
-            .map_err(native_error);
+        let built = core::data::RawKeyValues::nullable(name, keys)
+            .and_then(|values| values.to_categories())
+            .map_err(native_error)?;
+        return retain_mapping_selection(built, items.len(), mapping_ref, selection);
     }
     let mut vals = Vec::with_capacity(items.len());
     for (idx, it) in items.iter().enumerate() {
