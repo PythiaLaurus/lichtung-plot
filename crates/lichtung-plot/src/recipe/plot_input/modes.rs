@@ -173,6 +173,15 @@ const UPSET_MASS_ENTRY: &[Field] = &[
     grammar::mandatory::<f64>("mass"),
 ];
 const UPSET_NULL_FLAG: &[Field] = &[custom("null", true, |_| serde_json::json!({"const": true}))];
+// As with weights, each Euler indicator may use the group's default
+// table binding or a fully qualified column reference.
+const EULER_INDICATORS: &[Field] = &[
+    custom("sets", true, |ctx| {
+        grammar::array(crate::recipe::resolve::DataReference::vector_schema(ctx))
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    numeric("weights", false),
+];
 const UPSET_INDICATORS: &[Field] = &[
     custom("sets", true, |ctx| {
         grammar::array(crate::recipe::keys::object_reference_schema(ctx))
@@ -1250,7 +1259,14 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("durations", TIMELINE_DURATIONS),
         ],
         K::Euler | K::Upset => vec![
-            group("indicators", UPSET_INDICATORS),
+            group(
+                "indicators",
+                if kind == K::Euler {
+                    EULER_INDICATORS
+                } else {
+                    UPSET_INDICATORS
+                },
+            ),
             Mode {
                 name: "indicator_matrix",
                 fields: UPSET_INDICATOR_MATRIX,

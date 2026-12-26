@@ -998,22 +998,29 @@ pub(crate) fn read(
         }
         (PlotKind::Euler | PlotKind::Upset, "indicator_matrix") => {
             let mut group = group!()?;
+            let family = kind.name();
             let set_keys_raw: Vec<crate::data::RawKey> = field(group.fields, "set_keys", None)?;
-            let flags_item = group
-                .fields
-                .get("flags")
-                .ok_or_else(|| invalid("upset.input.indicator_matrix.flags is required"))?;
+            let flags_item = group.fields.get("flags").ok_or_else(|| {
+                invalid(format!("{family}.input.indicator_matrix.flags is required"))
+            })?;
             let rows: Vec<&Item> = super::codec::array_items(flags_item)?.collect();
             let k = set_keys_raw.len();
-            let mut flat: Vec<Option<bool>> = Vec::with_capacity(rows.len() * k);
+            if kind == PlotKind::Euler && !(1..=10).contains(&k) {
+                return Err(invalid("Euler requires 1 to 10 sets"));
+            }
+            // Validate widths before reserving storage for the declared matrix.
+            let mut flat: Vec<Option<bool>> = Vec::new();
             for (r_idx, row_item) in rows.iter().enumerate() {
+                crate::operation::checkpoint()?;
                 let cells: Vec<&Item> = super::codec::array_items(row_item)?.collect();
                 if cells.len() != k {
                     return Err(invalid(format!(
-                        "upset.input.indicator_matrix.flags[{r_idx}] has {} entries, expected {k}",
+                        "{family}.input.indicator_matrix.flags[{r_idx}] has {} entries, expected {k}",
                         cells.len()
                     )));
                 }
+                flat.try_reserve(k)
+                    .map_err(|_| invalid("indicator matrix storage limit exceeded"))?;
                 for cell in cells {
                     if let Some(b) = cell.as_bool() {
                         flat.push(Some(b));
@@ -1026,7 +1033,7 @@ pub(crate) fn read(
                         flat.push(None);
                     } else {
                         return Err(invalid(format!(
-                            "upset.input.indicator_matrix.flags[{r_idx}] expects boolean or {{ null = true }}"
+                            "{family}.input.indicator_matrix.flags[{r_idx}] expects boolean or {{ null = true }}"
                         )));
                     }
                 }

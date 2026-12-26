@@ -94177,58 +94177,7 @@
                             },
                             "sets": {
                               "items": {
-                                "additionalProperties": false,
-                                "allOf": [
-                                  {
-                                    "anyOf": [
-                                      {
-                                        "oneOf": [
-                                          {
-                                            "required": [
-                                              "key"
-                                            ]
-                                          },
-                                          {
-                                            "required": [
-                                              "index"
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "not": {
-                                          "anyOf": [
-                                            {
-                                              "required": [
-                                                "key"
-                                              ]
-                                            },
-                                            {
-                                              "required": [
-                                                "index"
-                                              ]
-                                            }
-                                          ]
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ],
-                                "properties": {
-                                  "binding": {
-                                    "$ref": "#/$defs/String"
-                                  },
-                                  "index": {
-                                    "$ref": "#/$defs/isize"
-                                  },
-                                  "key": {
-                                    "$ref": "#/$defs/RawKey"
-                                  }
-                                },
-                                "required": [
-                                  "binding"
-                                ],
-                                "type": "object"
+                                "$ref": "#/$defs/VectorReference"
                               },
                               "type": "array"
                             },
