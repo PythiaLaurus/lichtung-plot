@@ -290,6 +290,28 @@ fn first_scientific_slot(capture: bool, row: usize) -> Result<Vec<usize>, Error>
     Ok(slots)
 }
 
+/// Exact original temporal endpoints retained for temporal bar label formatting and picking.
+#[derive(Debug, Clone)]
+pub(crate) enum TemporalBarEndpoints {
+    /// Gregorian calendar dates in integer days since Unix epoch (`end_days` is `None` for fractional-day heights).
+    Date {
+        start_days: i128,
+        end_days: Option<i128>,
+    },
+    /// Exact UTC instants in nanoseconds with optional original display timezone.
+    Instant {
+        start_ns: i128,
+        end_ns: i128,
+        zone: Option<crate::data::TimeZone>,
+    },
+    /// Exact elapsed durations in nanoseconds with display unit.
+    Duration {
+        start_ns: i128,
+        end_ns: i128,
+        unit: crate::data::DurationUnit,
+    },
+}
+
 /// A prepared bar or stacked-bar segment in data coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBar {
@@ -307,6 +329,8 @@ pub(crate) struct PreparedBar {
     pub(crate) segment: f64,
     /// Optional exact temporal segment duration.
     pub(crate) temporal_segment: Option<(crate::data::Duration, crate::data::DurationUnit)>,
+    /// Optional exact temporal endpoints for temporal value axes.
+    pub(crate) temporal_endpoints: Option<TemporalBarEndpoints>,
     /// Original prepared entity slot before category reordering.
     pub(crate) entity_slot: usize,
     /// Whether the aggregate is nonzero before cumulative stack addition.
@@ -1112,6 +1136,34 @@ fn temporal_height_end(
         extent::ResolvedBaseline::Numeric { .. } => return None,
     };
     Some(coordinate)
+}
+
+/// Resolve the scientific category/position coordinate for one prepared bar entity.
+///
+/// Native-scale bars reuse their exact original numeric or temporal position coordinate.
+/// Categorical bars report their exact original [`crate::data::RawKey`] (or
+/// `(category, series)` key pair via `DataCoordinate::key_series` for grouped/dodged
+/// bars), never falling back to local slot ordinals.
+pub(crate) fn bar_category_coordinate(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    groups: Option<&crate::orchestrator::registration::PreparedCategorySource>,
+    bar: &PreparedBar,
+) -> Option<crate::coordinates::DataCoordinate> {
+    if let Some((positions, category_logical)) = chart.native_positions() {
+        let row = data.row_index(bar.first_row?);
+        return native_position_coordinate(chart, positions, category_logical, row);
+    }
+    let cat_key = groups?.keys.get(bar.category_index)?.clone();
+    if mode(chart) == BarMode::Grouped {
+        if let Some(hue) = &bar.hue_key {
+            return Some(crate::coordinates::DataCoordinate::key_series(
+                cat_key,
+                hue.raw_key().clone(),
+            ));
+        }
+    }
+    Some(crate::coordinates::DataCoordinate::key(cat_key))
 }
 
 /// The picked scientific position of one prepared bar entity.
@@ -2511,6 +2563,7 @@ fn prepare_direct(
             end: value,
             segment: value,
             temporal_segment: None,
+            temporal_endpoints: None,
             entity_slot,
             nonzero: value != 0.0,
             interval: None,
@@ -2619,6 +2672,7 @@ fn prepare_single(
             end: value,
             segment: value,
             temporal_segment: None,
+            temporal_endpoints: None,
             entity_slot,
             nonzero: value != 0.0,
             interval,
@@ -2748,6 +2802,7 @@ fn prepare_grouped(
             end: value,
             segment: value,
             temporal_segment: None,
+            temporal_endpoints: None,
             entity_slot,
             nonzero: value != 0.0,
             interval,
@@ -2918,6 +2973,7 @@ fn prepare_stacked(
                 end,
                 segment: *value,
                 temporal_segment: None,
+                temporal_endpoints: None,
                 entity_slot,
                 nonzero: *value != 0.0,
                 interval: None,
