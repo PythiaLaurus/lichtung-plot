@@ -1083,10 +1083,6 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "exhaustive PlotKind recipe input mode table"
-)]
 const INDICATOR_VALUE: &[Field] = &[
     mandatory::<crate::plots::IndicatorScalar>("value").example(Example::Literal("120.0")),
     optional::<crate::plots::IndicatorScalar>("reference").example(Example::Literal("100.0")),
@@ -1127,6 +1123,10 @@ const INDICATOR_DELTA: &[Field] = &[
     mandatory::<crate::plots::Delta>("delta_kind").example(Example::Literal("\"absolute\"")),
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive PlotKind recipe input mode table"
+)]
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {

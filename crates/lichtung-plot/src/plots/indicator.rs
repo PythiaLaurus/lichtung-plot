@@ -173,7 +173,7 @@ impl IndicatorResult {
         self.exact_reference.as_ref()
     }
 
-    /// Effective reference value in its original source unit.
+    /// Explicit reference value in its original source unit.
     #[must_use]
     pub const fn source_reference(&self) -> Option<f64> {
         self.source_reference
@@ -837,10 +837,8 @@ fn default_relative_delta_format(unit: Option<&Unit>) -> Result<NumericFormat> {
         .trailing_zeros(TrailingZeros::Trim)?
         .negative_zero(NegativeZero::Normalize)?;
     if let Some(u) = unit {
-        if is_percent_unit(u)? {
-            return base.unit(Some(
-                NumericUnit::new("%", NumericUnitPlacement::PerLabel).separator(""),
-            ));
+        if !is_dimensionless_one(u)? {
+            return default_value_format(false, Some(u));
         }
     }
     base.rate(NumericRate::Percent)
@@ -926,7 +924,7 @@ pub(crate) fn prepare(
             let src_q = delta.value().to_rational()?;
             let src_f64 = delta.value().to_f64()?;
 
-            let (display_unit, display_f64, display_exact) = match kind {
+            let (mut display_unit, display_f64, display_exact) = match kind {
                 Delta::Absolute => {
                     if let Some(u) = &src_unit {
                         validate_supplied_absolute_unit(u, "unit")?;
@@ -983,6 +981,9 @@ pub(crate) fn prepare(
                 }
             };
 
+            if *kind == Delta::Relative && display_unit.is_none() {
+                display_unit = Some(Unit::parse("1")?);
+            }
             let delta_operand = match &display_exact {
                 Some(int) => Operand::Integer(int.clone()),
                 None => Operand::number(display_f64, false),
@@ -1090,9 +1091,12 @@ pub(crate) fn prepare(
                         }
                     }
                 };
-                let ref_facet = facet_slots
-                    .as_deref()
-                    .filter(|_| ref_src.len() == value.len());
+                if value.is_column() && ref_src.is_column() && value.len() != ref_src.len() {
+                    return Err(Error::Data(
+                        "indicator value and reference columns require aligned lengths".into(),
+                    ));
+                }
+                let ref_facet = facet_slots.as_deref();
                 let ref_rows = source_rows.filter(|rows| rows.len() == ref_src.len());
                 let reduced =
                     reduce_source(ref_src, ref_facet, ref_rows, ref_unit.as_ref(), "reference")?;
@@ -1205,16 +1209,16 @@ pub(crate) fn prepare(
                     (&ref_r.exact_q, ref_r.source_f64, ref_r.source_exact.clone())
                 } else {
                     // Omitted reference uses this exact same preparation's value.
-                    ref_reduction = reduced_value.reduction.clone();
-                    ref_slots = reduced_value.slots.clone();
                     (
                         &reduced_value.exact_q,
                         reduced_value.source_f64,
                         reduced_value.source_exact.clone(),
                     )
                 };
-                source_ref_f64 = Some(r_src_f64);
-                source_ref_exact = r_src_exact.clone();
+                if !reference_was_omitted {
+                    source_ref_f64 = Some(r_src_f64);
+                    source_ref_exact = r_src_exact.clone();
+                }
 
                 let (disp_ref, disp_ref_int) = match (&src_ref_unit, &display_unit) {
                     (Some(ru), Some(du)) if !ru.same_representation(du) => {
@@ -1324,9 +1328,7 @@ pub(crate) fn prepare(
                         if let Some(du) = &display_unit {
                             validate_ratio_scale(du, "target")?;
                         }
-                        if src_value_unit.is_some() {
-                            delta_unit = Some(Unit::parse("1")?);
-                        }
+                        delta_unit = Some(Unit::parse("1")?);
                         if ref_q.is_zero() {
                             // Zero reference: preserve primary value; mark delta unavailable.
                             delta_status = IndicatorDeltaStatus::Unavailable;
@@ -1388,7 +1390,11 @@ pub(crate) fn prepare(
                 source_reference: source_ref_f64,
                 source_exact_reference: source_ref_exact,
                 reference_unit: if delta.is_some() { display_unit } else { None },
-                source_reference_unit: if delta.is_some() { src_ref_unit } else { None },
+                source_reference_unit: if reduced_ref.is_some() {
+                    src_ref_unit
+                } else {
+                    None
+                },
                 reference_was_omitted,
                 reference_reduction: ref_reduction,
                 reference_members: None,
@@ -1421,7 +1427,7 @@ fn resolve_indicator_members(
     owner: &ElementRef,
     value_slots: &[usize],
     reference_slots: &[usize],
-    reference_was_omitted: bool,
+    has_delta: bool,
 ) -> Result<(
     Option<SourceMembers>,
     Option<SourceMembers>,
@@ -1442,8 +1448,6 @@ fn resolve_indicator_members(
     };
     let reference_members = if reference_slots.is_empty() {
         None
-    } else if reference_was_omitted {
-        value_members.clone()
     } else {
         let dv = crate::data::select_value(&originals, DataRole::Reference.into())?;
         Some(SourceMembers::from_slots(
@@ -1451,17 +1455,15 @@ fn resolve_indicator_members(
             reference_slots.iter().copied(),
         )?)
     };
-    let delta_members = match (&value_members, &reference_members) {
-        (Some(vm), Some(rm)) => {
-            if reference_was_omitted {
-                Some(vm.clone())
-            } else {
+    let delta_members = if has_delta {
+        match (&value_members, &reference_members) {
+            (Some(vm), Some(rm)) => {
                 SourceMembers::concatenate(&[Some(vm.clone()), Some(rm.clone())])?
             }
+            _ => value_members.clone().or_else(|| reference_members.clone()),
         }
-        (Some(vm), None) => Some(vm.clone()),
-        (None, Some(rm)) => Some(rm.clone()),
-        (None, None) => None,
+    } else {
+        None
     };
     Ok((value_members, reference_members, delta_members))
 }
@@ -1480,7 +1482,7 @@ impl PreparedIndicator {
             owner,
             &self.value_slots,
             &self.reference_slots,
-            self.result.reference_was_omitted,
+            self.result.delta_kind.is_some(),
         )?;
         out.value_members = vm;
         out.reference_members = rm;
@@ -1865,7 +1867,7 @@ pub(crate) fn measure(
                 &owner,
                 &prepared.value_slots,
                 &prepared.reference_slots,
-                prepared.result.reference_was_omitted,
+                prepared.result.delta_kind.is_some(),
             )?;
             (vm.map(Arc::new), rm.map(Arc::new), dm.map(Arc::new))
         };

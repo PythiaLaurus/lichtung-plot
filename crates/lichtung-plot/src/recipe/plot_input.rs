@@ -84,11 +84,7 @@ impl Codec for crate::plots::IndicatorReduction {
 
 fn decode_exact_int_item(item: &Item) -> Result<crate::data::ExactInteger> {
     if let Some(s) = item.as_str() {
-        let parsed: num_bigint::BigInt = s
-            .parse()
-            .map_err(|_| invalid(format!("invalid exact integer {s:?}")))?;
-        let (sign, bytes) = parsed.to_bytes_be();
-        return crate::data::ExactInteger::from_parts(sign == num_bigint::Sign::Minus, &bytes);
+        return super::keys::decode_integer(s);
     }
     crate::data::ExactInteger::decode(item, None)
 }
@@ -1701,9 +1697,11 @@ pub(crate) fn read(
                     "indicator reference column requires an explicit reference_reduction",
                 ));
             }
-            if ref_col.is_none() && ref_reduction.is_some() {
+            if ref_col.is_none()
+                && (ref_reduction.is_some() || rows.fields.contains_key("reference_type"))
+            {
                 return Err(invalid(
-                    "indicator reference_reduction requires a reference column",
+                    "indicator reference_reduction and reference_type require a reference column",
                 ));
             }
             if (ref_col.is_some() || ref_scalar.is_some()) && delta.is_none() {

@@ -1235,9 +1235,9 @@ impl<'a> RoleInventory<'a> {
         let revision = self
             .description
             .and_then(|d| d.payload.domain_revisions.get(&slot))
-            .unwrap_or(&rev_default);
+            .unwrap_or(rev_default);
         let reference = DataDomainRef::bound(self.owner, slot, revision);
-        let domain = DataDomainInfo::scalar(reference, vec![component]);
+        let domain = DataDomainInfo::scalar(reference, component);
         self.push(role, payload, Some(vec![]), None, vec![domain]);
     }
 
@@ -1275,7 +1275,7 @@ impl<'a> RoleInventory<'a> {
                     let revision = self
                         .description
                         .and_then(|d| d.payload.domain_revisions.get(&column_slot))
-                        .unwrap_or(&rev_default);
+                        .unwrap_or(rev_default);
                     let reference = DataDomainRef::bound(self.owner, column_slot, revision);
                     let rows = self
                         .description
@@ -1293,7 +1293,8 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             crate::input::indicator::IndicatorSource::IntegerColumn { values, .. } => {
-                let component = DataComponentInfo::integer(vec![], values);
+                let component =
+                    DataComponentInfo::integer(vec![], values).with_unit(fallback_unit.cloned());
                 if column_slot == DomainSlot::Observations {
                     self.simple(
                         role,
@@ -1307,7 +1308,7 @@ impl<'a> RoleInventory<'a> {
                     let revision = self
                         .description
                         .and_then(|d| d.payload.domain_revisions.get(&column_slot))
-                        .unwrap_or(&rev_default);
+                        .unwrap_or(rev_default);
                     let reference = DataDomainRef::bound(self.owner, column_slot, revision);
                     let rows = self
                         .description
