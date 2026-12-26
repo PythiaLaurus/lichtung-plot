@@ -181,7 +181,8 @@ fn capture_width(
         }
         return Err(PyTypeError::new_err("expected MarkWidth"));
     }
-    let allow_source = unit == "data";
+    let allow_source = unit == "data"
+        || (matches!(unit, "duration" | "px") && value.is_instance_of::<pyo3::types::PyString>());
     let quantity = capture_quantity(
         value,
         "bar_width",
@@ -263,7 +264,8 @@ fn capture_spacing(
         }
         return Err(PyTypeError::new_err("expected BarSpacing"));
     }
-    let allow_source = unit == "data";
+    let allow_source = unit == "data"
+        || (matches!(unit, "duration" | "px") && value.is_instance_of::<pyo3::types::PyString>());
     let quantity = capture_quantity(
         value,
         "bar_spacing",
