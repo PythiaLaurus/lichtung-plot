@@ -369,6 +369,16 @@ output = profiles.render()
 按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
 纵向定位而非时间轴。
 
+`ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
+在真实连续数值或精确时刻（`DataRole.TIME`）上绘制蜡烛图（`style="candle"`，
+`ElementRole.WICK` 与 `ElementRole.CANDLE_BODY`）或传统刻线图（`style="ticks"`，
+`ElementRole.WICK`、`ElementRole.OPEN_TICK` 与 `ElementRole.CLOSE_TICK`），保留
+`DataRole.OPEN`/`HIGH`/`LOW`/`CLOSE` 及绑列宽度 `DataRole.BAR_WIDTH`。四价先在
+原量单位校验 `low <= min(open, close) <= max(open, close) <= high`，错序、缺值或
+非有限值报原始行号；开收相等保留可见十字，窗裁切与断轴处不造端帽。可在返回的
+`Ohlc` 所有者上调用 `.style(...)`、`.get_style()`、`.clear_style()`、
+`.bar_width(px=...|duration=...|data=...)`、`.get_bar_width()` 与 `.clear_bar_width()`。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻
