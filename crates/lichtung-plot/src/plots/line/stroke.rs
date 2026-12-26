@@ -105,6 +105,10 @@ impl<'a> StrokeColors<'a> {
             }
         }
         .map(|c| c.map(|c| alpha.map_or(c, |v| c.with_alpha(v.alpha))));
+        if colors == [None, None] {
+            marks.truncate(first);
+            return Ok(());
+        }
         let [a, b] = pair.map(|i| {
             self.chart
                 .source_row_map()

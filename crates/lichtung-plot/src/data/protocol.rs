@@ -777,6 +777,26 @@ impl DataComponentInfo {
         )
     }
 
+    fn unbound(
+        path: Vec<ComponentPathPart>,
+        value_type: DataValueType,
+        shape: Arc<[usize]>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape,
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: None,
+        }
+    }
+
     pub(crate) fn captured_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
         let mut component = match value {
             DataPayload::Numeric(values) => Self::numeric(path, values),
@@ -795,75 +815,29 @@ impl DataComponentInfo {
                 AxisValues::Instant(values) => Self::instant(path, values),
                 AxisValues::Duration(values) => Self::duration(path, values),
             },
-            DataPayload::Array(array) => {
-                let mut component = Self {
-                    path: path.into(),
-                    name: None,
-                    value_type: DataValueType::Array,
-                    array_type: Some(array.array_type()),
-                    axis_type: None,
-                    cf_reference: None,
-                    shape: array.shape().into(),
-                    nullable: true,
-                    has_nulls: false,
-                    relation: None,
-                    unit: None,
-                };
-                component.value_type = value.value_type();
-                component.axis_type = payload_axis_type(value);
-                return Ok(component);
+            DataPayload::Array(array) => Self {
+                array_type: Some(array.array_type()),
+                nullable: true,
+                ..Self::unbound(path, value.value_type(), array.shape().into())
+            },
+            DataPayload::EstimateStatuses(statuses) => {
+                Self::unbound(path, value.value_type(), Arc::from([statuses.len()]))
             }
-            DataPayload::EstimateStatuses(statuses) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::EstimateStatuses,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([statuses.len()]),
-                nullable: false,
-                has_nulls: false,
-                relation: None,
-                unit: None,
-            },
-            DataPayload::Colors(colors) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::Colors,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([colors.len()]),
-                nullable: false,
-                has_nulls: false,
-                relation: None,
-                unit: None,
-            },
-            DataPayload::Measures(measures) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::Measures,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([measures.len()]),
-                nullable: false,
-                has_nulls: false,
-                relation: None,
-                unit: None,
-            },
+            DataPayload::Colors(colors) => {
+                Self::unbound(path, value.value_type(), Arc::from([colors.len()]))
+            }
+            DataPayload::Measures(measures) => {
+                Self::unbound(path, value.value_type(), Arc::from([measures.len()]))
+            }
             DataPayload::IntervalBands(bands) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::IntervalBands,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([bands.level_count(), bands.len()]),
                 nullable: true,
                 has_nulls: bands.has_nulls(),
-                relation: None,
                 unit: bands.get_unit().cloned().map(Arc::new),
+                ..Self::unbound(
+                    path,
+                    value.value_type(),
+                    Arc::from([bands.level_count(), bands.len()]),
+                )
             },
             DataPayload::ErrorArms(arms) => Self {
                 path: path.into(),

@@ -390,15 +390,11 @@ fn push_guide_format_census(
     Ok(())
 }
 
-fn push_plot_source_guide_census(
-    host: &PlotDescription,
+fn push_size_and_width_guide_census(
     desc: &PlotDescription,
-    include_native_color: bool,
     slot: crate::elements::LayerSlot,
-    channel: Option<&PreparedCategoryChannel>,
     push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
 ) -> Result<()> {
-    let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
             let title = point_size_title(desc.point_size_label_spec(), desc.get_labels(), vals)?;
@@ -419,6 +415,19 @@ fn push_plot_source_guide_census(
             push_guide_format_census(push, desc.line_width_label_format_spec())?;
         }
     }
+    Ok(())
+}
+
+fn push_plot_source_guide_census(
+    host: &PlotDescription,
+    desc: &PlotDescription,
+    include_native_color: bool,
+    slot: crate::elements::LayerSlot,
+    channel: Option<&PreparedCategoryChannel>,
+    push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
+) -> Result<()> {
+    let root = PanelPath::root();
+    push_size_and_width_guide_census(desc, slot, push)?;
     if let Some(ch) = desc.primary_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {

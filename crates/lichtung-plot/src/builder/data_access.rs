@@ -2055,6 +2055,49 @@ impl<'a> RoleInventory<'a> {
         }
     }
 
+    fn path_color(&mut self, input: &crate::scales::PathColor) {
+        use crate::scales::{ColorChannel, PathColor};
+        let slot = match input {
+            PathColor::Vertices(_) => DomainSlot::Observations,
+            PathColor::Segments(_) => DomainSlot::Segments,
+        };
+        let (payload, component, n) = match input.channel() {
+            ColorChannel::Numeric { values, .. } => (
+                DataPayload::Numeric(values.clone()),
+                Some(DataComponentInfo::numeric(vec![], values)),
+                values.len(),
+            ),
+            ColorChannel::Categorical(v) => {
+                let payload = match v.key_values() {
+                    KeyValues::Strings(v) => DataPayload::Category(v),
+                    KeyValues::Raw(v) => DataPayload::RawKeys(v),
+                };
+                (
+                    payload,
+                    Some(DataComponentInfo::category(vec![], v)),
+                    v.len(),
+                )
+            }
+            ColorChannel::Literal(v) => (DataPayload::Colors(v.as_slice().into()), None, v.len()),
+            ColorChannel::Fixed(c) => (DataPayload::Colors([*c].as_slice().into()), None, 1),
+            ColorChannel::Components { .. } => return,
+        };
+        if !self.for_panel || (slot == DomainSlot::Observations && component.is_some()) {
+            let name = component
+                .as_ref()
+                .and_then(DataComponentInfo::name)
+                .map(str::to_owned);
+            let domain = self.domain(slot, n, component.into_iter().collect());
+            self.push(
+                Role::LineColor,
+                payload,
+                Some(vec![n]),
+                name.as_deref(),
+                vec![domain],
+            );
+        }
+    }
+
     fn primary(&mut self) {
         self.primary_input();
         let plot = self.description.expect("actual primary declaration");
@@ -2130,48 +2173,7 @@ impl<'a> RoleInventory<'a> {
             self.alpha(role, target);
         }
         if let Some(input) = &plot.payload.path_color {
-            use crate::scales::{ColorChannel, PathColor};
-            let slot = match input {
-                PathColor::Vertices(_) => DomainSlot::Observations,
-                PathColor::Segments(_) => DomainSlot::Segments,
-            };
-            let (payload, component, n) = match input.channel() {
-                ColorChannel::Numeric { values, .. } => (
-                    DataPayload::Numeric(values.clone()),
-                    Some(DataComponentInfo::numeric(vec![], values)),
-                    values.len(),
-                ),
-                ColorChannel::Categorical(v) => {
-                    let payload = match v.key_values() {
-                        KeyValues::Strings(v) => DataPayload::Category(v),
-                        KeyValues::Raw(v) => DataPayload::RawKeys(v),
-                    };
-                    (
-                        payload,
-                        Some(DataComponentInfo::category(vec![], v)),
-                        v.len(),
-                    )
-                }
-                ColorChannel::Literal(v) => {
-                    (DataPayload::Colors(v.as_slice().into()), None, v.len())
-                }
-                ColorChannel::Fixed(c) => (DataPayload::Colors([*c].as_slice().into()), None, 1),
-                ColorChannel::Components { .. } => return,
-            };
-            if !self.for_panel || (slot == DomainSlot::Observations && component.is_some()) {
-                let name = component
-                    .as_ref()
-                    .and_then(DataComponentInfo::name)
-                    .map(str::to_owned);
-                let domain = self.domain(slot, n, component.into_iter().collect());
-                self.push(
-                    Role::LineColor,
-                    payload,
-                    Some(vec![n]),
-                    name.as_deref(),
-                    vec![domain],
-                );
-            }
+            self.path_color(input);
         }
         if let Some(pc) = plot.point_color_spec() {
             match pc {

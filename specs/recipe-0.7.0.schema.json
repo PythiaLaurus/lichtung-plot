@@ -2072,12 +2072,10 @@
                     "fill_between",
                     "point_interval",
                     "errorbar",
-                    "line",
                     "step",
                     "summary_line",
                     "stairs",
                     "trajectory",
-                    "line_path",
                     "stem",
                     "interaction",
                     "coefficient",
@@ -33007,6 +33005,7 @@
                           "line_width",
                           "weights",
                           "annotation_values",
+                          "line_color",
                           "point_color",
                           "point_alpha",
                           "line_alpha",
@@ -33040,6 +33039,7 @@
                           "series",
                           "sampling_units",
                           "labels",
+                          "line_color",
                           "point_color",
                           "point_alpha",
                           "line_alpha",
@@ -35314,6 +35314,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -35354,6 +35356,7 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "line_width_label"
                       ]
                     }
@@ -36756,6 +36759,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -36793,6 +36798,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -38117,6 +38123,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -38157,6 +38165,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -39397,6 +39406,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -39439,6 +39450,7 @@
                         "point_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -40637,6 +40649,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -40679,6 +40693,7 @@
                         "point_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -41905,6 +41920,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -41947,6 +41964,7 @@
                         "point_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -43330,6 +43348,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -43372,6 +43392,7 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -44671,6 +44692,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -44711,6 +44734,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -46131,6 +46155,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -46172,6 +46198,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -47409,6 +47436,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -47450,6 +47479,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -48646,6 +48676,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -48690,6 +48722,7 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -50091,6 +50124,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -50133,6 +50168,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -51382,6 +51418,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -51424,6 +51462,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -52689,6 +52728,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -52731,6 +52772,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -53987,6 +54029,8 @@
                         "x_order",
                         "y_order",
                         "color_by_sign",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -54026,6 +54070,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -55547,6 +55592,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -55577,6 +55624,7 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -57828,7 +57876,6 @@
                         "table",
                         "marginal",
                         "matrix",
-                        "color_label",
                         "raincloud_hue_label",
                         "series",
                         "labels_at",
@@ -57928,7 +57975,6 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -57936,7 +57982,6 @@
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
-                        "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
                         "interaction_styles",
@@ -59486,6 +59531,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -60765,6 +60811,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -62031,6 +62078,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -62073,6 +62122,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -63331,6 +63381,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -63371,6 +63423,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -64566,7 +64619,6 @@
                         "table",
                         "marginal",
                         "matrix",
-                        "color_label",
                         "raincloud_hue_label",
                         "series",
                         "series_key",
@@ -64668,7 +64720,6 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -64677,7 +64728,6 @@
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "matrix_units",
-                        "continuous_color_scale",
                         "significance_layout",
                         "significance_mark_style",
                         "interaction_styles",
@@ -66219,6 +66269,8 @@
                         "x_order",
                         "y_order",
                         "color_by_sign",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -66259,6 +66311,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -67484,6 +67537,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -67524,6 +67579,7 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "line_width_label"
                       ]
                     }
@@ -68827,6 +68883,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -69570,6 +69627,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "drawing_axes",
                         "band",
@@ -69604,6 +69663,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "fill_alpha",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -70364,6 +70424,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -70403,6 +70465,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -71138,6 +71201,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -71179,6 +71244,7 @@
                         "errorbar_cap_width",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -72456,6 +72522,8 @@
                         "category_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -72495,6 +72563,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -72844,6 +72913,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -72879,6 +72950,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "point_alpha",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -74914,6 +74986,8 @@
                         "heatmap_layout",
                         "x_order",
                         "y_order",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -74949,6 +75023,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "point_alpha",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -76988,6 +77063,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -77026,6 +77103,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "line_alpha",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -78288,6 +78366,8 @@
                         "x_order",
                         "y_order",
                         "color_by_sign",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -78326,6 +78406,7 @@
                         "errorbar_cap_width",
                         "point_alpha",
                         "line_alpha",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -79591,6 +79672,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -79626,6 +79709,7 @@
                         "errorbar_arm_width",
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -81318,6 +81402,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -81353,6 +81439,7 @@
                         "errorbar_arm_width",
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -83320,6 +83407,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -83355,6 +83444,7 @@
                         "errorbar_arm_width",
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -85727,6 +85817,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -85769,6 +85861,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -87992,6 +88085,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -88027,6 +88122,7 @@
                         "errorbar_arm_width",
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -89777,6 +89873,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -89816,6 +89914,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -91015,6 +91114,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -91056,6 +91157,7 @@
                         "errorbar_cap_width",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -92265,6 +92367,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -92306,6 +92410,7 @@
                         "errorbar_cap_width",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -92562,6 +92667,8 @@
                         "x_order",
                         "y_order",
                         "color_by_sign",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -92603,6 +92710,7 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -93890,6 +93998,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "drawing_axes",
@@ -93927,6 +94037,7 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -94679,6 +94790,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "band",
@@ -94714,6 +94827,7 @@
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
                         "significance",
+                        "line_color",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -95931,6 +96045,8 @@
                         "y_order",
                         "color_by_sign",
                         "zero_line",
+                        "markers_at",
+                        "marker_distance",
                         "markers_visible",
                         "coefficient_reference_line",
                         "aspect",
@@ -95994,6 +96110,7 @@
                         "primary_present",
                         "primary_visible",
                         "drawing_editable",
+                        "line_color",
                         "point_color",
                         "point_size",
                         "point_size_legend",
@@ -101661,6 +101778,34 @@
         "line_alpha_label_format": {
           "$ref": "#/$defs/NumericFormat"
         },
+        "line_color": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "vertices": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "vertices"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "segments": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "segments"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -102481,6 +102626,156 @@
             },
             "top": {
               "$ref": "#/$defs/MarginalStrip"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "marker_distance": {
+          "$ref": "#/$defs/f64"
+        },
+        "markers_at": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "source_rows"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "cells"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "mask"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "binding": [
+                  "mask"
+                ],
+                "start": [
+                  "every"
+                ]
+              },
+              "dependentSchemas": {
+                "by": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    }
+                  ]
+                },
+                "reference_unit": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "by": {
+              "const": "series"
+            },
+            "every": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "minimum": 1
+                }
+              ]
+            },
+            "indices": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "mask": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "slice": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize",
+                  "allOf": [
+                    {
+                      "minimum": 1
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "source_rows": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "start": {
+              "$ref": "#/$defs/usize"
             }
           },
           "required": [],
@@ -105179,6 +105474,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -105200,6 +105497,7 @@
                         "fill_alpha",
                         "endpoints",
                         "fixed_color",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -105350,6 +105648,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -105373,6 +105673,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -105499,6 +105800,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -105522,6 +105825,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -105649,6 +105953,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -105674,6 +105980,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -105798,6 +106105,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -105823,6 +106132,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -105949,6 +106259,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -105974,6 +106286,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106096,6 +106409,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106121,6 +106436,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106247,6 +106563,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106270,6 +106588,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106395,6 +106714,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106419,6 +106740,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106545,6 +106867,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106569,6 +106893,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106696,6 +107021,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106723,6 +107050,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -106873,6 +107201,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -106898,6 +107228,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -107048,6 +107379,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -107073,6 +107406,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -107223,6 +107557,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -107248,6 +107584,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -107398,6 +107735,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -107421,6 +107760,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -107565,6 +107905,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -107588,6 +107930,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -107681,7 +108024,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "labels_at",
@@ -107712,14 +108054,12 @@
                         "bar_align",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "significance_layout",
                         "interaction_styles",
@@ -107899,6 +108239,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -108068,6 +108409,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -108217,6 +108559,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -108241,6 +108585,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -108377,6 +108722,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -108400,6 +108747,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -108517,7 +108865,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -108549,7 +108896,6 @@
                         "bar_align",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -108557,7 +108903,6 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "significance_layout",
                         "interaction_styles",
@@ -108719,6 +109064,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -108741,6 +109088,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -108863,6 +109211,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -108884,6 +109234,7 @@
                         "fill_alpha",
                         "endpoints",
                         "fixed_color",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109054,6 +109405,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109170,6 +109522,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -109191,6 +109545,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109297,6 +109652,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -109321,6 +109678,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109432,6 +109790,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -109455,6 +109815,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109605,6 +109966,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -109627,6 +109990,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109720,6 +110084,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -109740,6 +110106,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -109883,6 +110250,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -109901,6 +110270,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110044,6 +110414,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -110066,6 +110438,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110209,6 +110582,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -110230,6 +110605,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110374,6 +110750,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -110393,6 +110771,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110538,6 +110917,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -110557,6 +110938,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110701,6 +111083,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -110720,6 +111104,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -110866,6 +111251,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -110891,6 +111278,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111040,6 +111428,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -111059,6 +111449,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111204,6 +111595,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -111226,6 +111619,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111353,6 +111747,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -111376,6 +111772,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111513,6 +111910,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -111538,6 +111937,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111642,6 +112042,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "estimate_labels",
                         "estimate_label_format",
@@ -111664,6 +112066,7 @@
                         "endpoints",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111812,6 +112215,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -111835,6 +112240,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -111945,6 +112351,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -111964,6 +112372,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -112123,6 +112532,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "axes",
@@ -112158,6 +112569,7 @@
                         "primary_visible",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width",
                         "point_shape_override",
                         "point_outline_stroke",
@@ -113115,6 +113527,34 @@
         "line_alpha_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
         },
+        "line_color": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "vertices": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "vertices"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "segments": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "segments"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -113176,6 +113616,156 @@
         },
         "local_axis_overrides": {
           "$ref": "#/$defs/LocalTimeStyles"
+        },
+        "marker_distance": {
+          "$ref": "#/$defs/f64"
+        },
+        "markers_at": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "source_rows"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "cells"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "mask"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "binding": [
+                  "mask"
+                ],
+                "start": [
+                  "every"
+                ]
+              },
+              "dependentSchemas": {
+                "by": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    }
+                  ]
+                },
+                "reference_unit": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "by": {
+              "const": "series"
+            },
+            "every": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "minimum": 1
+                }
+              ]
+            },
+            "indices": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "mask": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "slice": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize",
+                  "allOf": [
+                    {
+                      "minimum": 1
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "source_rows": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "start": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
         "markers_visible": {
           "$ref": "#/$defs/bool"
@@ -113752,6 +114342,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -113773,6 +114365,7 @@
                         "fill_alpha",
                         "endpoints",
                         "fixed_color",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -113923,6 +114516,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -113946,6 +114541,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114072,6 +114668,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114095,6 +114693,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114222,6 +114821,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114247,6 +114848,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114371,6 +114973,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114396,6 +115000,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114522,6 +115127,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114547,6 +115154,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114669,6 +115277,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114694,6 +115304,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114820,6 +115431,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114843,6 +115456,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -114968,6 +115582,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -114992,6 +115608,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115118,6 +115735,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -115142,6 +115761,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115269,6 +115889,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -115296,6 +115918,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115446,6 +116069,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -115471,6 +116096,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115621,6 +116247,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -115646,6 +116274,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115796,6 +116425,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -115821,6 +116452,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -115971,6 +116603,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -115994,6 +116628,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -116138,6 +116773,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -116161,6 +116798,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -116254,7 +116892,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "labels_at",
@@ -116285,14 +116922,12 @@
                         "bar_align",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "significance_layout",
                         "interaction_styles",
@@ -116472,6 +117107,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -116641,6 +117277,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -116790,6 +117427,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -116814,6 +117453,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -116950,6 +117590,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -116973,6 +117615,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -117090,7 +117733,6 @@
                       "enum": [
                         "cells",
                         "table",
-                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -117122,7 +117764,6 @@
                         "bar_align",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -117130,7 +117771,6 @@
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "significance_layout",
                         "interaction_styles",
@@ -117292,6 +117932,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -117314,6 +117956,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -117436,6 +118079,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -117457,6 +118102,7 @@
                         "fill_alpha",
                         "endpoints",
                         "fixed_color",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -117627,6 +118273,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -117743,6 +118390,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -117764,6 +118413,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -117870,6 +118520,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -117894,6 +118546,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118005,6 +118658,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -118028,6 +118683,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118178,6 +118834,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -118200,6 +118858,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118293,6 +118952,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -118313,6 +118974,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118456,6 +119118,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -118474,6 +119138,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118617,6 +119282,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -118639,6 +119306,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118782,6 +119450,8 @@
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "color_label_format",
                         "estimate_labels",
@@ -118803,6 +119473,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -118947,6 +119618,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -118966,6 +119639,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119111,6 +119785,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119130,6 +119806,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119274,6 +119951,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119293,6 +119972,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119439,6 +120119,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119464,6 +120146,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119613,6 +120296,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119632,6 +120317,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119777,6 +120463,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119799,6 +120487,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -119926,6 +120615,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -119949,6 +120640,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -120086,6 +120778,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -120111,6 +120805,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -120215,6 +120910,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "estimate_labels",
                         "estimate_label_format",
@@ -120237,6 +120934,7 @@
                         "endpoints",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -120385,6 +121083,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "color_label_format",
@@ -120408,6 +121108,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -120518,6 +121219,8 @@
                         "bar_width",
                         "bar_align",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "estimate_labels",
@@ -120537,6 +121240,7 @@
                         "fixed_color",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width"
                       ]
                     }
@@ -120696,6 +121400,8 @@
                         "bar_align",
                         "point_outline_visible",
                         "markers_visible",
+                        "markers_at",
+                        "marker_distance",
                         "color_by_sign",
                         "zero_line",
                         "axes",
@@ -120731,6 +121437,7 @@
                         "primary_visible",
                         "point_color",
                         "point_size",
+                        "line_color",
                         "line_width",
                         "point_shape_override",
                         "point_outline_stroke",
@@ -121688,6 +122395,34 @@
         "line_alpha_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
         },
+        "line_color": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "vertices": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "vertices"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "segments": {
+                  "$ref": "#/$defs/ColorChannel"
+                }
+              },
+              "required": [
+                "segments"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -121749,6 +122484,156 @@
         },
         "local_axis_overrides": {
           "$ref": "#/$defs/LocalTimeStyles"
+        },
+        "marker_distance": {
+          "$ref": "#/$defs/f64"
+        },
+        "markers_at": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "source_rows"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "cells"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "mask"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "binding": [
+                  "mask"
+                ],
+                "start": [
+                  "every"
+                ]
+              },
+              "dependentSchemas": {
+                "by": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "every"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "slice"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "indices"
+                      ]
+                    }
+                  ]
+                },
+                "reference_unit": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "center"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "intersects"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "by": {
+              "const": "series"
+            },
+            "every": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "minimum": 1
+                }
+              ]
+            },
+            "indices": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "mask": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "slice": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize"
+                },
+                {
+                  "$ref": "#/$defs/usize",
+                  "allOf": [
+                    {
+                      "minimum": 1
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "source_rows": {
+              "$ref": "#/$defs/Vec_usize"
+            },
+            "start": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [],
+          "type": "object"
         },
         "markers_visible": {
           "$ref": "#/$defs/bool"

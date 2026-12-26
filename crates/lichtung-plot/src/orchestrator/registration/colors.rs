@@ -1643,6 +1643,43 @@ pub(crate) fn prepare_panel_categorical_colors(
     prepare_panel_categorical_colors_over(panel, operation, background, guides_visible)
 }
 
+fn primary_category_channel(
+    panel: &PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+    background: Option<CategoricalBackgrounds>,
+    key_visible: bool,
+) -> Result<Option<Arc<PreparedCategoryChannel>>> {
+    let source = panel.source;
+    if !source.payload.primary_present
+        || panel
+            .scope
+            .scales
+            .categorical_channel(LayerSlot::Primary, source.primary_color_channel(), None)
+            .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() else {
+        return Ok(None);
+    };
+    let rows = primary_category_rows(panel);
+    let selected = source.path_color_rows(match rows {
+        CategoryRows::Slots(slots) => Some(slots),
+        _ => None,
+    })?;
+    prepare_category_channel(
+        panel,
+        LayerSlot::Primary,
+        cats,
+        selected.as_deref().map_or(rows, CategoryRows::Slots),
+        None,
+        key_visible,
+        operation,
+        background,
+    )
+    .map(Some)
+}
+
 pub(crate) fn prepare_panel_categorical_colors_over(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &OperationContext,
@@ -1652,34 +1689,10 @@ pub(crate) fn prepare_panel_categorical_colors_over(
     let binding_colors = prepare_binding_colors(panel, operation, background)?;
     let mut channels = Vec::new();
     let source = panel.source;
-    if source.payload.primary_present
-        && panel
-            .scope
-            .scales
-            .categorical_channel(LayerSlot::Primary, source.primary_color_channel(), None)
-            .is_none()
+    if let Some(channel) =
+        primary_category_channel(panel, operation, background, primary_key_visible)?
     {
-        if let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() {
-            let rows = primary_category_rows(panel);
-            let selected = source.path_color_rows(match rows {
-                CategoryRows::Slots(slots) => Some(slots),
-                _ => None,
-            })?;
-            let rows = selected.as_deref().map_or(rows, CategoryRows::Slots);
-            channels.push((
-                LayerSlot::Primary,
-                prepare_category_channel(
-                    panel,
-                    LayerSlot::Primary,
-                    cats,
-                    rows,
-                    None,
-                    primary_key_visible,
-                    operation,
-                    background,
-                )?,
-            ));
-        }
+        channels.push((LayerSlot::Primary, channel));
     }
     let guides_visible = channel_guides_visible(panel);
     let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();

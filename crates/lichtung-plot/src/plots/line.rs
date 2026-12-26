@@ -1954,6 +1954,29 @@ fn project(
             let pair_slots = |piece: &ConnectionPiece| {
                 [piece.start_index, piece.start_index + 1].map(|index| run[index].alpha.slot)
             };
+            if picking && !has_breaks && !colored && line_width_spec.is_none() {
+                if let Some(pieces) = &connection_pieces {
+                    for piece in pieces.iter().filter(|p| p.vertices.len() > 1) {
+                        crate::data::source::push_source(&mut retained, pair_slots(piece))?;
+                    }
+                } else if !custom_coords {
+                    for pair in run.windows(2) {
+                        crate::data::source::push_source(
+                            &mut retained,
+                            [pair[0].alpha.slot, pair[1].alpha.slot],
+                        )?;
+                    }
+                }
+            }
+            // A mapped connector may disappear entirely when its paint is
+            // missing. Record each pair once, after painting all of its fragments.
+            let mut finish_edge = |marks: &mut Vec<LineMark>, first, slots| -> Result<(), Error> {
+                strokes.paint(marks, first, slots, group.line_alpha)?;
+                if picking && marks.len() > first {
+                    crate::data::source::push_source(&mut retained, slots)?;
+                }
+                Ok(())
+            };
             let points = if has_breaks {
                 Vec::new()
             } else if let Some(pieces) = connection_pieces.as_ref().filter(|p| !p.is_empty()) {
@@ -2008,7 +2031,7 @@ fn project(
                     for source_piece in connection_pieces {
                         let seg_style = segment_style(&line, &run[source_piece.start_index]);
                         let first_mark = payload.marks.len();
-                        let visible = clipped_edges(
+                        clipped_edges(
                             &source_piece.vertices,
                             &layout.projection,
                             std::convert::identity,
@@ -2026,18 +2049,7 @@ fn project(
                                 Ok(())
                             },
                         )?;
-                        strokes.paint(
-                            &mut payload.marks,
-                            first_mark,
-                            pair_slots(source_piece),
-                            group.line_alpha,
-                        )?;
-                        if picking && visible {
-                            crate::data::source::push_source(
-                                &mut retained,
-                                pair_slots(source_piece),
-                            )?;
-                        }
+                        finish_edge(&mut payload.marks, first_mark, pair_slots(source_piece))?;
                     }
                 } else {
                     for pair in run.windows(2) {
@@ -2077,18 +2089,11 @@ fn project(
                                 }
                             }
                         }
-                        strokes.paint(
+                        finish_edge(
                             &mut payload.marks,
                             first_mark,
                             [pair[0].alpha.slot, pair[1].alpha.slot],
-                            group.line_alpha,
                         )?;
-                        if picking && payload.marks.len() > first_mark {
-                            crate::data::source::push_source(
-                                &mut retained,
-                                [pair[0].alpha.slot, pair[1].alpha.slot],
-                            )?;
-                        }
                     }
                 }
                 if is_series_line(chart.kind()) && chart.markers_visible() {
@@ -2134,20 +2139,6 @@ fn project(
                         ));
                 }
                 continue;
-            }
-            if picking {
-                if let Some(pieces) = &connection_pieces {
-                    for piece in pieces.iter().filter(|p| p.vertices.len() > 1) {
-                        crate::data::source::push_source(&mut retained, pair_slots(piece))?;
-                    }
-                } else if !custom_coords {
-                    for pair in run.windows(2) {
-                        crate::data::source::push_source(
-                            &mut retained,
-                            [pair[0].alpha.slot, pair[1].alpha.slot],
-                        )?;
-                    }
-                }
             }
             if points.len() >= 2 {
                 // Match canonical_line_points' global distinction rule, not just
@@ -2219,78 +2210,6 @@ fn project(
                     theme.marks.get_points().get_radii().get_trajectory()
                 },
             );
-            let mut push_line_marks = |marks: &mut Vec<LineMark>,
-                                       pts: Vec<Point2D>,
-                                       base: &LineStyle|
-             -> Result<(), Error> {
-                if run.len() < 2 {
-                    return Ok(());
-                }
-                if custom_coords {
-                    let mut connected = false;
-                    for src_pair in run.windows(2) {
-                        let seg_style = segment_style(base, &src_pair[0]);
-                        let runs = subdivide_custom_segment(
-                            (src_pair[0].x, src_pair[0].y),
-                            (src_pair[1].x, src_pair[1].y),
-                            &project,
-                        );
-                        let first_mark = marks.len();
-                        connected = push_custom_runs(
-                            marks,
-                            runs,
-                            &seg_style,
-                            group_key.as_ref(),
-                            connected,
-                        )?;
-                        strokes.paint(
-                            marks,
-                            first_mark,
-                            [src_pair[0].alpha.slot, src_pair[1].alpha.slot],
-                            group.line_alpha,
-                        )?;
-                        if picking && marks.len() > first_mark {
-                            crate::data::source::push_source(
-                                &mut retained,
-                                [src_pair[0].alpha.slot, src_pair[1].alpha.slot],
-                            )?;
-                        }
-                    }
-                    return Ok(());
-                }
-                if (colored || line_width_spec.is_some()) && pts.len() >= 2 {
-                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
-                    for (index, (seg_pts, src_pair)) in
-                        pts.windows(2).zip(run.windows(2)).enumerate()
-                    {
-                        let seg_style = segment_style(base, &src_pair[0]);
-                        marks.push(LineMark::Line {
-                            member: None,
-                            points: seg_pts.to_vec(),
-                            style: seg_style,
-                            group_key: group_key.clone(),
-                            continues: index != 0,
-                        });
-                        let first = marks.len() - 1;
-                        strokes.paint(
-                            marks,
-                            first,
-                            [src_pair[0].alpha.slot, src_pair[1].alpha.slot],
-                            group.line_alpha,
-                        )?;
-                    }
-                    return Ok(());
-                }
-                crate::data::source::reserve_source(marks, 1)?;
-                marks.push(LineMark::Line {
-                    member: None,
-                    points: pts,
-                    style: base.clone(),
-                    group_key: group_key.clone(),
-                    continues: false,
-                });
-                Ok(())
-            };
             let mut connection_marks = if let Some(connection_pieces) = &connection_pieces {
                 let mut marks = Vec::new();
                 if colored || line_width_spec.is_some() {
@@ -2313,12 +2232,7 @@ fn project(
                                 continues: piece_index != 0,
                             });
                             let first = marks.len() - 1;
-                            strokes.paint(
-                                &mut marks,
-                                first,
-                                pair_slots(piece),
-                                group.line_alpha,
-                            )?;
+                            finish_edge(&mut marks, first, pair_slots(piece))?;
                         }
                     }
                 } else {
@@ -2345,6 +2259,70 @@ fn project(
                 Some(marks)
             } else {
                 None
+            };
+            let mut push_line_marks = |marks: &mut Vec<LineMark>,
+                                       pts: Vec<Point2D>,
+                                       base: &LineStyle|
+             -> Result<(), Error> {
+                if run.len() < 2 {
+                    return Ok(());
+                }
+                if custom_coords {
+                    let mut connected = false;
+                    for src_pair in run.windows(2) {
+                        let seg_style = segment_style(base, &src_pair[0]);
+                        let runs = subdivide_custom_segment(
+                            (src_pair[0].x, src_pair[0].y),
+                            (src_pair[1].x, src_pair[1].y),
+                            &project,
+                        );
+                        let first_mark = marks.len();
+                        connected = push_custom_runs(
+                            marks,
+                            runs,
+                            &seg_style,
+                            group_key.as_ref(),
+                            connected,
+                        )?;
+                        finish_edge(
+                            marks,
+                            first_mark,
+                            [src_pair[0].alpha.slot, src_pair[1].alpha.slot],
+                        )?;
+                    }
+                    return Ok(());
+                }
+                if (colored || line_width_spec.is_some()) && pts.len() >= 2 {
+                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
+                    for (index, (seg_pts, src_pair)) in
+                        pts.windows(2).zip(run.windows(2)).enumerate()
+                    {
+                        let seg_style = segment_style(base, &src_pair[0]);
+                        marks.push(LineMark::Line {
+                            member: None,
+                            points: seg_pts.to_vec(),
+                            style: seg_style,
+                            group_key: group_key.clone(),
+                            continues: index != 0,
+                        });
+                        let first = marks.len() - 1;
+                        finish_edge(
+                            marks,
+                            first,
+                            [src_pair[0].alpha.slot, src_pair[1].alpha.slot],
+                        )?;
+                    }
+                    return Ok(());
+                }
+                crate::data::source::reserve_source(marks, 1)?;
+                marks.push(LineMark::Line {
+                    member: None,
+                    points: pts,
+                    style: base.clone(),
+                    group_key: group_key.clone(),
+                    continues: false,
+                });
+                Ok(())
             };
             if is_series_line(chart.kind()) && chart.markers_visible() {
                 let mut markers = Vec::new();
