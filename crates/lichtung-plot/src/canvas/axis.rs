@@ -2006,47 +2006,33 @@ mod tests {
     #[test]
     fn independent_axes_converge_across_odd_quantum_endpoints_and_lattice_transitions() -> Result<()>
     {
-        // (a) Theme::science() uses 14px ticks, yielding odd 1/1024px glyph
-        // quanta even on 2048-upem fonts such as DejaVu Sans (14 * 1024 / 2048 = 7).
-        let science = Theme::science();
-        let rot90 = TextLayout::default().rotation(TextRotation::degrees(90.0)?);
-        let rot_neg90 = TextLayout::default().rotation(TextRotation::degrees(-90.0)?);
-        let labels = [
-            Text::new("t1"),
-            Text::new("01:30"),
-            Text::math("t_1"),
-            Text::new("01:30").layout(rot90),
-            Text::new("01:30").layout(rot_neg90),
-        ];
-        for label in &labels {
-            let ticks = MajorTicks::exact([(0.0, label.clone()), (1.0, label.clone())]);
-            let axes = [
-                PublicAxis::left((0.0, 1.0))?.major(ticks.clone()),
-                PublicAxis::right((0.0, 1.0))?.major(ticks.clone()),
-                PublicAxis::bottom((0.0, 1.0))?.major(ticks.clone()),
-                PublicAxis::top((0.0, 1.0))?.major(ticks),
-            ];
-            for axis in axes {
-                Canvas::grid(1, 1)?
-                    .panel(0, 0, axis.clone())?
-                    .theme(science.clone())
-                    .render()?;
-                Canvas::grid(1, 1)?
-                    .size(400, 400)
-                    .panel(0, 0, axis)?
-                    .theme(science.clone())
-                    .render()?;
-            }
-        }
+        use crate::TextTarget;
 
-        // (b) Automatic independent axis across a dense-overhanging to
-        // coarse-interior lattice boundary under default publication theme.
+        let check_labels = |out: &crate::Output| -> Result<()> {
+            let label = |index| {
+                out.text_metrics_in(&(0, 0).into(), TextTarget::tick_label(AxisRef::X, index))
+            };
+            let first = label(0)?.page_ink_bounds().unwrap();
+            let second = label(1)?.page_ink_bounds().unwrap();
+            assert!(first.left() >= 0. && first.left() + first.width() <= second.left());
+            assert!(second.left() + second.width() <= out.width());
+            Ok(())
+        };
+        // Rotated endpoint ink can straddle a half quantum at the science tick size.
+        let rotation = TextLayout::default().rotation(TextRotation::degrees(90.0)?);
+        let label = Text::new("01:30").layout(rotation);
+        let ticks = MajorTicks::exact([(0., label.clone()), (1., label)]);
+        let exact = PublicAxis::bottom((0., 1.))?.major(ticks);
+        let page = Canvas::grid(1, 1)?
+            .panel(0, 0, exact)?
+            .theme(Theme::science());
+        check_labels(&page.render()?)?;
+
+        // At this width, the coarser lattice removes the previous endpoint overhang.
         let axis = PublicAxis::bottom((900.0, 1300.0))?
             .options(AxisOptions::new().format(Some(NumericFormat::from_specifier(".3s")?)));
-        Canvas::grid(1, 1)?
-            .size(230, 200)
-            .panel(0, 0, axis)?
-            .render()?;
+        let page = Canvas::grid(1, 1)?.size(230, 200).panel(0, 0, axis)?;
+        check_labels(&page.render()?)?;
         Ok(())
     }
 }

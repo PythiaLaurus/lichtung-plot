@@ -10537,6 +10537,9 @@ mod point_fill_tests {
     fn point_alpha_replaces_only_present_solid_fill() -> crate::Result<()> {
         let color = Color::rgba(71, 101, 201, 0.4)?;
         let mut fill = Some(CanonicalSvgPaint::Solid(color));
+        replace_solid_alpha(&mut fill, Some(0.45));
+        assert!(matches!(fill, Some(CanonicalSvgPaint::Solid(actual))
+            if actual == color.with_alpha(0.45)));
         replace_solid_alpha(&mut fill, Some(0.0));
         assert!(matches!(fill, Some(CanonicalSvgPaint::Solid(actual))
             if actual == color.with_alpha(0.0)));

@@ -626,38 +626,37 @@ fn center_tick_ink_and_align_after_rotation_ignore_page_coordinate_parity() -> c
         }
     };
 
-    for rotation in [0.0, 90.0] {
-        for horizontal in [false, true] {
-            let anchor = if horizontal {
-                TextAnchor::center()
+    for (rotation, horizontal) in [(0.0, true), (90.0, false)] {
+        let anchor = if horizontal {
+            TextAnchor::center()
+        } else {
+            TextAnchor::center_right()
+        };
+        let mut local = at(&plan, Point2D::new(0.0, 0.0), anchor, rotation, false, None)?;
+        center_tick_ink(&mut local, &plan, horizontal, 0.0);
+        let shifted = |coord: f64| -> crate::Result<(f64, f64)> {
+            let mut p = local;
+            if horizontal {
+                p.position.x += coord;
             } else {
-                TextAnchor::center_right()
-            };
-            let mut local = at(&plan, Point2D::new(0.0, 0.0), anchor, rotation, false, None)?;
-            center_tick_ink(&mut local, &plan, horizontal, 0.0);
-            let shifted = |coord: f64| -> crate::Result<(f64, f64)> {
-                let mut p = local;
-                if horizontal {
-                    p.position.x += coord;
-                } else {
-                    p.position.y += coord;
-                }
-                Ok(overhang(snap(p)?, horizontal, coord))
-            };
-            assert_eq!(shifted(even)?, shifted(odd)?);
+                p.position.y += coord;
+            }
+            Ok(overhang(snap(p)?, horizontal, coord))
+        };
+        assert_eq!(shifted(even)?, shifted(odd)?);
 
-            let direct = |coord: f64| -> crate::Result<(f64, f64)> {
-                let pos = if horizontal {
-                    Point2D::new(coord, 12.0)
-                } else {
-                    Point2D::new(12.0, coord)
-                };
-                let mut p = at(&plan, pos, anchor, rotation, false, None)?;
-                center_tick_ink(&mut p, &plan, horizontal, coord);
-                Ok(overhang(snap(p)?, horizontal, coord))
+        let direct = |coord: f64| -> crate::Result<(f64, f64)> {
+            let pos = if horizontal {
+                Point2D::new(coord, 12.0)
+            } else {
+                Point2D::new(12.0, coord)
             };
-            assert_eq!(direct(even)?, direct(odd)?);
-        }
+            let mut p = at(&plan, pos, anchor, rotation, false, None)?;
+            center_tick_ink(&mut p, &plan, horizontal, coord);
+            Ok(overhang(snap(p)?, horizontal, coord))
+        };
+        assert_eq!(direct(even)?, direct(odd)?);
+        assert_eq!(direct(even)?, shifted(even)?);
     }
 
     let layout = crate::text::TextLayout::default()

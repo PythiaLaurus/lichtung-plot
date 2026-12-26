@@ -1799,8 +1799,8 @@ mod tests {
         assert_eq!(entries[0].key, RawKey::from("B"));
         assert_eq!(entries[0].slot, 2);
         assert_eq!(
-            local_category_count(source.description(), &cats, CategoryRows::All)?,
-            2
+            first_seen_raw_keys(source.description(), &cats, CategoryRows::All)?,
+            [RawKey::from("B"), RawKey::from("A")]
         );
         Ok(())
     }

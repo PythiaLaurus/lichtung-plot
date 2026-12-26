@@ -1005,7 +1005,7 @@ mod tests {
     use crate::{
         elements::ElementQuery,
         layout::{Insets, Length, TrackSize},
-        output::{Format, PngSizing},
+        output::Format,
         plots::Cell,
         Canvas, Plot, Result,
     };
@@ -1078,8 +1078,13 @@ mod tests {
         let output = Canvas::grid(1, 1)?.panel(0, 0, &table)?.render()?;
         let svg = output.encode(Format::svg().preserve_text(true))?;
         let xml = std::str::from_utf8(&svg).unwrap();
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let labels: Vec<_> = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("text"))
+            .filter_map(|node| node.text())
+            .collect();
         for label in [
-            "Repeated",
             "detail",
             "9007199254740992",
             "9007199254740993",
@@ -1087,11 +1092,9 @@ mod tests {
             "one",
             "two",
         ] {
-            assert!(xml.contains(label), "missing {label} in {xml}");
+            assert!(labels.contains(&label), "missing {label} in {labels:?}");
         }
-        assert!(output
-            .encode(Format::png().sizing(PngSizing::Source))?
-            .starts_with(b"\x89PNG"));
+        assert!(labels.iter().any(|label| label.contains("Repeated")));
         Ok(())
     }
 

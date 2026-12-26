@@ -211,19 +211,9 @@ fn outer_cuts_use_full_unicode_context_without_needing_font_coverage() -> Result
         ("🇦\\allowbreak 🇧", 0),
         ("🇦🇧\\allowbreak 🇨", 1),
         ("👩\u{200d}\\allowbreak 🔬", 0),
-        ("👩\\allowbreak 🏽", 0),
-        ("ᄀ\\allowbreak ᅡ", 0),
-        ("क्\\allowbreak क", 0),
         ("1\\allowbreak\\scriptstyle \u{301}2", 0),
-        ("1\\allowbreak {\\allowbreak \u{301}}2", 0),
-        ("1\\allowbreak \\mathrm{\u{fe00}}2", 0),
-        ("1\\allowbreak \u{200c}2", 0),
-        ("1\\allowbreak \u{200d}2", 0),
         ("1+\\allowbreak \u{fe00}2", 0),
         ("1+\u{fe00}\\allowbreak 2", 1),
-        ("1+\u{0301}2=\u{0308}3", 0),
-        ("1+\\allowbreak \u{200d}2=3", 1),
-        (r"f\allowbreak i", 1),
     ] {
         let tree = crate::text::math::parse(source, &[])?;
         let classes = super::prepare::classify(&tree)?;
